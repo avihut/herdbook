@@ -224,3 +224,73 @@ fn many_at_once() {
     let ids: std::collections::HashSet<_> = all.lines().filter_map(|l| l.split_once('^')).collect();
     assert_eq!(ids.len(), 120);
 }
+
+/// The panel knows Herdr's ids, an agent only its terminal. They have to end up
+/// in the same list, whoever comes first.
+#[cfg(unix)]
+#[test]
+fn the_panel_and_an_agent_share_one_list() {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = TempDir::new().unwrap();
+    let fake = bin.path().join("herdr-app");
+    let ls = r#"{"spaces":[{"id":"sp2","name":"auth","tabs":[{"terminals":[{"terminal":"t2","app":"codex","name":"builder"}]}]}]}"#;
+    std::fs::write(&fake, format!("#!/bin/sh\necho '{ls}'\n")).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sync = r#"[{"id":"sp2","name":"auth","parent":"sp1"},{"id":"sp1","name":"tidewater","parent":""}]"#;
+
+    for order in ["panel, agent", "agent, panel", "panel, agent, panel"] {
+        let dir = TempDir::new().unwrap();
+        for who in order.split(", ") {
+            if who == "panel" {
+                ok(&dir, &["spaces", "--sync", sync]);
+                ok(
+                    &dir,
+                    &["--space", "sp2", "--as", "you", "add", "From the panel"],
+                );
+            } else {
+                let path = format!(
+                    "{}:{}",
+                    bin.path().display(),
+                    std::env::var("PATH").unwrap()
+                );
+                let mut c = command(&dir, &["add", "From the agent"]);
+                let out = c
+                    .env("PATH", path)
+                    .env("HC_TERMINAL_ID", "t2")
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+            }
+        }
+        let all: Value = serde_json::from_str(&ok(&dir, &["--json", "list", "--all"])).unwrap();
+        let spaces = all["spaces"].as_array().unwrap();
+        assert_eq!(spaces.len(), 2, "{order}");
+        let (auth, top) = (&spaces[0], &spaces[1]);
+        assert_eq!(
+            (&auth["name"], &top["name"]),
+            (&"auth".into(), &"tidewater".into())
+        );
+        assert_eq!(
+            auth["parent"], top["id"],
+            "{order}: an agent doesn't move the space"
+        );
+        let tasks = auth["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), order.split(", ").count());
+        assert!(tasks.iter().any(|t| t["created_by"] == "auth/builder"));
+    }
+}
+
+#[test]
+fn a_change_can_return_the_list() {
+    let dir = desk();
+    let id = add(&dir, "Task", &[]);
+    let json = |args: &[&str]| -> Value {
+        serde_json::from_str(&ok(&dir, &[&["--json", "--with-list"], args].concat())).unwrap()
+    };
+    let done = json(&["done", &id]);
+    assert_eq!(done["label"], "Finish “Task”");
+    assert_eq!(done["spaces"][0]["tasks"][0]["status"], "done");
+    let undone = json(&["undo"]);
+    assert_eq!(undone["ids"][0], id.as_str());
+    assert_eq!(undone["spaces"][0]["tasks"][0]["status"], "todo");
+}

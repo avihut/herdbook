@@ -13,7 +13,7 @@ use std::io::{IsTerminal, Read, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
-use store::{Result, Space, Stepped, Store};
+use store::{HerdrSpace, Result, Space, Stepped, Store};
 
 /// A nested task list for the Herdr desktop app, shared by you and your agents.
 #[derive(Parser)]
@@ -30,6 +30,10 @@ struct Cli {
     /// Print JSON
     #[arg(long, global = true)]
     json: bool,
+
+    /// With --json: also print every list as it is now, to save a second call
+    #[arg(long, global = true, requires = "json", hide = true)]
+    with_list: bool,
 
     /// Where the list is kept
     #[arg(long, global = true, env = "HERDBOOK_DIR", hide = true)]
@@ -121,6 +125,9 @@ enum Cmd {
         /// Put it under this space, so both are one project
         #[arg(long, value_name = "SPACE", requires = "add")]
         under: Option<String>,
+        /// Take over Herdr's spaces: a JSON array of {id, name, parent}
+        #[arg(long, value_name = "JSON", conflicts_with = "add")]
+        sync: Option<String>,
     },
 }
 
@@ -198,16 +205,25 @@ impl Context {
         let here = self
             .here()
             .ok_or("not in a Herdr terminal, so say which space with --space")?;
-        let spaces = store.spaces()?;
-        match spaces.iter().find(|s| s.herdr.as_ref() == Some(&here.id)) {
-            Some(space) if space.name == here.space => Ok(space.id.clone()),
-            _ => store.add_space(&here.space, None, Some(&here.id)),
+        let find = |spaces: Vec<Space>| {
+            let mut spaces = spaces.into_iter();
+            spaces.find(|s| s.herdr.as_ref() == Some(&here.id) && s.name == here.space)
+        };
+        if let Some(space) = find(store.spaces()?) {
+            return Ok(space.id);
         }
+        store.sync_spaces(&[HerdrSpace {
+            id: here.id.clone(),
+            name: here.space.clone(),
+            parent: None,
+        }])?;
+        Ok(find(store.spaces()?).ok_or("this space has gone")?.id)
     }
 }
 
 fn pick<'a>(spaces: &'a [Space], wanted: &str) -> Result<&'a Space> {
-    if let Some(space) = spaces.iter().find(|s| s.id == wanted) {
+    let is = |s: &&Space| s.id == wanted || s.herdr.as_deref() == Some(wanted);
+    if let Some(space) = spaces.iter().find(is) {
         return Ok(space);
     }
     let named: Vec<_> = spaces.iter().filter(|s| s.name == wanted).collect();
@@ -245,23 +261,18 @@ fn run(cli: Cli) -> Result<String> {
             } else {
                 Some(at.space(&mut store)?)
             };
-            let (book, spaces) = (store.book()?, store.spaces()?);
-            let shown = spaces
-                .iter()
-                .filter(|s| only.as_ref().is_none_or(|id| *id == s.id));
             if cli.json {
-                let spaces: Vec<Value> = shown
-                    .map(|s| {
-                        json!({ "id": s.id, "name": s.name, "parent": s.parent, "herdr": s.herdr,
-                                     "tasks": tree(&book, &Slot::Space(s.id.clone())) })
-                    })
-                    .collect();
-                writeln!(out, "{}", json!({ "spaces": spaces }))?;
+                let lists = lists(&store, only.as_ref())?;
+                writeln!(out, "{}", json!({ "spaces": lists }))?;
             } else {
-                for (i, space) in shown.enumerate() {
-                    let gap = if i > 0 { "\n" } else { "" };
-                    writeln!(out, "{gap}# {}", space.name)?;
-                    print(&mut out, &book, &Slot::Space(space.id.clone()), 0)?;
+                let (book, spaces) = (store.book()?, store.spaces()?);
+                let mut gap = "";
+                for space in spaces {
+                    if only.as_ref().is_none_or(|id| *id == space.id) {
+                        writeln!(out, "{gap}# {}", space.name)?;
+                        print(&mut out, &book, &Slot::Space(space.id), 0)?;
+                        gap = "\n";
+                    }
                 }
             }
             return Ok(out);
@@ -299,13 +310,20 @@ fn run(cli: Cli) -> Result<String> {
             }
             return Ok(out);
         }
-        Cmd::Spaces { add, under } => {
+        Cmd::Spaces { add, under, sync } => {
             if let Some(name) = add {
                 let spaces = store.spaces()?;
                 let parent = under
                     .map(|p| pick(&spaces, &p).map(|s| s.id.clone()))
                     .transpose()?;
-                store.add_space(&ops::title(&name)?, parent.as_deref(), None)?;
+                store.add_space(&ops::title(&name)?, parent.as_deref())?;
+            }
+            if let Some(json) = sync {
+                let mut spaces: Vec<HerdrSpace> = serde_json::from_str(&json)?;
+                for space in &mut spaces {
+                    space.name = ops::one_line(&space.name);
+                }
+                store.sync_spaces(&spaces)?;
             }
             let spaces = store.spaces()?;
             if cli.json {
@@ -325,14 +343,28 @@ fn run(cli: Cli) -> Result<String> {
                 Some(n) => store.pluck(&at.by(), now, n, false)?,
                 None => store.undo(&at.by(), run)?,
             };
-            return stepped(cli.json, "Undid", "Nothing to undo", &done);
+            return stepped(
+                &store,
+                cli.json,
+                cli.with_list,
+                "Undid",
+                "Nothing to undo",
+                &done,
+            );
         }
         Cmd::Redo { run, only } => {
             let done = match only {
                 Some(n) => store.pluck(&at.by(), now, n, true)?,
                 None => store.redo(&at.by(), run)?,
             };
-            return stepped(cli.json, "Redid", "Nothing to redo", &done);
+            return stepped(
+                &store,
+                cli.json,
+                cli.with_list,
+                "Redid",
+                "Nothing to redo",
+                &done,
+            );
         }
 
         Cmd::Add { title, under } => {
@@ -408,11 +440,11 @@ fn run(cli: Cli) -> Result<String> {
 
     if cli.json {
         let (change, label) = entry.unzip();
-        writeln!(
-            out,
-            "{}",
-            json!({ "change": change, "label": label, "id": new })
-        )?;
+        let mut done = json!({ "change": change, "label": label, "id": new });
+        if cli.with_list {
+            done["spaces"] = lists(&store, None)?.into();
+        }
+        writeln!(out, "{done}")?;
     } else if let Some(id) = new {
         writeln!(out, "{}", line(&store.book()?, &id))?;
     } else {
@@ -463,9 +495,20 @@ fn spot(
     Ok((slot, if next { index } else { index.saturating_add(1) }))
 }
 
-fn stepped(json: bool, word: &str, none: &str, done: &Stepped) -> Result<String> {
+fn stepped(
+    store: &Store,
+    json: bool,
+    with_list: bool,
+    word: &str,
+    none: &str,
+    done: &Stepped,
+) -> Result<String> {
     if json {
-        return Ok(serde_json::to_string(done)? + "\n");
+        let mut done = serde_json::to_value(done)?;
+        if with_list {
+            done["spaces"] = lists(store, None)?.into();
+        }
+        return Ok(format!("{done}\n"));
     }
     let mut text = match &done.labels[..] {
         [] if done.outcome.kept > 0 => "Nothing left to take back: it has changed since".into(),
@@ -477,6 +520,18 @@ fn stepped(json: bool, word: &str, none: &str, done: &Stepped) -> Result<String>
         text += "\nWhat somebody else changed since stays as it is";
     }
     Ok(text + "\n")
+}
+
+/// Every space with its tasks, or only one of them.
+fn lists(store: &Store, only: Option<&Id>) -> Result<Vec<Value>> {
+    let book = store.book()?;
+    Ok((store.spaces()?.iter())
+        .filter(|s| only.is_none_or(|id| *id == s.id))
+        .map(|s| {
+            json!({ "id": s.id, "name": s.name, "parent": s.parent, "herdr": s.herdr,
+                    "tasks": tree(&book, &Slot::Space(s.id.clone())) })
+        })
+        .collect())
 }
 
 fn tree(book: &Book, slot: &Slot) -> Vec<Value> {

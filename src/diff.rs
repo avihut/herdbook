@@ -193,6 +193,17 @@ impl Diff {
         *self == Self::default()
     }
 
+    /// The tasks it touched, the most telling one first.
+    pub fn touched(&self) -> Vec<Id> {
+        let mut seen = HashSet::new();
+        (self.added.iter().chain(&self.removed).map(|p| &p.task.id))
+            .chain(self.moved.iter().map(|m| &m.id))
+            .chain(self.edited.iter().map(|e| &e.id))
+            .filter(|id| seen.insert(*id))
+            .cloned()
+            .collect()
+    }
+
     /// Replays the change, or with `back` takes it back. Whatever somebody
     /// changed since is left as it is, and counted in `kept`.
     pub fn apply(&self, book: &mut Book, back: bool) -> Outcome {

@@ -24,7 +24,7 @@ impl Desk {
     fn new(dice: &mut Dice) -> Self {
         let mut store = Store::in_memory().unwrap();
         let spaces = (["tidewater", "auth", "flaky"].iter())
-            .map(|name| store.add_space(name, None, None).unwrap())
+            .map(|name| store.add_space(name, None).unwrap())
             .collect();
         let mut desk = Self {
             store,
@@ -222,7 +222,7 @@ fn add(store: &mut Store, by: &str, now: i64, slot: Slot, title: &str) -> Id {
 
 fn one() -> (Store, Slot) {
     let mut store = Store::in_memory().unwrap();
-    let space = Slot::Space(store.add_space("auth", None, None).unwrap());
+    let space = Slot::Space(store.add_space("auth", None).unwrap());
     (store, space)
 }
 

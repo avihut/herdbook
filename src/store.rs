@@ -3,8 +3,8 @@
 
 use crate::book::{Book, Id, Importance, Slot, Status, Task};
 use crate::diff::{Diff, Outcome};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::Serialize;
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
@@ -65,6 +65,15 @@ pub struct Space {
     pub herdr: Option<String>,
 }
 
+/// A space as Herdr describes it. Both ids are Herdr's.
+#[derive(Debug, Deserialize)]
+pub struct HerdrSpace {
+    pub id: String,
+    pub name: String,
+    /// Empty: at the top. Missing: whoever says this doesn't know.
+    pub parent: Option<String>,
+}
+
 /// One line of the history.
 #[derive(Clone, Debug, Serialize)]
 pub struct Entry {
@@ -80,6 +89,8 @@ pub struct Entry {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Stepped {
     pub labels: Vec<String>,
+    /// The tasks it touched that are in the list now, the most telling first.
+    pub ids: Vec<Id>,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
@@ -149,35 +160,42 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn add_space(
-        &mut self,
-        name: &str,
-        parent: Option<&str>,
-        herdr: Option<&str>,
-    ) -> Result<Id> {
+    pub fn add_space(&mut self, name: &str, parent: Option<&str>) -> Result<Id> {
         let tx = self.write()?;
-        // Two programs can meet here on their first use of a Herdr space.
-        let known: Option<Id> = tx
-            .query_row("select id from space where herdr = ?", [herdr], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        let id = match known {
-            Some(id) => {
-                tx.execute("update space set name = ? where id = ?", [name, &id])?;
-                id
-            }
-            None => {
-                let id = next_id(&tx)?;
-                tx.execute(
-                    "insert into space (id, name, parent, herdr) values (?, ?, ?, ?)",
-                    params![id, name, parent, herdr],
-                )?;
-                id
-            }
-        };
+        let id = next_id(&tx)?;
+        tx.execute(
+            "insert into space (id, name, parent) values (?, ?, ?)",
+            params![id, name, parent],
+        )?;
         tx.commit()?;
         Ok(id)
+    }
+
+    /// Takes over Herdr's spaces: adds the ones that are missing, and follows
+    /// new names and parents. Spaces that aren't mentioned stay as they are.
+    pub fn sync_spaces(&mut self, spaces: &[HerdrSpace]) -> Result<()> {
+        let tx = self.write()?;
+        for space in spaces {
+            // Two programs can meet here on their first use of a space.
+            let known = tx.execute(
+                "update space set name = ? where herdr = ?",
+                [&space.name, &space.id],
+            )?;
+            if known == 0 {
+                tx.execute(
+                    "insert into space (id, name, herdr) values (?, ?, ?)",
+                    [&next_id(&tx)?, &space.name, &space.id],
+                )?;
+            }
+        }
+        for space in spaces.iter().filter(|s| s.parent.is_some()) {
+            tx.execute(
+                "update space set parent = (select id from space where herdr = ?) where herdr = ?",
+                params![space.parent, space.id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     fn write(&mut self) -> Result<Transaction<'_>> {
@@ -261,6 +279,7 @@ impl Store {
             }
             let diff: Diff = serde_json::from_str(&diff)?;
             done.outcome += diff.apply(&mut after, back);
+            done.ids.extend(diff.touched());
             done.labels.push(label);
             tx.execute("update change set state = ? where n = ?", params![to, n])?;
             if !run {
@@ -270,6 +289,7 @@ impl Store {
         }
         save(&tx, &before, &after)?;
         tx.commit()?;
+        done.ids.retain(|id| after.get(id).is_some());
         Ok(done)
     }
 
@@ -292,8 +312,12 @@ impl Store {
             outcome = diff.apply(book, !on);
             Ok(label.clone())
         })?;
+        let book = self.book()?;
+        let mut ids = diff.touched();
+        ids.retain(|id| book.get(id).is_some());
         Ok(Stepped {
             labels: made.map(|_| label).into_iter().collect(),
+            ids,
             outcome,
         })
     }
