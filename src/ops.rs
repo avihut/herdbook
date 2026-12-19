@@ -26,9 +26,16 @@ pub fn name(book: &Book, id: &str) -> String {
     format!("“{}{more}”", short.trim_end())
 }
 
+/// Titles and names: no line breaks, and nothing that steers a terminal.
+pub fn one_line(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn title(text: &str) -> Result<String> {
-    // A title is one line. Anything longer belongs in the body.
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = one_line(text);
     if text.is_empty() {
         return Err("a task needs a title".into());
     }

@@ -1,6 +1,7 @@
 //! Finding out where we are. Herdr puts the terminal's id in the environment,
 //! and `herdr-app ls` says which space and which agent that terminal is.
 
+use crate::ops::one_line;
 use serde::Deserialize;
 use std::process::Command;
 
@@ -47,15 +48,16 @@ pub fn here() -> Option<Here> {
 fn find(json: &[u8], terminal: &str) -> Option<Here> {
     let listing: Listing = serde_json::from_slice(json).ok()?;
     listing.spaces.into_iter().find_map(|space| {
+        let space_name = one_line(&space.name);
         let found =
             (space.tabs.into_iter().flat_map(|t| t.terminals)).find(|t| t.terminal == terminal)?;
         Some(Here {
             agent: found.app.map(|app| {
                 let name = found.name.unwrap_or(app);
-                format!("{}/{name}", space.name)
+                format!("{space_name}/{name}")
             }),
             id: space.id,
-            space: space.name,
+            space: space_name,
         })
     })
 }

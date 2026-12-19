@@ -8,7 +8,8 @@ use book::{Book, Id, Importance, Slot, Status};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use std::cell::OnceCell;
-use std::io::{IsTerminal, Read, Write};
+use std::fmt::Write as _;
+use std::io::{IsTerminal, Read, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -126,24 +127,36 @@ enum Cmd {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
-    match run(cli) {
+    let done = match run(cli) {
+        Ok(text) => {
+            let text = if json { text } else { plain(&text) };
+            // `herdbook list | head` closes the pipe on us. That is no failure.
+            match std::io::stdout().lock().write_all(text.as_bytes()) {
+                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.into()),
+                _ => Ok(()),
+            }
+        }
+        Err(e) => Err(e),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
-        // `herdbook list | head` closes the pipe on us. That is not a failure.
-        Err(e) if is_broken_pipe(&*e) => ExitCode::SUCCESS,
         Err(e) if json => {
             println!("{}", json!({ "error": e.to_string() }));
             ExitCode::FAILURE
         }
         Err(e) => {
-            eprintln!("herdbook: {e}");
+            eprintln!("herdbook: {}", plain(&e.to_string()));
             ExitCode::FAILURE
         }
     }
 }
 
-fn is_broken_pipe(e: &(dyn std::error::Error + 'static)) -> bool {
-    e.downcast_ref::<std::io::Error>()
-        .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe)
+/// Tasks can carry text from anywhere. None of it may steer the terminal.
+fn plain(text: &str) -> String {
+    let safe = |c: char| !c.is_control() || matches!(c, '\n' | '\t');
+    text.chars()
+        .map(|c| if safe(c) { c } else { '\u{fffd}' })
+        .collect()
 }
 
 struct Context {
@@ -161,6 +174,8 @@ impl Context {
     fn by(&self) -> String {
         (self.by.clone())
             .or_else(|| self.here()?.agent.clone())
+            .map(|name| ops::one_line(&name))
+            .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "you".into())
     }
 
@@ -198,7 +213,8 @@ fn pick<'a>(spaces: &'a [Space], wanted: &str) -> Result<&'a Space> {
     }
 }
 
-fn run(cli: Cli) -> Result<()> {
+/// What to print.
+fn run(cli: Cli) -> Result<String> {
     let mut store = Store::open(&dir(cli.dir)?.join("herdbook.db"))?;
     let at = Context {
         space: cli.space,
@@ -206,7 +222,7 @@ fn run(cli: Cli) -> Result<()> {
         here: OnceCell::new(),
     };
     let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
-    let mut out = std::io::stdout().lock();
+    let mut out = String::new();
 
     // Every command below this match changes the list.
     let mut new = None;
@@ -236,7 +252,7 @@ fn run(cli: Cli) -> Result<()> {
                     print(&mut out, &book, &Slot::Space(space.id.clone()), 0)?;
                 }
             }
-            return Ok(());
+            return Ok(out);
         }
         Cmd::Show { id } => {
             let book = store.book()?;
@@ -249,7 +265,7 @@ fn run(cli: Cli) -> Result<()> {
                     writeln!(out, "\n{}", body.trim_end())?;
                 }
             }
-            return Ok(());
+            return Ok(out);
         }
         Cmd::History { limit } => {
             let entries = store.history()?;
@@ -269,7 +285,7 @@ fn run(cli: Cli) -> Result<()> {
                     )?;
                 }
             }
-            return Ok(());
+            return Ok(out);
         }
         Cmd::Spaces { add, under } => {
             if let Some(name) = add {
@@ -290,21 +306,21 @@ fn run(cli: Cli) -> Result<()> {
                     writeln!(out, "{}  {}{parent}", s.id, s.name)?;
                 }
             }
-            return Ok(());
+            return Ok(out);
         }
         Cmd::Undo { run, only } => {
             let done = match only {
                 Some(n) => store.pluck(&at.by(), now, n, false)?,
                 None => store.undo(&at.by(), run)?,
             };
-            return stepped(&mut out, cli.json, "Undid", "Nothing to undo", &done);
+            return stepped(cli.json, "Undid", "Nothing to undo", &done);
         }
         Cmd::Redo { run, only } => {
             let done = match only {
                 Some(n) => store.pluck(&at.by(), now, n, true)?,
                 None => store.redo(&at.by(), run)?,
             };
-            return stepped(&mut out, cli.json, "Redid", "Nothing to redo", &done);
+            return stepped(cli.json, "Redid", "Nothing to redo", &done);
         }
 
         Cmd::Add { title, under } => {
@@ -349,9 +365,10 @@ fn run(cli: Cli) -> Result<()> {
             })?
         }
         Cmd::Assign { id, name } => store.change(&at.by(), now, |book, _| {
+            let name = name.as_deref().map(ops::one_line).filter(|n| !n.is_empty());
             let to = name.as_deref().unwrap_or("nobody");
             let label = format!("Assign {} to {to}", ops::name(book, &id));
-            ops::task(book, &id)?.assignee = name.clone();
+            ops::task(book, &id)?.assignee = name;
             Ok(label)
         })?,
         Cmd::Importance { id, level } => store.change(&at.by(), now, |book, _| {
@@ -392,7 +409,7 @@ fn run(cli: Cli) -> Result<()> {
     } else {
         writeln!(out, "{}", label.as_deref().unwrap_or("Nothing to change"))?;
     }
-    Ok(())
+    Ok(out)
 }
 
 fn dir(given: Option<PathBuf>) -> Result<PathBuf> {
@@ -436,23 +453,20 @@ fn spot(
     Ok((slot, if next { index } else { index.saturating_add(1) }))
 }
 
-fn stepped(out: &mut impl Write, json: bool, word: &str, none: &str, done: &Stepped) -> Result<()> {
+fn stepped(json: bool, word: &str, none: &str, done: &Stepped) -> Result<String> {
     if json {
-        writeln!(out, "{}", serde_json::to_string(done)?)?;
-        return Ok(());
+        return Ok(serde_json::to_string(done)? + "\n");
     }
-    match &done.labels[..] {
-        [] if done.outcome.kept > 0 => {
-            writeln!(out, "Nothing left to take back: it has changed since")?
-        }
-        [] => writeln!(out, "{none}")?,
-        [one] => writeln!(out, "{word}: {one}")?,
-        all => writeln!(out, "{word} {} changes", all.len())?,
-    }
+    let mut text = match &done.labels[..] {
+        [] if done.outcome.kept > 0 => "Nothing left to take back: it has changed since".into(),
+        [] => none.to_string(),
+        [one] => format!("{word}: {one}"),
+        all => format!("{word} {} changes", all.len()),
+    };
     if !done.labels.is_empty() && done.outcome.kept > 0 {
-        writeln!(out, "What somebody else changed since stays as it is")?;
+        text += "\nWhat somebody else changed since stays as it is";
     }
-    Ok(())
+    Ok(text + "\n")
 }
 
 fn tree(book: &Book, slot: &Slot) -> Vec<Value> {
@@ -487,7 +501,7 @@ fn line(book: &Book, id: &str) -> String {
     format!("- [{mark}] {}{more}{who}{how}  ^{id}", task.title)
 }
 
-fn print(out: &mut impl Write, book: &Book, slot: &Slot, depth: usize) -> Result<()> {
+fn print(out: &mut String, book: &Book, slot: &Slot, depth: usize) -> Result<()> {
     for id in book.children(slot) {
         writeln!(out, "{}{}", "  ".repeat(depth), line(book, id))?;
         print(out, book, &Slot::Task(id.clone()), depth + 1)?;

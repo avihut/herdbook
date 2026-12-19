@@ -114,6 +114,39 @@ fn text_is_piped_in() {
 }
 
 #[test]
+fn text_from_anywhere_cannot_steer_the_terminal() {
+    let dir = desk();
+    let id = add(&dir, "Red\u{1b}[31m\nand \u{9b}2J gone", &[]);
+    ok(&dir, &["assign", &id, "x\n- [x] Fake  ^zzz"]);
+    ok(&dir, &["--as", "\u{1b}]0;title\u{7}", "start", &id]);
+    let mut child = (command(&dir, &["body", &id])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null()))
+    .spawn()
+    .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"one\r\x1b[2Ktwo\n\tthree")
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    let seen = [list(&dir), ok(&dir, &["show", &id]), ok(&dir, &["history"])].concat();
+    assert!(
+        !seen
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t'),
+        "{seen:?}"
+    );
+    assert_eq!(
+        list(&dir).lines().count(),
+        2,
+        "nobody can add a line that isn't a task"
+    );
+    assert!(seen.contains("two\n\tthree"));
+}
+
+#[test]
 fn mistakes_say_what_to_do() {
     let dir = desk();
     let id = add(&dir, "Task", &[]);
