@@ -66,3 +66,21 @@ run = "cargo test --locked"
 [tasks.deny]
 description = "Check the crates for known problems, licenses and sources"
 run = "cargo deny --locked check"
+
+[tasks."spike:install"]
+description = "Put the temporary test mod in the Herdr app. It opens from the command palette"
+run = '''
+set -eu
+cargo build --release --locked
+to="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/herdbook-spike"
+list="$PWD/.cache/spike"
+mkdir -p "$to" "$list"
+cp spike/mod.json "$to/"
+printf 'export const BIN = "%s";\nexport const DIR = "%s";\nexport const RESULTS = "%s";\n' "$PWD/target/release/herdbook" "$list" "$PWD/.cache/spike.json" > "$to/config.js"
+cp spike/main.js "$to/"
+herdr-app check "$to"
+'''
+
+[tasks."spike:remove"]
+description = "Take the test mod out of the Herdr app"
+run = 'rm -r "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/herdbook-spike"'

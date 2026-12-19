@@ -33,7 +33,7 @@ The database must not sit in a synced folder such as iCloud.
 | 5,000 | 20,000 | 53 ms | 49 ms | 27 ms | 58 ms |
 | 20,000 | 80,000 | 263 ms | 205 ms | 103 ms | 257 ms |
 
-These are the middle of 25 runs. The command loads every task for each action, which is simple and fast enough up to some 5,000. Beyond that, it should load only the project in use.
+These are the middle of 25 runs, measured while the machine was busy with other builds. They are on the high side and due to be repeated. The command loads every task for each action, which is simple and fast enough up to some 5,000. Beyond that, it should load only the project in use.
 
 ## Tasks
 
