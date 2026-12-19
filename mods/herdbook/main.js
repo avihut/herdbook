@@ -814,14 +814,14 @@ export default class Herdbook extends View {
     const crumb = ([label, onClick]) => Button.new("up").h(24).px(4).min_w(0).flex().items_center().rounded(5).cursor_pointer().text_color(t.muted).accessibility_label(label).tooltip(label)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => onClick(cx)).child(div().min_w(0).truncate().child(label));
     return h_flex().h(42).flex_none().px(8).gap(2).items_center().text_size(14)
-      .child(this.iconButton("back", "back", "Back", t, (cx) => this.travel(cx, "back"), { off: !this.trail.past.length }))
-      .child(this.iconButton("forward", "forward", "Forward", t, (cx) => this.travel(cx, "forward"), { off: !this.trail.future.length }))
-      .child(h_flex().flex_1().min_w(0).pl(4).items_center()
+      .child(h_flex().flex_1().min_w(0).pl(up ? 4 : 8).items_center()
         .children(!this.spaces && !this.error ? [this.bar(120, t, 11)] : [
           ...(up ? [crumb(up), div().flex_none().text_color(t.muted).child("/")] : []),
           div().min_w(0).pl(up ? 4 : 0).truncate().font_semibold().child(open ? "Task" : name ?? "Tasks"),
           ...(scope === "space" && !open && this.closed().has(space) ? [div().flex_none().pl(7).text_size(11.5).text_color(t.muted).child("closed")] : []),
         ]))
+      .child(this.iconButton("back", "back", "Back", t, (cx) => this.travel(cx, "back"), { off: !this.trail.past.length }))
+      .child(this.iconButton("forward", "forward", "Forward", t, (cx) => this.travel(cx, "forward"), { off: !this.trail.future.length }))
       .child(this.iconButton("filter", "search", "Filter", t, () => (this.finding ? this.unfilter() : this.filter()), { on: this.finding }));
   }
 
