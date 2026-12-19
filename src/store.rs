@@ -184,14 +184,14 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
 
-    /// Makes one change and records what it did. Returns the number of the
-    /// history entry, or None when nothing changed.
+    /// Makes one change and records what it did. Returns its number and label
+    /// in the history, or None when nothing changed.
     pub fn change(
         &mut self,
         by: &str,
         now: i64,
         edit: impl FnOnce(&mut Book, &mut dyn FnMut() -> Result<Id>) -> Result<String>,
-    ) -> Result<Option<i64>> {
+    ) -> Result<Option<(i64, String)>> {
         self.record(by, now, None, edit)
     }
 
@@ -201,7 +201,7 @@ impl Store {
         now: i64,
         hits: Option<(&[i64], bool)>,
         edit: impl FnOnce(&mut Book, &mut dyn FnMut() -> Result<Id>) -> Result<String>,
-    ) -> Result<Option<i64>> {
+    ) -> Result<Option<(i64, String)>> {
         let tx = self.write()?;
         let before = load(&tx)?;
         let mut after = before.clone();
@@ -231,7 +231,7 @@ impl Store {
         )?;
         let n = tx.last_insert_rowid();
         tx.commit()?;
-        Ok(Some(n))
+        Ok(Some((n, label)))
     }
 
     /// Takes back your latest change, or with `run` every one you made without

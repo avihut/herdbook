@@ -38,7 +38,7 @@ impl Desk {
     }
 
     /// One random change. `kinds` limits it: the first two only add.
-    fn act(&mut self, by: &str, dice: &mut Dice, kinds: usize) -> Option<i64> {
+    fn act(&mut self, by: &str, dice: &mut Dice, kinds: usize) -> Option<(i64, String)> {
         self.now += 1;
         let now = self.now;
         let space = Slot::Space(self.spaces[dice.roll(self.spaces.len())].clone());

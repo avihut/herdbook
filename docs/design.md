@@ -25,6 +25,16 @@ Planned, so the list can still be read and edited as text:
 
 The database must not sit in a synced folder such as iCloud.
 
+**How far it goes.** One action, from starting the program to its answer, on an M-series Mac with every task in one space:
+
+| Tasks | Changes in the history | Add | Finish | Undo | Read the list |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | 5,000 | 16 ms | 14 ms | 10 ms | 15 ms |
+| 5,000 | 20,000 | 53 ms | 49 ms | 27 ms | 58 ms |
+| 20,000 | 80,000 | 263 ms | 205 ms | 103 ms | 257 ms |
+
+These are the middle of 25 runs. The command loads every task for each action, which is simple and fast enough up to some 5,000. Beyond that, it should load only the project in use.
+
 ## Tasks
 
 | Field | Values | In the list |

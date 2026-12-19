@@ -406,20 +406,18 @@ fn run(cli: Cli) -> Result<String> {
         Cmd::Remove { id } => store.change(&at.by(), now, |book, _| ops::remove(book, &id))?,
     };
 
-    let label = match entry {
-        Some(_) => store.history()?.into_iter().next().map(|e| e.label),
-        None => None,
-    };
     if cli.json {
+        let (change, label) = entry.unzip();
         writeln!(
             out,
             "{}",
-            json!({ "change": entry, "label": label, "id": new })
+            json!({ "change": change, "label": label, "id": new })
         )?;
     } else if let Some(id) = new {
         writeln!(out, "{}", line(&store.book()?, &id))?;
     } else {
-        writeln!(out, "{}", label.as_deref().unwrap_or("Nothing to change"))?;
+        let label = entry.map_or("Nothing to change".into(), |(_, label)| label);
+        writeln!(out, "{label}")?;
     }
     Ok(out)
 }
