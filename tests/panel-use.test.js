@@ -1,0 +1,328 @@
+// Uses the panel as a person would, with the real command behind it and
+// stand-ins for Herdr. Needs a development build: mise run build.
+import { test, before, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { BIN, DIR } from "./host/use.js";
+const { focus, handle } = await import("./host/gpui.js");
+const { host } = await import("./host/herdr.js");
+const { default: Panel } = await import("../mods/herdbook/main.js");
+
+const cx = {
+  notify() {}, stop_propagation() {}, focus_handle: handle,
+  spawn: (f) => { const p = Promise.resolve(f(cx)); p.catch((e) => { failed ??= e; }); return p; },
+  timer: {
+    after: (ms, f) => { const t = setTimeout(() => f(cx), ms); t.unref(); return { cancel: () => clearTimeout(t) }; },
+    every: (ms, f) => { const t = setInterval(() => f(cx), ms); t.unref(); return { cancel: () => clearInterval(t) }; },
+  },
+};
+focus.cx = cx;
+let failed;
+let panel;
+const cli = (...args) => execFileSync(BIN, ["--dir", DIR, "--json", "--as", "auth/builder", ...args], { encoding: "utf8" });
+
+// Draws until nothing is running any more.
+async function settle() {
+  for (let i = 0; i < 3; i++) {
+    panel.render(cx);
+    while (panel.busy) await new Promise((go) => setTimeout(go, 2));
+    await new Promise((go) => setImmediate(go));
+  }
+  if (failed) { const e = failed; failed = null; throw e; }
+}
+const KEYS = { "?": "shift-/" };
+async function press(...chords) {
+  for (const k of chords) {
+    panel.key({ key: k, keystroke: KEYS[k] ?? k, key_char: KEYS[k] ? k : undefined, modifiers: {} }, cx);
+    await settle();
+  }
+}
+const drawn = (id) => {
+  let found = null;
+  const walk = (el) => { if (typeof el !== "object") return; if (el.id_ === id) found ??= el; el.kids.forEach(walk); };
+  walk(panel.render(cx));
+  return found;
+};
+async function click(id, event = {}) {
+  const el = drawn(id);
+  assert.ok(el?.on.on_click, `${id} can be clicked`);
+  el.on.on_click({ click_count: 1, modifiers: {}, ...event }, cx);
+  await settle();
+}
+const words = () => { let out = ""; const walk = (el) => (typeof el === "object" ? el.kids.forEach(walk) : (out += `${el} `)); walk(panel.render(cx)); return out; };
+// The list as text: "a (b (c)) d*" where * is the selected one.
+const picture = (scope = "auth") => {
+  const draw = (tasks) => tasks.map((t) => `${t.status === "done" ? "x" : t.status === "doing" ? "/" : ""}${t.title}${t.id === panel.place.task ? "*" : ""}${t.kids.length ? ` (${draw(t.kids)})` : ""}`).join(" ");
+  return draw(JSON.parse(cli("list", "--all")).spaces.find((s) => s.name === scope).tasks);
+};
+const id = (title) => panel.rows().find((r) => r.task?.title === title || r.name === title)?.id;
+
+before(() => {
+  host.spaces = [{ id: "s1", name: "tide", machine: null, active: false }, { id: "s2", name: "auth", machine: null, active: true }, { id: "s3", name: "docs", machine: null, active: false }, { id: "s4", name: "other", machine: null, active: false }];
+  host.shared["space-hierarchy"] = { "": { parents: { s2: "s1", s3: "s1" } } };
+});
+beforeEach(async () => {
+  for (const s of fresh()) for (const t of s.tasks) cli("remove", t.id);
+  host.spaces.forEach((s) => (s.active = s.id === "s2"));
+  Object.assign(host, { slow: 0, missing: false, calls: [] });
+  localStorage.setItem("scope", '"space"');
+  panel = new Panel();
+  panel.init(null, cx);
+  panel.list.focus();
+  await settle();
+});
+const fresh = () => JSON.parse(cli("list", "--all")).spaces;
+const type = async (text) => { panel.field.type(text); await settle(); };
+
+test("typing tasks one after the other, nesting on the way", async () => {
+  await press("enter");
+  await type("One\nTwo\n\tKid\nKid 2\n");
+  assert.equal(picture(), "One Two (Kid Kid 2*)");
+  await type("\n"); // an empty one steps out
+  await type("Three\n");
+  await press("escape");
+  assert.equal(picture(), "One Two (Kid Kid 2) Three*");
+  assert.equal(panel.edit, null);
+  assert.ok(panel.list.is_focused());
+});
+
+test("what is typed while a task is saving isn't lost", async () => {
+  await press("enter");
+  host.slow = 300;
+  panel.field.type("One\nTw");
+  await new Promise((go) => setTimeout(go, 230));
+  assert.match(words(), /Saving/);
+  panel.field.type("o\n\tThree\nFo");
+  cli("--space", "s2", "add", "From the agent");
+  await settle();
+  assert.equal(panel.field.value(), "Fo");
+  const mine = () => picture().replace(/ ?From the agent ?/, ""); // it may come before or after
+  assert.equal(mine(), "One Two (Three*)");
+  await type("ur\n");
+  await press("escape");
+  assert.equal(mine(), "One Two (Three Four*)");
+});
+
+test("a new task can be worked on before it is saved", async () => {
+  host.slow = 100;
+  await press("enter");
+  panel.field.type("One\nTwo\n");
+  for (const keystroke of ["escape", "tab", "p", "space"]) panel.key({ keystroke, modifiers: {} }, cx);
+  await settle();
+  assert.equal(picture(), "One (xTwo*)");
+  assert.equal(panel.at().task.importance, "high");
+});
+
+test("clicking away keeps what was typed, escape doesn't", async () => {
+  await press("enter");
+  panel.field.type("Kept");
+  panel.list.focus();
+  await settle();
+  assert.equal(picture(), "Kept*");
+  assert.equal(panel.edit, null);
+  await press("enter");
+  panel.field.type("Dropped");
+  await press("escape");
+  await press("e");
+  assert.equal(panel.field.value(), "Kept");
+  panel.field.paste(" and\npasted");
+  await type("\n");
+  assert.equal(picture(), "Kept and pasted*");
+});
+
+const reread = async () => { host.watchers.splice(0).forEach((go) => go([`${DIR}/herdbook.db`])); await new Promise((go) => setTimeout(go, 5)); await settle(); };
+
+test("moving, finishing and undoing", async () => {
+  for (const t of ["A", "B", "C"]) cli("--space", "s2", "add", t);
+  await reread();
+  panel.select(id("B"));
+  await press("tab");
+  assert.equal(picture(), "A (B*) C");
+  await press("alt-down");
+  assert.equal(picture(), "A B* C", "past its parent");
+  await press("alt-down", "alt-up", "alt-up");
+  assert.equal(picture(), "B* A C");
+  await press("space");
+  assert.equal(picture(), "xB* A C");
+  await press("space", "s", "p");
+  assert.equal(picture(), "/B* A C");
+  assert.equal(panel.at().task.importance, "high");
+  await press("cmd-z");
+  assert.equal(panel.at().task.importance, "normal");
+  assert.match(words(), /Undid: Make “B” high importance Redo/);
+  await press("shift-cmd-z");
+  assert.equal(panel.at().task.importance, "high");
+  await press("alt-cmd-z");
+  assert.equal(picture(), "A B* C", "the whole run, but nothing of the agent's");
+  await press("backspace");
+  assert.equal(picture(), "A C*");
+  await press("cmd-z");
+  assert.equal(picture(), "A B* C", "and what comes back is selected");
+});
+
+test("an agent's change shows up and moves nothing", async () => {
+  cli("--space", "s2", "add", "Mine");
+  await reread();
+  panel.select(id("Mine"));
+  await press("enter");
+  panel.field.type("Half a ti");
+  cli("--space", "s2", "add", "From the agent");
+  await reread();
+  assert.equal(panel.field.value(), "Half a ti");
+  assert.ok(id("From the agent"));
+  await type("tle\n");
+  await press("escape");
+  assert.equal(picture(), "Mine Half a title* From the agent");
+});
+
+test("scopes, following the space, and back and forward", async () => {
+  cli("--space", "s1", "add", "Top");
+  cli("--space", "s2", "add", "Here");
+  cli("--space", "s4", "add", "Elsewhere");
+  await reread();
+  assert.match(words(), /^tide \/ auth This space 1 Project 2 All 3/);
+  await press(".");
+  assert.deepEqual(panel.rows().map((r) => r.name ?? r.task.title), ["tide", "Top", "auth", "Here", "docs"]);
+  await press(".");
+  assert.deepEqual(panel.rows().map((r) => r.name ?? r.task.title), ["tide", "Top", "auth", "Here", "other", "Elsewhere"], "without the empty ones");
+  await click(`go-${id("other")}`);
+  assert.match(words(), /^other This space 1 All 3/);
+  await click("back");
+  assert.equal(panel.place.scope, "all");
+  await press("[", "[");
+  assert.match(words(), /^tide \/ auth/);
+  await press("]");
+  assert.equal(panel.place.scope, "project");
+  await press("[");
+  await click("up"); // its project's name
+  assert.equal(panel.place.scope, "project");
+  host.spaces.forEach((s) => (s.active = s.id === "s4"));
+  await settle();
+  assert.match(words(), /^other Project|^other/);
+  await press("[");
+  assert.equal(panel.place.space, panel.spaces.find((s) => s.name === "auth").id);
+});
+
+test("reading a text, and back", async () => {
+  const made = JSON.parse(cli("--space", "s2", "add", "Decide"));
+  execFileSync(BIN, ["--dir", DIR, "body", made.id], { input: "# Why\n\nBecause." });
+  await reread();
+  await click(`text-${made.id}`);
+  assert.match(words(), /^auth \/ Task/);
+  assert.ok(drawn(`body-${made.id}`));
+  await press("escape");
+  assert.equal(panel.place.open, null);
+  await press("alt-right");
+  assert.equal(panel.place.open, made.id);
+});
+
+test("dragging", async () => {
+  for (const t of ["A", "B", "C"]) cli("--space", "s2", "add", t);
+  cli("--space", "s3", "add", "D");
+  await reread();
+  const bounds = { x: 100, y: 50, width: 360, height: 600 };
+  const drag = async (what, over, part, x) => {
+    drawn(`task-${id(what)}`).on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, cx);
+    const move = () => drawn("body").on.on_window_mouse_move({ pressed_button: "left", position: { x: 100 + x, y: 90 }, bounds }, cx);
+    move();
+    const row = drawn(`task-${id(over)}`) ?? drawn(`space-${id(over)}`);
+    row.on.on_mouse_move({ local_position: { x, y: 30 * part }, bounds: { ...bounds, height: 30 } }, cx);
+    move();
+    assert.ok(drawn("body"), "drawn while dragging");
+    drawn("body").on["on_window_mouse_up:left"]({}, cx);
+    await settle();
+  };
+  await drag("C", "A", 0.5, 50);
+  assert.equal(picture(), "A (C*) B");
+  await drag("B", "C", 0.9, 72);
+  assert.equal(picture(), "A (C B*)");
+  await drag("B", "C", 0.9, 94);
+  assert.equal(picture(), "A (C (B*))", "further right is deeper");
+  await drag("B", "A", 0.1, 50);
+  assert.equal(picture(), "B* A (C)");
+  await press("cmd-z", ".");
+  await drag("A", "docs", 0.9, 50);
+  assert.equal(picture("docs"), "A* (C (B)) D");
+  // A click without moving drags nothing.
+  drawn(`task-${id("A")}`).on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, cx);
+  drawn("body").on["on_window_mouse_up:left"]({}, cx);
+  assert.equal(panel.drag, null);
+});
+
+test("assigning and moving with the menus", async () => {
+  cli("--space", "s2", "add", "A");
+  await reread();
+  panel.select(id("A"));
+  await press("a", "down");
+  assert.match(words(), /Assign to You auth\/builder Nobody/);
+  await press("enter");
+  assert.equal(panel.at().task.assignee, "auth/builder");
+  await press("a", "up", "enter");
+  assert.equal(panel.at().task.assignee, null);
+  await press("m", "enter");
+  assert.equal(picture("tide"), "A");
+  await press("?");
+  assert.match(words(), /Nest and un-nest/);
+  await press("escape");
+  assert.equal(panel.menu, null);
+});
+
+test("folding, hiding and filtering", async () => {
+  await press("enter");
+  await type("A\n\tB\n\tC\n");
+  await press("escape");
+  await press("left", "left");
+  assert.equal(panel.at().task.title, "B");
+  assert.equal(panel.rows().length, 2, "C is folded away");
+  await press("left", "left", "right", "right");
+  assert.equal(panel.at().task.title, "B");
+  await press("space", "d");
+  assert.equal(panel.at().task.title, "A");
+  assert.deepEqual(panel.rows().map((r) => r.task.title), ["A"]);
+  await press("d", "/");
+  panel.query.type("c");
+  await settle();
+  assert.deepEqual(panel.rows().map((r) => r.task.title), ["A", "B", "C"]);
+  panel.query.type("zz");
+  await settle();
+  assert.match(words(), /No task matches/);
+  await press("escape");
+  assert.equal(panel.finding, false);
+  assert.ok(panel.list.is_focused());
+});
+
+test("a closed space stays, and takes nothing new", async () => {
+  cli("--space", "s3", "add", "Left over");
+  const all = host.spaces;
+  host.spaces = all.filter((s) => s.id !== "s3");
+  await press(".");
+  await reread();
+  assert.match(words(), /docs closed/);
+  panel.select(id("Left over"));
+  await press("enter");
+  assert.equal(panel.edit, null);
+  assert.match(words(), /This space is closed/);
+  await press("space");
+  assert.equal(picture("docs"), "xLeft over*");
+  host.spaces = all;
+});
+
+test("no command, then there is one", async () => {
+  host.missing = true;
+  panel = new Panel();
+  panel.init(null, cx);
+  await settle();
+  assert.match(words(), /isn't installed/);
+  host.missing = false;
+  await click("again");
+  assert.match(words(), /This space 0/);
+});
+
+test("a refusal is shown", async () => {
+  cli("--space", "s2", "add", "A");
+  await reread();
+  panel.select(id("A"));
+  cli("remove", panel.place.task); // the panel doesn't know yet
+  await press("p");
+  assert.match(words(), /no task/);
+});

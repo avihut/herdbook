@@ -1,0 +1,1074 @@
+// The side panel: a nested list of tasks that follows the space you are in.
+// Every rule about tasks is in the `herdbook` command; what the panel works out
+// by itself is in lib.js.
+
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, ScrollHandle } from "gpui-base";
+import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, panes, run, setShared, settings, shared, spaces, theme, watchFolder } from "herdr";
+import { BIN, DIR } from "./config.js";
+import { addArgs, ago, closedSpaces, find, firstLine, guess, herdrSpaces, initial, inView, keyMove, landing, left, moveArgs, nearest, nestDraft, past, progress, project, putTask, rowsOf, travel, visit, withDraft } from "./lib.js";
+
+const MOD = "mods/herdbook";
+const STEP = 22; // how far each level moves in
+const LEAD = 20; // room for the arrow of the first level
+const WIDTH = 368; // what a pane of its own needs
+const SLOW = 200; // ms: what takes longer shows that it is going on
+const RUN = 10_000; // ms: changes with shorter pauses than this are undone together
+const gutter = (depth) => LEAD + depth * STEP; // where a row's own surface starts
+const center = (depth) => gutter(depth) + 10; // the middle of its checkbox
+const SCOPES = { space: "This space", project: "Project", all: "All" };
+const COLORS = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+
+const KEYS = [
+  ["Move between tasks", "↑ ↓  or  j k"], ["Fold, or go to the parent", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
+  ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Edit the title", "e  or  double-click"],
+  ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"],
+  ["Read its text", "o"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
+  ["This space, project, or all", "."], ["Back and forward", "[  ]"], ["Filter", "/"], ["Hide finished tasks", "d"], ["Back to the terminal", "esc"],
+];
+
+// "alt-cmd-z" and "cmd-alt-z" are the same key.
+const norm = (chord) => {
+  const parts = chord.split(/-(?=.)/);
+  const key = parts.pop();
+  return [...parts.sort(), key].join("-");
+};
+const icon = (name, size, color) => svg(`${MOD}/${name}.svg`).size(size).flex_none().text_color(color);
+// A theme color, see-through. Some of them already are.
+const fade = (color, alpha) => (color.length < 7 ? color.replace(/[^#]/g, "$&$&") : color).slice(0, 7) + alpha;
+const load = (key, other) => { try { return JSON.parse(localStorage.getItem(key)) ?? other; } catch { return other; } };
+const stop = (_e, cx) => cx.stop_propagation();
+
+export default class Herdbook extends View {
+  init(_props, cx) {
+    this.list = cx.focus_handle();
+    this.scroll = ScrollHandle.new();
+    this.heights = new Map(); // of the rows drawn so far
+    this.width = 360;
+    this.spaces = null; // null: not read yet
+    this.error = null;
+    this.place = { space: null, scope: SCOPES[load("scope")] ? load("scope") : "space", task: null, open: null };
+    this.trail = { past: [], future: [] };
+    this.folded = new Set(load("folded", []));
+    this.folds = 0; // how often something was folded or unfolded
+    this.kept = {};
+    this.hideDone = load("hideDone", false);
+    this.turn = Promise.resolve(); // one command at a time, in the order they were asked for
+    this.busy = 0;
+    this.slow = false;
+    this.acting = new Set(); // the tasks a command is running for
+    this.adding = []; // new tasks that are still being saved: { draft, title, id }
+    this.names = new Map(); // the ids they had until then, and the ones they got
+    this.streak = { n: 0, at: 0 };
+    this.made = 0;
+    this.edit = this.menu = this.drag = this.note = null;
+    this.finding = false;
+
+    this.query = InputState.new({ placeholder: "Filter by title or assignee" });
+    this.query.on("change", (_e, cx) => { this.keepSelection(); cx.notify(); });
+    this.query.on("submit", (_e, cx) => { this.list.focus(); cx.notify(); });
+    this.field = TextareaState.new({ rows: 1, placeholder: "What needs doing?" });
+    this.field.set_auto_grow(1, 12);
+    this.field.on("change", (_e, cx) => this.typed(cx));
+    this.field.on("submit", (_e, cx) => this.commit(cx, true));
+    this.field.on("blur", (_e, cx) => this.commit(cx, false));
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "focus") this.list.focus();
+        cx.notify();
+      }
+    });
+  }
+
+  // ---- reading the list
+
+  // Called by render alone: Herdr draws only what is on screen, so a hidden
+  // panel reads nothing. What it starts may not call cx.notify() before its
+  // first await.
+  tick(cx) {
+    const f = focused();
+    if (f?.terminal) this.terminal = f.terminal;
+    const live = spaces();
+    const sync = JSON.stringify(herdrSpaces(live, shared("space-hierarchy")));
+    if (live.length && sync !== this.synced && !this.error) this.read(cx, sync);
+    else if (this.stale && !this.error) this.read(cx);
+    const active = live.find((s) => s.active)?.id;
+    if (active === this.active) return;
+    const space = this.spaces?.find((s) => s.herdr === active)?.id;
+    if (!space) return;
+    this.active = active;
+    if (space === this.place.space) return;
+    if (this.place.space) visit(this.trail, { ...this.place });
+    Object.assign(this.place, { space, open: null });
+    this.keepSelection();
+  }
+
+  read(cx, sync) {
+    if (sync) this.synced = sync;
+    this.stale = false;
+    this.queue(cx, async () => {
+      try {
+        if (sync) await this.call(["spaces", "--sync", sync]);
+        this.take((await this.call(["list", "--all"])).spaces);
+        this.error = null;
+        this.watch(cx);
+      } catch (e) {
+        this.error = e;
+      }
+    });
+  }
+
+  watch(cx) {
+    if (this.watching) return;
+    this.watching = true;
+    const folder = DIR ?? `${appHome()}/memory`;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const paths = await watchFolder(folder).catch(() => []);
+        if (paths.some((p) => p === folder || /\/herdbook\.db/.test(p))) {
+          this.stale = true;
+          cx.notify();
+        } else if (!paths.length) await new Promise((go) => cx.timer.after(5000, go));
+      }
+    });
+  }
+
+  async call(args) {
+    let r;
+    try {
+      r = await exec(BIN, [...(DIR ? ["--dir", DIR] : []), "--as", "you", "--json", ...args]);
+    } catch (e) {
+      const text = String(e?.message ?? e);
+      throw Object.assign(new Error(text), { missing: /not found|no such file|cannot find/i.test(text) });
+    }
+    let out = null;
+    try { out = JSON.parse(r.stdout); } catch {}
+    if (r.code !== 0 || !out) throw new Error(out?.error ?? (r.stderr.trim() || `herdbook stopped with ${r.code}`));
+    return out;
+  }
+
+  // Runs `work` when everything asked for before it is through.
+  queue(cx, work) {
+    const before = this.turn;
+    let done;
+    this.turn = new Promise((go) => (done = go));
+    this.busy++;
+    this.since ??= Date.now();
+    cx.timer.after(SLOW, (cx) => {
+      if (!this.busy || Date.now() - this.since < SLOW - 5) return;
+      this.slow = true;
+      cx.notify();
+    });
+    cx.spawn(async (cx) => {
+      await before;
+      try {
+        await work(cx);
+      } finally {
+        done();
+        this.busy--;
+        this.since = this.busy ? Date.now() : null;
+        if (!this.busy) this.slow = false;
+        cx.notify();
+      }
+    });
+  }
+
+  real(id) { return this.names.get(id) ?? id; }
+  get(id) { return this.spaces && find(this.spaces, this.real(id)); }
+
+  // A draft whose neighbors have been saved by now, or couldn't be.
+  settled(draft) {
+    const there = (id) => (id && this.get(id) ? this.real(id) : null);
+    return { space: draft.space, parent: there(draft.parent), after: there(draft.after) };
+  }
+
+  take(list) {
+    const before = this.spaces ? this.rows() : [];
+    this.spaces = list;
+    for (const add of this.adding) this.spaces = putTask(this.spaces, this.settled(add.draft), add.id, add.title);
+    if (this.edit?.draft) this.edit.draft = this.settled(this.edit.draft);
+    this.place.task = this.real(this.place.task);
+    if (this.edit?.id && !this.get(this.edit.id)) this.edit = null;
+    if (this.drag && !this.get(this.drag.id)) this.drag = null;
+    if (this.place.open && !this.get(this.place.open)) this.place.open = null;
+    this.place.task = nearest(before, this.rows(), this.place.task);
+    this.counts(); // worked out here, a draw doesn't have to
+  }
+
+  // `make` gives the command when its turn comes, so it sees what the ones
+  // before it did. Null: there is nothing to do.
+  act(cx, make, { id, saved, done, fail, quiet } = {}) {
+    if (id) this.acting.add(id);
+    this.queue(cx, async (cx) => {
+      try {
+        const args = make();
+        if (!args) return;
+        const r = await this.call(["--with-list", ...args.map((a) => this.real(a))]);
+        saved?.(r);
+        this.take(r.spaces);
+        if (r.change) {
+          const now = Date.now();
+          this.streak = { n: now - this.streak.at < RUN ? this.streak.n + 1 : 1, at: now };
+          if (!quiet) this.tell(cx, past(r.label), { undo: true });
+        }
+        done?.(r, cx);
+      } catch (e) {
+        fail?.();
+        this.tell(cx, e.message, { bad: true });
+      } finally {
+        this.acting.delete(id);
+      }
+    });
+  }
+
+  tell(cx, text, more = {}) {
+    const note = { text, ...more };
+    this.note = note;
+    cx.timer.after(6000, (cx) => {
+      if (this.note !== note) return;
+      this.note = null;
+      cx.notify();
+    });
+  }
+
+  step(cx, how, run = false) {
+    this.act(cx, () => (run ? [how, "--run"] : [how]), {
+      done: (r, cx) => {
+        this.streak = { n: 0, at: 0 };
+        const word = how === "undo" ? "Undid" : "Redid";
+        const n = r.labels.length;
+        const text = n === 1 ? `${word}: ${r.labels[0]}` : n ? `${word} ${n} changes` : r.outcome?.kept ? "Nothing left to take back: it has changed since" : `Nothing to ${how}`;
+        this.tell(cx, text, { redo: how === "undo" && n === 1, undo: how === "redo" && n === 1 });
+        if (r.ids[0]) this.reveal(r.ids[0]);
+      },
+    });
+  }
+
+  // ---- where you are
+
+  // Keeps what `work` gave until one of `on` is different. A draw asks for the
+  // rows several times, and a long list takes a while to go through.
+  keep(name, on, work) {
+    const had = this.kept[name];
+    if (had?.on.every((x, i) => x === on[i])) return had.value;
+    const value = work();
+    this.kept[name] = { on, value };
+    return value;
+  }
+
+  members() { return this.keep("members", [this.spaces, this.place.space, this.synced], () => project(this.spaces ?? [], this.place.space, spaces().map((s) => s.id))); }
+
+  // How many tasks are left in each scope. null: not known yet.
+  counts() {
+    const { spaces: all } = this;
+    if (!all) return { space: null, project: null, all: null };
+    return this.keep("counts", [all, this.place.space, this.synced], () => ({ space: left(all.filter((s) => s.id === this.place.space)), project: left(this.members()), all: left(all) }));
+  }
+
+  // The spaces on screen. All of them leaves out the empty ones.
+  shown() {
+    const { scope, space } = this.place;
+    const all = this.spaces ?? [];
+    if (scope === "space") return all.filter((s) => s.id === space);
+    if (scope === "project") return this.members();
+    const order = spaces().map((s) => s.id);
+    const at = (s) => (order.includes(s.herdr) ? order.indexOf(s.herdr) : order.length);
+    const out = [];
+    for (const s of [...all].sort((a, b) => at(a) - at(b))) for (const m of project(all, s.id, order)) if (m.tasks.length && !out.includes(m)) out.push(m);
+    return out;
+  }
+
+  closed() {
+    const known = machines();
+    return this.keep("closed", [this.spaces, this.synced, JSON.stringify(known)], () => closedSpaces(this.spaces ?? [], spaces(), known));
+  }
+
+  rows() {
+    const { scope, space } = this.place;
+    const query = this.finding ? this.query.value() : "";
+    const closed = this.closed();
+    return this.keep("rows", [this.spaces, scope, space, this.synced, closed, this.folds, this.hideDone, query], () => rowsOf(this.shown(), { heads: this.place.scope !== "space", folded: this.folded, hideDone: this.hideDone, query, closed }));
+  }
+
+  keepSelection() { this.place.task = nearest([], this.rows(), this.place.task); }
+
+  go(cx, next) {
+    visit(this.trail, { ...this.place });
+    Object.assign(this.place, { open: null }, next);
+    if (next.scope) localStorage.setItem("scope", JSON.stringify(next.scope));
+    this.edit = this.menu = null;
+    this.keepSelection();
+    cx.notify();
+  }
+
+  travel(cx, to) {
+    const place = travel(this.trail, { ...this.place }, to, (p) => this.spaces?.some((s) => s.id === p.space) && (!p.open || this.get(p.open)));
+    if (!place) return;
+    this.place = place;
+    this.menu = null;
+    this.keepSelection();
+    cx.notify();
+  }
+
+  select(id) {
+    this.place.task = id;
+    if (this.place.open) this.place.open = this.get(id) ? id : null;
+    this.target = id; // render brings it into view
+  }
+
+  // Opens what it is folded into, and selects it.
+  reveal(id) {
+    const at = this.get(id);
+    if (!at) return;
+    this.unfold(at.space);
+    for (let up = at.parent; up; up = this.get(up.id).parent) this.unfold(up.id);
+    if (this.rows().some((r) => r.id === id)) this.select(id);
+  }
+
+  fold(id, on = !this.folded.has(id)) {
+    if (on) this.folded.add(id);
+    else this.folded.delete(id);
+    this.folds++;
+    localStorage.setItem("folded", JSON.stringify([...this.folded].slice(-2000)));
+  }
+  unfold(id) { if (this.folded.has(id)) this.fold(id, false); }
+
+  foldAll(id) {
+    const on = !this.folded.has(id);
+    const walk = (t) => { if (t.kids.length) this.fold(t.id, on); t.kids.forEach(walk); };
+    walk(this.get(id).task);
+  }
+
+  // Leave the keyboard where it was before.
+  leave() { run("pane.focus", this.terminal ? { terminal: this.terminal } : {}); }
+
+  // ---- what you can do to a task
+
+  at() { return this.spaces ? this.get(this.place.task) : null; }
+
+  openTo(cx, space) {
+    if (!this.closed().has(space)) return true;
+    this.tell(cx, "This space is closed. Its tasks can be finished, moved or deleted, but nothing can be added.");
+    return false;
+  }
+
+  finish(cx, id) { this.act(cx, () => [this.get(id)?.task.status === "done" ? "reopen" : "done", id], { id }); }
+  startStop(cx, id) { this.act(cx, () => [this.get(id)?.task.status === "doing" ? "reopen" : "start", id], { id }); }
+  importance(cx, id) {
+    this.act(cx, () => ["importance", id, { normal: "high", high: "low", low: "normal" }[this.get(id)?.task.importance]], { id });
+  }
+  remove(cx, id) { this.act(cx, () => ["remove", id], { id }); }
+
+  move(cx, id, how) {
+    if (how === "nest" || how === "unnest" ? false : this.filtered(cx)) return;
+    this.act(cx, () => {
+      const args = keyMove(this.spaces, this.place.scope === "space" ? [] : this.members(), this.closed(), this.real(id), how);
+      if (how === "nest" && args) this.unfold(args.at(-1));
+      return args;
+    }, { id, quiet: true, done: () => this.reveal(id) });
+  }
+
+  filtered(cx) {
+    if (!this.finding || !this.query.value().trim()) return false;
+    this.tell(cx, "Clear the filter to rearrange tasks");
+    return true;
+  }
+
+  // ---- typing
+
+  draft(cx, draft) {
+    if (!this.openTo(cx, draft.space)) return;
+    if (draft.parent) this.unfold(draft.parent);
+    this.unfold(draft.space);
+    this.edit = { draft };
+    this.begin("", cx);
+  }
+
+  rename(cx, id) {
+    const at = this.get(id);
+    if (!at) return;
+    this.edit = { id };
+    this.place.task = id;
+    this.begin(at.task.title, cx);
+  }
+
+  begin(text, cx) {
+    this.note = this.menu = null;
+    this.field.set_value((this.was = text));
+    this.field.focus();
+    this.target = this.edit.id ?? "draft";
+    cx.notify();
+  }
+
+  // Enter and Tab belong to the field, so they arrive as text. One more
+  // character than before is a key; more than that was pasted.
+  typed(cx) {
+    const value = this.field.value();
+    const was = this.was ?? "";
+    this.was = value;
+    if (!this.edit || !/[\n\t]/.test(value)) return;
+    const key = value.length === was.length + 1 ? value.match(/[\n\t]/)[0] : null;
+    const at = Math.max(0, this.field.selected_range().start - (key ? 1 : 0));
+    this.was = value.replace(/[\n\t]+/g, key ? "" : " ");
+    this.field.set_value(this.was);
+    this.field.set_selected_range({ start: at, end: at });
+    if (key === "\t") this.shift(cx, "nest");
+    else if (key) this.commit(cx, true);
+    cx.notify();
+  }
+
+  shift(cx, how) {
+    const { edit } = this;
+    if (edit.id) return this.move(cx, edit.id, how);
+    edit.draft = nestDraft(this.spaces, edit.draft, how);
+    if (edit.draft.parent) this.unfold(edit.draft.parent);
+    cx.notify();
+  }
+
+  // entered: Enter was pressed, and a next task is wanted. Otherwise the field
+  // has lost the keyboard, and what was typed is kept.
+  commit(cx, entered) {
+    const { edit } = this;
+    if (!edit) return;
+    const title = this.field.value().replace(/\s+/g, " ").trim();
+    const end = () => {
+      this.edit = null;
+      if (entered) this.list.focus();
+      cx.notify();
+    };
+    if (edit.id) {
+      if (title && title !== this.get(edit.id)?.task.title) this.act(cx, () => ["edit", edit.id, "--", title], { id: edit.id });
+      return end();
+    }
+    if (!title) {
+      // On an empty one, Enter steps out a level, and then stops.
+      const out = entered ? nestDraft(this.spaces, edit.draft, "unnest") : edit.draft;
+      if (out === edit.draft) return end();
+      edit.draft = out;
+      return cx.notify();
+    }
+    // It is in the list at once, and the next one can be typed while it is saved.
+    const { draft } = edit;
+    const add = { draft, title, id: `new-${++this.made}` };
+    this.adding.push(add);
+    this.spaces = putTask(this.spaces, draft, add.id, title);
+    this.place.task = add.id;
+    const gone = () => (this.adding = this.adding.filter((a) => a !== add));
+    this.act(cx, () => addArgs(this.settled(draft), title), {
+      id: add.id, quiet: true,
+      saved: (r) => { this.names.set(add.id, r.id); gone(); },
+      fail: () => { gone(); this.stale = true; },
+    });
+    if (!entered) return end();
+    this.edit = { draft: { ...draft, after: add.id } };
+    this.begin("", cx);
+  }
+
+  // ---- menus, drawn in the panel itself
+
+  assign(id) {
+    const now = this.get(id)?.task.assignee ?? null;
+    const here = this.spaces.find((s) => s.id === this.get(id).space)?.herdr;
+    const all = agents().map((a) => ({ who: `${a.space_name}/${a.pane_name ?? a.app ?? "agent"}`, near: a.space === here }));
+    const names = [...new Set(all.sort((a, b) => b.near - a.near).map((a) => a.who))];
+    const put = (who) => (cx) => this.act(cx, () => ["assign", id, ...(who ? [who] : [])], { id });
+    this.menu = {
+      title: "Assign to", at: 0,
+      items: [{ label: "You", on: now === "you", run: put("you") }, ...names.map((who) => ({ label: who, on: now === who, run: put(who) })), { label: "Nobody", on: !now, run: put(null) }],
+    };
+  }
+
+  moveTo(id) {
+    const closed = this.closed();
+    const from = this.get(id).space;
+    const near = new Set(this.members());
+    const to = [...near, ...this.spaces.filter((s) => !near.has(s))].filter((s) => !closed.has(s.id));
+    this.menu = {
+      title: "Move to", at: 0,
+      items: to.map((s) => ({ label: s.name, on: s.id === from, run: (cx) => this.act(cx, () => ["--space", s.id, "move", id], { id }) })),
+    };
+  }
+
+  actions(id) {
+    const { task, space } = this.get(id);
+    this.menu = {
+      title: task.title, at: 0,
+      items: [
+        { label: task.status === "done" ? "Reopen" : "Finish", key: "space", run: (cx) => this.finish(cx, id) },
+        { label: task.status === "doing" ? "Not in progress" : "In progress", key: "s", run: (cx) => this.startStop(cx, id) },
+        { label: "Edit the title", key: "e", run: (cx) => this.rename(cx, id) },
+        { label: "New subtask", key: "⇧↩", run: (cx) => this.draft(cx, { space, parent: id, after: null }) },
+        { label: "Assign", key: "a", run: () => this.assign(id) },
+        { label: "Importance", key: "p", run: (cx) => this.importance(cx, id) },
+        { label: "Move to another space", key: "m", run: () => this.moveTo(id) },
+        { label: "Read its text", key: "o", run: (cx) => this.go(cx, { open: id, task: id }) },
+        { label: "Delete", key: "⌫", run: (cx) => this.remove(cx, id) },
+      ],
+    };
+  }
+
+  pick(cx, item) {
+    this.menu = null;
+    item?.run?.(cx);
+    cx.notify();
+  }
+
+  // ---- the keyboard
+
+  key(e, cx) {
+    const k = norm(e.keystroke);
+    if (!this.handle(k, e, cx)) return;
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  // Says whether the key was used.
+  handle(k, e, cx) {
+    if (this.drag?.on) { if (k === "escape") this.drag = null; return k === "escape"; }
+    if (this.edit) {
+      if (k === "escape") { this.edit = null; this.list.focus(); return true; }
+      if (k === "shift-tab") { this.shift(cx, "unnest"); return true; }
+      return false;
+    }
+    if (this.menu) {
+      const { items } = this.menu;
+      const move = { down: 1, j: 1, up: -1, k: -1 }[k];
+      if (move) this.menu.at = (this.menu.at + move + items.length) % items.length;
+      else if (k === "enter" || k === "space") this.pick(cx, items[this.menu.at]);
+      else if (k === "escape" || k === "left" || k === "?" || k === "shift-/") this.menu = null;
+      return true;
+    }
+    if (!this.list.is_focused()) {
+      if (k === "escape") { this.unfilter(); return true; }
+      if (k === "down") { this.list.focus(); return true; }
+      return false;
+    }
+    const command = this.commands(cx)[k] ?? this.commands(cx)[e.key_char];
+    if (!command) return false;
+    command();
+    return true;
+  }
+
+  commands(cx) {
+    const rows = this.spaces ? this.rows() : [];
+    const i = rows.findIndex((r) => r.id === this.place.task);
+    const row = rows[i];
+    const id = row?.kind === "task" ? row.id : null;
+    const to = (j) => rows[j] && this.select(rows[j].id);
+    const onTask = (f) => () => { if (id) f(id); };
+    const down = () => to(i < 0 ? 0 : Math.min(rows.length - 1, i + 1));
+    const up = () => to(Math.max(0, i - 1));
+    const out = () => {
+      if (this.place.open) return this.travel(cx, "back");
+      if (row?.open && row.kids && !this.finding) return this.fold(row.id, true);
+      const parent = rows.findLastIndex((r, j) => j < i && (r.kind === "space" ? row?.kind === "task" : r.depth < row?.depth));
+      if (parent >= 0) to(parent);
+    };
+    const into = () => {
+      if (!row) return;
+      if (row.kids && !row.open) this.fold(row.id, false);
+      else if (row.kids) to(i + 1);
+    };
+    const add = (sub) => () => {
+      const space = row?.space ?? this.shown()[0]?.id ?? this.place.space;
+      if (!space) return;
+      if (!id) return this.draft(cx, { space, parent: null, after: null });
+      this.draft(cx, sub ? { space, parent: id, after: null } : { space, parent: this.get(id).parent?.id ?? null, after: id });
+    };
+    const zoom = () => {
+      const names = this.scopes();
+      this.go(cx, { scope: names[(names.indexOf(this.place.scope) + 1) % names.length] });
+    };
+    const leave = () => {
+      if (this.place.open) return this.travel(cx, "back");
+      if (this.finding) return this.unfilter();
+      this.leave();
+    };
+    return {
+      down, j: down, up, k: up, left: out, h: out, right: into, l: into,
+      home: () => to(0), end: () => to(rows.length - 1),
+      enter: add(false), "shift-enter": add(true),
+      space: onTask((id) => this.finish(cx, id)), s: onTask((id) => this.startStop(cx, id)), e: onTask((id) => this.rename(cx, id)),
+      tab: onTask((id) => this.move(cx, id, "nest")), "shift-tab": onTask((id) => this.move(cx, id, "unnest")),
+      "alt-up": onTask((id) => this.move(cx, id, "up")), "alt-down": onTask((id) => this.move(cx, id, "down")),
+      m: onTask((id) => this.moveTo(id)), a: onTask((id) => this.assign(id)), p: onTask((id) => this.importance(cx, id)),
+      o: () => (id ? this.go(cx, { open: id, task: id }) : row && this.go(cx, { scope: "space", space: row.space })),
+      backspace: onTask((id) => this.remove(cx, id)), delete: onTask((id) => this.remove(cx, id)),
+      "cmd-z": () => this.step(cx, "undo"), "cmd-shift-z": () => this.step(cx, "redo"), "alt-cmd-z": () => this.step(cx, "undo", true),
+      ".": zoom, "[": () => this.travel(cx, "back"), "]": () => this.travel(cx, "forward"),
+      "alt-left": () => this.travel(cx, "back"), "alt-right": () => this.travel(cx, "forward"),
+      "/": () => this.filter(), d: () => this.toggleDone(),
+      "?": () => (this.menu = { title: "Keys", at: 0, keys: true, items: KEYS.map(([label, key]) => ({ label, key })) }),
+      escape: leave,
+    };
+  }
+
+  filter() {
+    this.finding = true;
+    this.place.open = null;
+    this.query.focus();
+  }
+
+  unfilter() {
+    this.finding = false;
+    this.query.set_value("");
+    this.list.focus();
+  }
+
+  toggleDone() {
+    this.hideDone = !this.hideDone;
+    localStorage.setItem("hideDone", JSON.stringify(this.hideDone));
+    this.keepSelection();
+  }
+
+  // ---- dragging
+
+  press(e, cx, row) {
+    this.list.focus();
+    this.menu = null;
+    if (e.click_count === 2) return this.rename(cx, row.id);
+    this.place.task = row.id;
+    const x = (e.local_position?.x ?? 0) / this.zoom();
+    this.drag = { id: row.id, x: e.position.x, y: e.position.y, grab: x - gutter(row.depth) };
+    cx.notify();
+  }
+
+  zoom() { return settings().zoom || 1; }
+
+  // The list tells where the pointer is, and the row under it which row that is.
+  dragTo(e, cx) {
+    const d = this.drag;
+    if (!d) return;
+    if (e.pressed_button !== "left") { this.drag = null; return cx.notify(); } // let go where nobody saw it
+    const zoom = this.zoom();
+    if (!d.on) {
+      if (Math.hypot(e.position.x - d.x, e.position.y - d.y) < 5 * zoom) return;
+      if (this.filtered(cx)) { this.drag = null; return cx.notify(); }
+      d.on = true;
+      d.moving = new Set();
+      const walk = (t) => { d.moving.add(t.id); t.kids.forEach(walk); };
+      walk(this.get(d.id).task);
+      this.scrolling(cx, d);
+    }
+    const { bounds: b, position: p } = e;
+    d.at = { x: (p.x - b.x) / zoom, y: (p.y - b.y) / zoom, width: b.width / zoom, height: b.height / zoom };
+    if (p.x < b.x - 12 || p.x > b.x + b.width + 12 || p.y < b.y - 12 || p.y > b.y + b.height + 12) d.over = d.to = null;
+    cx.notify();
+  }
+
+  dragOver(e, cx, id) {
+    const d = this.drag;
+    if (!d?.on) return;
+    const x = e.local_position.x / this.zoom();
+    this.aim(cx, { id, part: e.local_position.y / e.bounds.height, want: Math.round((x - d.grab - LEAD) / STEP) });
+  }
+
+  aim(cx, over) {
+    const d = this.drag;
+    d.over = over;
+    const rows = this.rows();
+    const at = rows.findIndex((r) => r.id === over.id);
+    const last = at < 0;
+    const to = landing(rows, last ? rows.length - 1 : at, last ? 0.99 : over.part, over.want, d.moving, this.place.space);
+    const from = this.get(d.id).space;
+    d.to = to && (to.space === from || !this.closed().has(to.space)) ? to : null;
+    // Resting on something folded opens it.
+    const on = d.to && rows[d.to.mode === "into" ? d.to.row : d.to.after];
+    const spring = on && !on.open && on.kids && (d.to.mode === "into" || on.kind === "space") ? on.id : null;
+    if (spring !== d.spring) {
+      d.spring = spring;
+      if (spring) cx.timer.after(550, (cx) => {
+        if (this.drag !== d || d.spring !== spring) return;
+        this.unfold(spring);
+        d.spring = null;
+        cx.notify();
+      });
+    }
+    cx.notify();
+  }
+
+  // Near the top or bottom edge, the list goes on by itself.
+  scrolling(cx, d) {
+    const timer = cx.timer.every(90, (cx) => {
+      if (this.drag !== d) return timer.cancel();
+      const by = !d.at || !d.over ? 0 : d.at.y < 30 ? -1 : d.at.y > d.at.height - 30 ? 1 : 0;
+      if (!by) return;
+      const rows = this.rows();
+      const next = rows.findIndex((r) => r.id === d.over.id) + by;
+      if (!rows[next]) return;
+      this.target = rows[next].id;
+      this.aim(cx, { ...d.over, id: rows[next].id, part: by > 0 ? 0.99 : 0.01 });
+    });
+  }
+
+  drop(cx) {
+    const d = this.drag;
+    this.drag = null;
+    if (!d?.on) return;
+    const { to, id } = d;
+    if (to) {
+      if (to.parent) this.unfold(to.parent);
+      this.unfold(to.space);
+      this.act(cx, () => moveArgs(this.spaces, this.real(id), to), { id, done: () => this.reveal(id) });
+    }
+    cx.notify();
+  }
+
+  // ---- pieces
+
+  iconButton(id, name, label, t, onClick, { off, on } = {}) {
+    return Button.new(id).size(26).flex().flex_none().items_center().justify_center().rounded(6).accessibility_label(label).tooltip(label).disabled(Boolean(off))
+      .when(Boolean(on), (el) => el.bg(t.selected))
+      .when(!off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); cx.notify(); }))
+      .child(icon(name, 14, off ? t.border : on ? t.foreground : t.muted));
+  }
+
+  // Stands in for text that is on its way, in the place and size it will have.
+  bar(width, t, height = 9) {
+    return div().w(width).max_w("100%").h(height).flex_none().rounded(4).bg(fade(t.foreground, "26")).loop("opacity", { from: 0.35, to: 1, period: 1600 });
+  }
+
+  // A count on a surface of its own. null: it is on its way.
+  pill(n, t) {
+    if (n === null) return this.bar(20, t, 16).rounded(8);
+    return div().flex_none().h(16).min_w(16).px(5).flex().items_center().justify_center().rounded(8).bg(fade(t.foreground, "1f")).text_size(10.5).text_color(t.foreground).child(String(n));
+  }
+
+  link(id, label, t, onClick) {
+    return div().id(id).flex_none().cursor_pointer().font_semibold().text_color(t.foreground).hover((s) => s.opacity(0.75)).on_mouse_down("left", stop)
+      .on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
+  }
+
+  color(space) {
+    const c = shared("space.colors")?.[space?.herdr];
+    return !c ? null : c.startsWith("#") ? c : COLORS[c] ?? null;
+  }
+
+  // Who it is assigned to, in the color of the agent's space.
+  who(who, t) {
+    const color = who === "you" ? t.muted : this.color(this.spaces.find((s) => s.name === who.split("/")[0])) ?? t.muted;
+    return div().id("who").size(16).flex_none().flex().items_center().justify_center().rounded(8).border_1().border_color(color).text_size(9.5).font_semibold().text_color(t.foreground)
+      .tooltip(who === "you" ? "You" : who).child(initial(who));
+  }
+
+  checkbox(task, t, { gone, busy } = {}) {
+    if (busy) return icon("spinner", 14, t.muted).spin(900);
+    const done = task.status === "done";
+    const doing = task.status === "doing";
+    const border = doing ? t.working : done ? t.border : gone ? t.border : t.dim;
+    return div().size(14).flex_none().relative().overflow_hidden().flex().items_center().justify_center().rounded(4).border_1().border_color(border).when(done, (el) => el.bg(t.selected))
+      .when(doing, (el) => el.child(div().absolute().left(0).right(0).bottom(0).h(6).bg(t.working)))
+      .when(done, (el) => el.child(icon("check", 10, t.muted)));
+  }
+
+  // ---- header, tabs and the strip at the bottom
+
+  scopes() { return this.members().length > 1 ? ["space", "project", "all"] : ["space", "all"]; }
+
+  header(t) {
+    const { scope, open, space } = this.place;
+    const here = this.spaces?.find((s) => s.id === space);
+    const top = this.members()[0];
+    const name = scope === "all" ? "All tasks" : scope === "project" ? top?.name : here?.name;
+    const up = open ? [name, (cx) => this.go(cx, {})] : scope === "space" && top && top !== here ? [top.name, (cx) => this.go(cx, { scope: "project" })] : null;
+    const crumb = ([label, onClick]) => Button.new("up").h(24).px(4).min_w(0).flex().items_center().rounded(5).cursor_pointer().text_color(t.muted).accessibility_label(label).tooltip(label)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => onClick(cx)).child(div().min_w(0).truncate().child(label));
+    return h_flex().h(42).flex_none().px(8).gap(2).items_center().text_size(14)
+      .child(this.iconButton("back", "back", "Back", t, (cx) => this.travel(cx, "back"), { off: !this.trail.past.length }))
+      .child(this.iconButton("forward", "forward", "Forward", t, (cx) => this.travel(cx, "forward"), { off: !this.trail.future.length }))
+      .child(h_flex().flex_1().min_w(0).pl(4).items_center()
+        .children(!this.spaces && !this.error ? [this.bar(120, t, 11)] : [
+          ...(up ? [crumb(up), div().flex_none().text_color(t.muted).child("/")] : []),
+          div().min_w(0).pl(up ? 4 : 0).truncate().font_semibold().child(open ? "Task" : name ?? "Tasks"),
+        ]))
+      .child(this.iconButton("filter", "search", "Filter", t, () => (this.finding ? this.unfilter() : this.filter()), { on: this.finding }));
+  }
+
+  tabs(t) {
+    const all = this.spaces;
+    const counts = this.counts();
+    return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(this.scopes().map((scope) => {
+      const on = this.place.scope === scope;
+      return Button.new(`scope-${scope}`).h(26).pl(9).pr(6).gap(6).flex().flex_none().items_center().rounded(6).cursor_pointer().text_size(12).font_medium()
+        .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { if (!on || this.place.open) this.go(cx, { scope }); this.list.focus(); })
+        .child(SCOPES[scope]).when(!this.error || Boolean(all), (el) => el.child(this.pill(counts[scope], t)));
+    }));
+  }
+
+  foot(t) {
+    const strip = (...children) => h_flex().h(28).flex_none().px(12).gap(12).items_center().border_t(1).border_color(t.border).text_size(11.5).text_color(t.muted).overflow_hidden().children(children);
+    const { note } = this;
+    if (this.slow) return strip(icon("spinner", 12, t.muted).spin(900), this.acting.size ? "Saving" : "Loading");
+    if (note) {
+      const { n } = this.streak;
+      return strip(
+        div().flex_1().min_w(0).truncate().text_color(note.bad ? t.blocked : t.foreground).child(note.text),
+        ...(note.undo && n >= 4 ? [this.link("undo-all", `Undo all ${n}`, t, (cx) => this.step(cx, "undo", true))] : []),
+        ...(note.undo ? [this.link("undo", "Undo", t, (cx) => this.step(cx, "undo"))] : []),
+        ...(note.redo ? [this.link("redo", "Redo", t, (cx) => this.step(cx, "redo"))] : []),
+      );
+    }
+    const hint = (key, label) => h_flex().flex_none().gap(4).child(div().text_color(t.foreground).child(key)).child(label);
+    if (this.edit) return strip(hint("↩", this.edit.id ? "save" : "next"), hint("⇥", "nest"), hint("esc", "cancel"));
+    if (this.list.is_focused()) return strip(hint("↩", "new"), hint("space", "done"), hint("⇥", "nest"), hint("⌥↑↓", "move"), hint("?", "keys"));
+    const key = keys().find((k) => String(k.action).includes("herdbook-toggle"))?.keys;
+    return strip(key ? hint(String(key).replace("cmd-", "⌘").replace("shift-", "⇧").replace("ctrl-", "⌃").replace("alt-", "⌥").toUpperCase(), "to type here") : "Click a task to use the keyboard");
+  }
+
+  // ---- rows
+
+  // The rows to draw: those in view, and some on either side.
+  view(rows, extra, offset = this.scroll.offset().y) {
+    const heights = rows.map((r) => this.heights.get(r.id) ?? guess(r, this.width - gutter(r.depth) - 90));
+    return { heights, ...inView(heights, offset, this.scroll.viewport_size().height || 600, extra) };
+  }
+
+  scrolled(cx, by = 0) {
+    if (!this.range || !this.drawn) return;
+    const { from, to } = this.view(this.drawn, 100, Math.max(0, this.scroll.offset().y - by));
+    if (from < this.range.from || to > this.range.to) cx.notify();
+  }
+
+  // The lines that tie a task to its parent. Each stretch is drawn once.
+  lines(row, t) {
+    const line = (x) => div().absolute().left(x).w(1).bg(t.border);
+    const out = [];
+    for (let k = 1; k < row.depth; k++) if (row.through[k]) out.push(line(center(k - 1)).top(0).bottom(0));
+    if (row.depth) {
+      const x = center(row.depth - 1);
+      if (!row.last) {
+        out.push(line(x).top(0).bottom(0));
+        if (!row.kids) out.push(div().absolute().left(x).top(15).w(11).h(1).bg(t.border));
+      } else if (row.kids) out.push(line(x).top(0).h(16));
+      else out.push(div().absolute().left(x).top(0).w(11).h(16).border_l(1).border_b(1).border_color(t.border).rounded_bl(6));
+    }
+    if (row.kids && row.open) out.push(line(center(row.depth)).top(24).bottom(0));
+    return out;
+  }
+
+  arrow(row, t) {
+    return div().id(`fold-${row.id}`).absolute().top(8).left(gutter(row.depth) - 13).size(14).flex().items_center().justify_center().cursor_pointer().on_mouse_down("left", stop)
+      .on_click((e, cx) => {
+        if (e.modifiers.alt && row.kind === "task") this.foldAll(row.id);
+        else this.fold(row.id);
+        this.keepSelection();
+        cx.notify();
+      })
+      .child(icon(row.open ? "chevron-down" : "chevron-right", 11, t.dim));
+  }
+
+  // Where a dragged task will land: a line below this row, as deep as it will be.
+  mark(to, t, top) {
+    return div().absolute().left(gutter(to.depth) + 3).right(4).h(2).rounded(1).bg(t.accent).when(Boolean(top), (el) => el.top(0)).when(!top, (el) => el.bottom(-1))
+      .child(div().absolute().left(-5).top(-3).size(8).rounded(4).border_2().border_color(t.accent).bg(t.background));
+  }
+
+  surface(row, t) {
+    const on = this.place.task === row.id && !this.edit?.draft;
+    const keyboard = on && (this.list.is_focused() || this.edit?.id === row.id);
+    const { to } = this.drag ?? {};
+    const into = to?.mode === "into" && to.parent === row.id;
+    return h_flex().id(`row-${row.id}`).flex_1().min_w(0).min_h(30).items_start().pl(2).pr(4).gap(8).rounded(8).border_1()
+      .border_color(into ? t.accent : keyboard ? fade(t.accent, "99") : fade(t.accent, "00"))
+      .bg(into ? fade(t.accent, "44") : keyboard ? fade(t.accent, "2e") : on ? t.selected : fade(t.hover, "00"))
+      .when(!on && !this.drag?.on, (el) => el.hover((s) => s.bg(t.hover)));
+  }
+
+  measured(id, size) { this.heights.set(id, size.height); }
+
+  task(row, t) {
+    const { task } = row;
+    const { id } = task;
+    const { all, finished } = progress(task);
+    const { to, on: dragging, moving } = this.drag ?? {};
+    const editing = this.edit?.id === id;
+    const done = task.status === "done";
+    const busy = this.slow && this.acting.has(id);
+    const text = firstLine(task.body);
+    return h_flex().id(`task-${id}`).relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).on_size_change((size) => this.measured(id, size))
+      .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
+      .on_mouse_down("left", (e, cx) => { if (!editing) this.press(e, cx, row); })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.actions(id); cx.notify(); })
+      .children(this.lines(row, t))
+      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
+      .child(this.surface(row, t).when(row.gone, (el) => el.opacity(0.55)).when(Boolean(moving?.has(id)), (el) => el.opacity(0.4))
+        .child(div().id(`tick-${id}`).h(28).flex_none().flex().items_center().cursor_pointer().accessibility_label(done ? "Reopen" : "Finish").on_mouse_down("left", stop)
+          .on_click((_e, cx) => { this.place.task = id; this.list.focus(); this.finish(cx, id); cx.notify(); }).child(this.checkbox(task, t, { gone: row.gone, busy })))
+        .child(v_flex().flex_1().min_w(0).py(5)
+          .child(editing ? Textarea.new(this.field).w_full().text_size(13).line_height(18) : div().w_full().min_w(0).line_height(18).text_color(done ? t.dim : t.foreground).when(done, (el) => el.line_through()).child(task.title))
+          .when(Boolean(text), (el) => el.child(h_flex().id(`text-${id}`).min_w(0).gap(5).items_center().cursor_pointer().text_size(11.5).line_height(17).text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
+            .on_click((_e, cx) => { this.list.focus(); this.go(cx, { open: id, task: id }); }).child(icon("text", 11, t.muted)).child(div().flex_1().min_w(0).truncate().child(text)))))
+        .child(h_flex().h(28).flex_none().gap(6).items_center()
+          .when(task.importance !== "normal", (el) => el.child(icon(task.importance, 12, task.importance === "high" ? t.blocked : t.dim)))
+          .when(Boolean(task.assignee), (el) => el.child(this.who(task.assignee, t)))
+          .when(all > 0, (el) => el.child(this.pill(`${finished}/${all}`, t)))
+          .child(this.plus(`sub-${id}`, "New subtask", t, (cx) => this.draft(cx, { space: row.space, parent: id, after: null })))))
+      .when(to?.mode === "line" && to.after >= 0 && this.drawn[to.after]?.id === id, (el) => el.child(this.mark(to, t)))
+      .when(to?.mode === "line" && to.after < 0 && this.drawn[0]?.id === id, (el) => el.child(this.mark(to, t, true)));
+  }
+
+  // Always there, so it never changes how a title wraps. It only shows its sign
+  // where the pointer is.
+  plus(id, label, t, onClick) {
+    return div().id(id).size(18).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer().text_size(15).line_height(18).text_color(fade(t.muted, "55")).tooltip(label)
+      .hover((s) => s.bg(t.border).text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx)).child("+");
+  }
+
+  space(row, t, first) {
+    const { to, on: dragging } = this.drag ?? {};
+    const space = this.spaces.find((s) => s.id === row.id);
+    const color = this.color(space) ?? t.dim;
+    return h_flex().id(`space-${row.id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8))
+      .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, row.id)))
+      .on_mouse_down("left", (_e, cx) => { this.place.task = row.id; this.list.focus(); cx.notify(); })
+      .child(this.arrow(row, t))
+      .child(this.surface(row, t).items_center().when(row.gone, (el) => el.opacity(0.55))
+        .child(div().size(18).flex_none().flex().items_center().justify_center().rounded(5).bg(color).text_size(10.5).font_semibold().text_color("#ffffff").child(initial(row.name)))
+        .child(div().id(`go-${row.id}`).min_w(0).truncate().font_semibold().cursor_pointer().hover((s) => s.opacity(0.75)).tooltip(`Only ${row.name}`).on_mouse_down("left", stop)
+          .on_click((_e, cx) => { this.list.focus(); this.go(cx, { scope: "space", space: row.id }); }).child(row.name))
+        .when(row.gone, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child("closed")))
+        .child(div().flex_1())
+        .child(this.pill(row.count, t))
+        .when(!row.gone, (el) => el.child(this.plus(`add-${row.id}`, "New task", t, (cx) => this.draft(cx, { space: row.id, parent: null, after: null })))))
+      .when(to?.mode === "line" && this.drawn[to.after]?.id === row.id, (el) => el.child(this.mark(to, t)));
+  }
+
+  draftRow(row, t) {
+    return h_flex().id("draft").relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).children(this.lines(row, t))
+      .child(h_flex().flex_1().min_w(0).min_h(30).items_start().pl(2).pr(4).gap(8).rounded(8).border_1().border_color(fade(t.accent, "99")).bg(fade(t.accent, "2e"))
+        .child(div().h(28).flex_none().flex().items_center().child(this.checkbox({ status: "todo" }, t)))
+        .child(div().flex_1().min_w(0).py(5).child(Textarea.new(this.field).w_full().text_size(13).line_height(18))));
+  }
+
+  // ---- what is in the panel
+
+  waiting(t) {
+    const rows = [[0, 170], [1, 130], [1, 190], [2, 110], [0, 150], [0, 200], [1, 120]];
+    return v_flex().id("waiting").flex_1().accessibility_label("Loading tasks").pt(6)
+      .children(rows.map(([depth, width]) => h_flex().h(30).flex_none().pl(gutter(depth) + 3).gap(8).items_center().child(this.bar(14, t, 14)).child(this.bar(width, t, 10))));
+  }
+
+  message(t, title, lines, button) {
+    return v_flex().flex_1().px(20).pt(28).gap(8).child(div().font_semibold().child(title)).children(lines.map((l) => (typeof l === "string" ? div().text_color(t.muted).line_height(19).child(l) : l)))
+      .when(Boolean(button), (el) => el.child(h_flex().pt(6).child(Button.new("again").h(28).px(11).flex().flex_none().items_center().rounded(7).border_1().border_color(t.border).text_size(12).font_medium().cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { button[1](cx); cx.notify(); }).child(button[0]))));
+  }
+
+  code(t, text) { return div().px(8).py(5).rounded(6).bg(t.selected).font_family(settings().font ?? "Menlo").text_size(12).child(text); }
+
+  failed(t) {
+    const again = ["Try again", () => { this.error = null; this.synced = null; }];
+    if (this.error.missing) {
+      return this.message(t, "The herdbook command isn't installed", ["The panel shows what this command keeps. In the Herdbook folder, run:", this.code(t, "mise run install")], again);
+    }
+    return this.message(t, "The list can't be read", [this.error.message], again);
+  }
+
+  empty(t) {
+    if (this.finding && this.query.value().trim()) return this.message(t, "No task matches", ["Finished tasks are searched too."]);
+    const space = this.place.space;
+    const hidden = this.hideDone && this.shown().some((s) => s.tasks.length);
+    if (hidden) return this.message(t, "Everything here is done", [], ["Show finished tasks", () => this.toggleDone()]);
+    if (this.place.scope === "all") return this.message(t, "No tasks yet", ["Go to a space to add the first one."]);
+    return this.message(t, "No tasks yet", ["Agents in this space can add them too, with the herdbook command."], this.closed().has(space) ? null : ["New task", (cx) => this.draft(cx, { space, parent: null, after: null })]);
+  }
+
+  // One task's text. Writing it comes with the pane beside the agent.
+  reading(t) {
+    const { task } = this.get(this.place.open);
+    const now = Date.now();
+    const facts = [
+      { todo: "To do", doing: "In progress", done: `Finished ${ago(task.finished ?? task.changed, now)}` }[task.status],
+      ...(task.importance === "normal" ? [] : [`${task.importance === "high" ? "High" : "Low"} importance`]),
+      ...(task.assignee ? [`Assigned to ${task.assignee}`] : []),
+    ];
+    return v_flex().id("reading").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(8)
+      .child(h_flex().items_start().gap(9).child(div().h(21).flex_none().flex().items_center().child(this.checkbox(task, t))).child(div().flex_1().min_w(0).text_size(15).line_height(21).font_semibold().child(task.title)))
+      .child(div().text_size(12).line_height(17).text_color(t.muted).child(facts.join(" · ")))
+      .child(div().text_size(12).line_height(17).text_color(t.muted).child(`Added ${ago(task.created, now)} by ${task.created_by}${task.changed > task.created ? ` · changed ${ago(task.changed, now)}` : ""}`))
+      .child(div().pt(8).child(task.body ? TextView.markdown(`body-${task.id}`, task.body).selectable(true) : div().text_color(t.muted).child("No text yet.")));
+  }
+
+  sheet(t) {
+    const { title, items, at, keys: list } = this.menu;
+    const close = (_e, cx) => { cx.stop_propagation(); this.menu = null; cx.notify(); };
+    return div().id("sheet").absolute().inset_0().flex().flex_col().justify_end().p(8).on_mouse_down("left", close).on_mouse_down("right", close)
+      .child(v_flex().id("menu").w_full().max_h("100%").min_h(0).rounded(9).border_1().border_color(t.input).bg(t.popover).p(4).on_mouse_down("left", stop)
+        .child(div().px(9).pt(5).pb(4).flex_none().truncate().text_size(11.5).text_color(t.muted).child(title))
+        .child(v_flex().id("items").min_h(0).overflow_y_scrollbar().children(items.map((item, i) => h_flex().id(`item-${i}`).min_h(list ? 24 : 28).flex_none().px(9).gap(8).items_center().rounded(6).text_size(12.5)
+          .when(!list, (el) => el.cursor_pointer().when(i === at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(cx, item)))
+          .child(div().flex_1().min_w(0).truncate().text_color(list ? t.muted : t.foreground).child(item.label))
+          .when(Boolean(item.on), (el) => el.child(icon("check", 12, t.muted)))
+          .when(Boolean(item.key), (el) => el.child(div().flex_none().text_size(11.5).text_color(list ? t.foreground : t.muted).child(item.key)))))));
+  }
+
+  ghost(t) {
+    const { at, id, moving } = this.drag;
+    if (!at) return null;
+    const room = Math.max(120, Math.min(280, at.width * 0.8));
+    return h_flex().absolute().left(Math.max(6, Math.min(at.x + 14, at.width - room - 6))).top(Math.min(at.y + 14, at.height - 34)).max_w(room).h(30).px(10).gap(8).items_center().rounded(8).border_1().border_color(t.input).bg(fade(t.popover, "d0")).shadow_lg()
+      .child(div().min_w(0).truncate().child(this.get(id).task.title)).when(moving.size > 1, (el) => el.child(this.pill(moving.size, t)));
+  }
+
+  body(t) {
+    if (this.error && !this.spaces) return this.failed(t);
+    if (!this.spaces || !this.spaces.some((s) => s.id === this.place.space)) return this.waiting(t);
+    if (this.place.open) return this.reading(t);
+    const rows = (this.drawn = withDraft(this.rows(), this.edit?.draft));
+    if (!rows.length) return this.empty(t);
+    const draw = (row) => (row.kind === "space" ? this.space(row, t, row === rows[0]) : row.kind === "draft" ? this.draftRow(row, t) : this.task(row, t));
+    let range = this.view(rows, 300);
+    const target = this.target ? rows.findIndex((r) => r.id === this.target) : -1;
+    this.target = null;
+    if (target >= 0) {
+      if (target < range.from || target >= range.to) {
+        const top = range.heights.slice(0, target).reduce((a, b) => a + b, 0);
+        range = this.view(rows, 300, Math.max(0, top - 200));
+      }
+      this.scroll.scroll_to_item(target - range.from + 1);
+    }
+    this.range = range;
+    return v_flex().id("rows").flex_1().min_h(0).pt(4).overflow_y_scrollbar().track_scroll(this.scroll)
+      .on_scroll_wheel((e, cx) => this.scrolled(cx, e.delta.y))
+      .child(div().h(range.above).flex_none()).children(rows.slice(range.from, range.to).map(draw)).child(div().h(range.below).flex_none())
+      .child(div().id("rest").flex_1().min_h(40).when(Boolean(this.drag?.on), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, null)))
+        .on_mouse_down("left", (e, cx) => {
+          this.list.focus();
+          if (e.click_count === 2) this.draft(cx, { space: rows.at(-1).space, parent: null, after: null });
+          cx.notify();
+        }));
+  }
+
+  sized({ width }) {
+    if (width !== this.width) this.heights.clear(); // titles wrap anew
+    this.width = width;
+    // A split gives a new pane half the tab, which is more than it needs.
+    const tab = shared("herdbook.fit");
+    const pane = tab && panes().find((p) => p.mod === "herdbook" && p.tab === tab);
+    if (!pane) return;
+    setShared("herdbook.fit", null);
+    run("pane.rename", { pane: pane.pane, name: "Tasks" });
+    const spare = Math.round(width / this.zoom() - WIDTH);
+    if (spare > 40) run("pane.resize", { direction: "right", pane: pane.pane, px: spare });
+  }
+
+  render(cx) {
+    this.tick(cx);
+    const t = theme();
+    return v_flex().id("herdbook").on_size_change((size) => this.sized(size)).size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.list)
+      .on_key_down((e, cx) => this.key(e, cx))
+      .on_mouse_down("back", (_e, cx) => this.travel(cx, "back")).on_mouse_down("forward", (_e, cx) => this.travel(cx, "forward"))
+      .child(this.header(t))
+      .child(this.tabs(t))
+      .when(this.finding, (el) => el.child(h_flex().h(34).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).child(icon("search", 13, t.muted)).child(Input.new(this.query).flex_1().text_size(13))))
+      .child(div().id("body").relative().flex().flex_col().flex_1().min_h(0)
+        .when(Boolean(this.drag), (el) => el.on_window_mouse_move((e, cx) => this.dragTo(e, cx)).on_window_mouse_up("left", (_e, cx) => this.drop(cx)))
+        .child(this.body(t))
+        .when(Boolean(this.drag?.on && this.drag.at), (el) => el.child(this.ghost(t)))
+        .when(Boolean(this.menu), (el) => el.child(this.sheet(t))))
+      .child(this.foot(t));
+  }
+}

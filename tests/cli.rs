@@ -294,3 +294,35 @@ fn a_change_can_return_the_list() {
     assert_eq!(undone["ids"][0], id.as_str());
     assert_eq!(undone["spaces"][0]["tasks"][0]["status"], "todo");
 }
+
+#[test]
+fn a_task_can_be_added_between_others() {
+    let dir = desk();
+    let first = add(&dir, "First", &[]);
+    let last = add(&dir, "Last", &[]);
+    let kid = add(&dir, "Kid", &["--under", &first]);
+    ok(&dir, &["add", "Second", "--after", &first]);
+    ok(&dir, &["add", "Third", "--before", &last]);
+    ok(&dir, &["done", &first]);
+    ok(&dir, &["add", "Elder kid", "--before", &kid]);
+    let all: Value = serde_json::from_str(&ok(&dir, &["--json", "list", "--all"])).unwrap();
+    let tasks = all["spaces"][0]["tasks"].as_array().unwrap();
+    let titles = |tasks: &[Value]| -> Vec<String> {
+        (tasks
+            .iter()
+            .map(|t| t["title"].as_str().unwrap().to_string()))
+        .collect()
+    };
+    assert_eq!(titles(tasks), ["First", "Second", "Third", "Last"]);
+    assert_eq!(
+        titles(tasks[0]["kids"].as_array().unwrap()),
+        ["Elder kid", "Kid"]
+    );
+    assert_eq!(
+        tasks[0]["status"], "todo",
+        "something is left to do under it"
+    );
+    // One step to undo, not two.
+    ok(&dir, &["undo"]);
+    assert!(!list(&dir).contains("Elder kid"));
+}

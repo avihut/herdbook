@@ -26,5 +26,7 @@ pre-push:
       run: mise run clippy
     - name: test
       run: mise run test
+    - name: panel
+      run: mise run panel:test
     - name: deny
       run: mise run deny

@@ -59,8 +59,12 @@ enum Cmd {
         #[arg(required = true)]
         title: Vec<String>,
         /// Put it under this task
-        #[arg(long, value_name = "ID")]
+        #[arg(long, value_name = "ID", conflicts_with_all = ["before", "after"])]
         under: Option<Id>,
+        #[arg(long, value_name = "ID", conflicts_with = "after")]
+        before: Option<Id>,
+        #[arg(long, value_name = "ID")]
+        after: Option<Id>,
     },
     /// Mark a task as in progress
     Start { id: Id },
@@ -80,7 +84,7 @@ enum Cmd {
     Assign { id: Id, name: Option<String> },
     /// Set how important a task is
     Importance { id: Id, level: Importance },
-    /// Move a task, with everything under it. Without a place, to the top of --space
+    /// Move a task, with everything under it. Without a place, to the end of --space
     Move {
         id: Id,
         /// Make it the last one under this task
@@ -367,16 +371,22 @@ fn run(cli: Cli) -> Result<String> {
             );
         }
 
-        Cmd::Add { title, under } => {
-            let slot = match under {
-                Some(id) => Slot::Task(id),
-                None => Slot::Space(at.space(&mut store)?),
+        Cmd::Add {
+            title,
+            under,
+            before,
+            after,
+        } => {
+            let top = match (&under, &before, &after) {
+                (None, None, None) => Some(at.space(&mut store)?),
+                _ => None,
             };
             let by = at.by();
             store.change(&by, now, |book, next| {
                 let id = next()?;
                 new = Some(id.clone());
-                ops::add(book, id, slot, &title.join(" "), &by, now)
+                let (slot, index) = spot(book, &id, top, under, before, after)?;
+                ops::add(book, id, slot, index, &title.join(" "), &by, now)
             })?
         }
         Cmd::Start { id } => {

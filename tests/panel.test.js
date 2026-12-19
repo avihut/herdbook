@@ -1,0 +1,206 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { addArgs, closedSpaces, firstLine, find, guess, herdrSpaces, inView, keyMove, landing, left, moveArgs, nearest, nestDraft, ago, past, progress, project, rowsOf, travel, visit, withDraft } from "../mods/herdbook/lib.js";
+
+const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
+// tide: a(b, c(d)), e   auth: f, g   docs: nothing
+const book = () => [
+  { id: "auth", name: "auth", parent: "tide", herdr: "h2", tasks: [task("f"), task("g")] },
+  { id: "tide", name: "tide", parent: null, herdr: "h1", tasks: [task("a", [task("b"), task("c", [task("d")])]), task("e")] },
+  { id: "docs", name: "docs", parent: "tide", herdr: "h3", tasks: [] },
+  { id: "other", name: "other", parent: null, herdr: "m/h1", tasks: [] },
+];
+const ids = (rows) => rows.map((r) => r.id).join(" ");
+
+// What the command would do, to check where things really end up.
+function apply(spaces, args) {
+  const copy = structuredClone(spaces);
+  const space = args[0] === "--space" ? args.splice(0, 2)[1] : null;
+  const [, id, place, at] = args;
+  const from = find(copy, id);
+  from.siblings.splice(from.at, 1);
+  if (!place) copy.find((s) => s.id === space).tasks.push(from.task);
+  else if (place === "--under") find(copy, at).task.kids.push(from.task);
+  else { const to = find(copy, at); to.siblings.splice(to.at + (place === "--after" ? 1 : 0), 0, from.task); }
+  return copy;
+}
+
+test("Herdr's spaces, with parents per machine and no loops", () => {
+  const live = [{ id: "h1", name: "tide", machine: null }, { id: "h2", name: "auth", machine: null }, { id: "m/h1", name: "far", machine: "m" }, { id: "m/h2", name: "near", machine: "m" }];
+  const parents = { "": { parents: { h2: "h1", h1: "gone" } }, m: { parents: { h1: "h2", h2: "h1" } } };
+  assert.deepEqual(herdrSpaces(live, parents).map((s) => s.parent), ["", "h1", "", ""]);
+  assert.deepEqual(herdrSpaces(live, null).map((s) => s.parent), ["", "", "", ""]);
+});
+
+test("a space is closed only when its machine can say so", () => {
+  const live = [{ id: "h1" }];
+  const closed = (machines) => [...closedSpaces(book(), live, machines)].sort();
+  assert.deepEqual(closed([{ name: null, layout: "ready" }, { name: "m", layout: "ready" }]), ["auth", "docs", "other"]);
+  assert.deepEqual(closed([{ name: null, layout: "ready" }, { name: "m", layout: "unavailable" }]), ["auth", "docs"]);
+  assert.deepEqual(closed([{ name: null, layout: "loading" }, { name: "m", layout: "ready" }]), ["other"]);
+});
+
+test("a project is its top space and what is inside, in Herdr's order", () => {
+  assert.deepEqual(project(book(), "docs", ["h3", "h1", "h2"]).map((s) => s.id), ["tide", "docs", "auth"]);
+  assert.deepEqual(project(book(), "other").map((s) => s.id), ["other"]);
+  assert.deepEqual(project(book(), "nope"), []);
+  const loop = [{ id: "x", parent: "y", tasks: [] }, { id: "y", parent: "x", tasks: [] }];
+  assert.equal(project(loop, "x").length, 2);
+});
+
+test("rows follow folding, hiding and filtering", () => {
+  const [auth, tide, docs] = book();
+  assert.equal(ids(rowsOf([tide])), "a b c d e");
+  assert.equal(ids(rowsOf([tide], { folded: new Set(["c"]) })), "a b c e");
+  assert.equal(ids(rowsOf([tide, auth, docs], { heads: true, folded: new Set(["tide"]) })), "tide auth f g docs");
+  assert.equal(ids(rowsOf([tide, docs], { heads: true, folded: new Set(["a"]), query: "task D" })), "tide a c d");
+  assert.equal(ids(rowsOf([tide, docs], { heads: true, folded: new Set(["a", "tide"]), closed: new Set(["docs"]) })), "tide");
+  tide.tasks[0].kids[0].status = "done";
+  assert.equal(ids(rowsOf([tide], { hideDone: true })), "a c d e");
+  assert.deepEqual(progress(tide.tasks[0]), { all: 3, finished: 1 });
+  assert.equal(left([tide, auth]), 6);
+});
+
+test("lines run past a row only where a later sibling follows", () => {
+  const rows = rowsOf([book()[1]]);
+  assert.deepEqual(rows.map((r) => [r.id, r.last, r.through]), [["a", false, []], ["b", false, [true]], ["c", true, [true]], ["d", true, [true, false]], ["e", true, []]]);
+});
+
+test("a new task is typed where it will be", () => {
+  const spaces = book();
+  const tide = spaces[1];
+  const rows = rowsOf([tide]); // a b c d e
+  const at = (draft) => ids(withDraft(rows, { space: "tide", parent: null, after: null, ...draft }));
+  assert.equal(at({ after: "a" }), "a b c d draft e");
+  assert.equal(at({ parent: "a", after: "b" }), "a b draft c d e");
+  assert.equal(at({ parent: "a" }), "a b c d draft e");
+  assert.equal(at({}), "a b c d e draft");
+  assert.equal(ids(withDraft([], { space: "docs", parent: null, after: null })), "draft");
+  const drawn = withDraft(rows, { space: "tide", parent: "c", after: "d" });
+  assert.deepEqual(drawn.filter((r) => r.depth === 2).map((r) => [r.id, r.last]), [["d", false], ["draft", true]]);
+  assert.equal(rows[3].last, true, "the rows themselves stay as they were");
+
+  let draft = { space: "tide", parent: null, after: "a" };
+  draft = nestDraft(spaces, draft, "nest");
+  assert.deepEqual(draft, { space: "tide", parent: "a", after: null });
+  draft = nestDraft(spaces, draft, "nest");
+  assert.equal(draft.parent, "c", "under the last one there");
+  draft = nestDraft(spaces, nestDraft(spaces, draft, "unnest"), "unnest");
+  assert.deepEqual(draft, { space: "tide", parent: null, after: "a" });
+  assert.equal(nestDraft(spaces, draft, "unnest"), draft);
+  assert.deepEqual(addArgs(draft, "-x"), ["add", "--after", "a", "--", "-x"]);
+  assert.deepEqual(addArgs({ space: "docs", parent: null, after: null }, "x"), ["--space", "docs", "add", "--", "x"]);
+});
+
+test("landing: into, between, and as deep as the pointer asks", () => {
+  const rows = rowsOf([book()[1]]); // a b c d e
+  const none = new Set();
+  assert.deepEqual(landing(rows, 1, 0.5, 0, none), { mode: "into", space: "tide", parent: "b", before: null, row: 1 });
+  const line = (i, frac, want, moving = none) => { const l = landing(rows, i, frac, want, moving, "tide"); return [l.parent, l.before, l.depth, l.after]; };
+  assert.deepEqual(line(0, 0.1, 5), [null, "a", 0, -1], "above the first row");
+  assert.deepEqual(line(0, 0.9, 0), ["a", "b", 1, 0], "an open task takes it inside");
+  assert.deepEqual(line(3, 0.9, 9), ["d", null, 3, 3], "below d, as deep as it goes");
+  assert.deepEqual(line(3, 0.9, 1), ["a", null, 1, 3], "less deep: beside c");
+  assert.deepEqual(line(3, 0.9, 0), [null, "e", 0, 3]);
+  assert.deepEqual(line(2, 0.5, 1, new Set(["c", "d"])), ["a", null, 1, 1], "over itself: stays");
+  assert.deepEqual(line(2, 0.5, 0, new Set(["c", "d"])), [null, "e", 0, 1], "over itself, sideways: un-nests");
+  assert.deepEqual(line(9, 0.5, 0), [null, "a", 0, -1], "no row there");
+});
+
+test("landing in an empty space, and around headings", () => {
+  const [auth, tide, docs] = book();
+  const rows = rowsOf([tide, auth, docs], { heads: true, folded: new Set(["a"]) }); // tide a e auth f g docs
+  const none = new Set();
+  assert.deepEqual(landing(rows, 6, 0.5, 2, none), { mode: "line", space: "docs", parent: null, before: null, depth: 0, after: 6 });
+  assert.equal(landing(rows, 3, 0.1, 0, none).space, "tide", "just above a heading belongs to the space before");
+  assert.equal(landing(rows, 3, 0.9, 0, none).before, "f");
+  assert.equal(landing(rows, 1, 0.9, 5, none).depth, 0, "not inside something folded");
+  assert.equal(landing([], 0, 0.5, 0, none, "docs").space, "docs");
+  assert.equal(landing([], 0, 0.5, 0, none), null);
+});
+
+// Every place a drag can ask for, done by the command's rules, ends up there.
+test("every landing puts the task where the line was", () => {
+  const spaces = book();
+  const shown = project(spaces, "tide");
+  for (const folded of [new Set(), new Set(["c"]), new Set(["a"])]) {
+    const rows = rowsOf(shown, { heads: true, folded });
+    for (const row of rows.filter((r) => r.kind === "task")) {
+      const moving = new Set([row.id]);
+      const walk = (t) => t.kids.forEach((k) => { moving.add(k.id); walk(k); });
+      walk(row.task);
+      for (let i = 0; i < rows.length; i++) for (const frac of [0, 0.5, 1]) for (const want of [0, 1, 2, 3]) {
+        const to = landing(rows, i, frac, want, moving);
+        const say = `${row.id} at ${i} ${frac} ${want}`;
+        assert.ok(!moving.has(to.parent) && !moving.has(to.before), say);
+        const args = moveArgs(spaces, row.id, to);
+        const now = find(args ? apply(spaces, args) : spaces, row.id);
+        assert.equal(now.parent?.id ?? null, to.parent, say);
+        assert.equal(now.space, to.space, say);
+        if (to.mode === "line") assert.equal(now.siblings[now.at + 1]?.id ?? null, to.before, say);
+      }
+    }
+  }
+});
+
+test("the keyboard moves one step, past parents and into the next space", () => {
+  const spaces = book();
+  const members = project(spaces, "tide");
+  const move = (id, how, closed = new Set()) => keyMove(spaces, members, closed, id, how)?.join(" ") ?? null;
+  assert.equal(move("c", "nest"), "move c --under b");
+  assert.equal(move("b", "nest"), null);
+  assert.equal(move("d", "unnest"), "move d --after c");
+  assert.equal(move("a", "unnest"), null);
+  assert.equal(move("c", "up"), "move c --before b");
+  assert.equal(move("b", "up"), "move b --before a");
+  assert.equal(move("e", "down"), "move e --before f");
+  assert.equal(move("f", "up"), "move f --after e");
+  assert.equal(move("g", "down"), "--space docs move g");
+  assert.equal(move("g", "down", new Set(["docs"])), null, "not into a closed space");
+  assert.equal(move("a", "up"), null);
+});
+
+test("the selection goes to the nearest row that is left", () => {
+  const before = rowsOf([book()[1]]); // a b c d e
+  const without = (...gone) => before.filter((r) => !gone.includes(r.id));
+  assert.equal(nearest(before, before, "c"), "c");
+  assert.equal(nearest(before, without("b"), "b"), "c");
+  assert.equal(nearest(before, without("c", "d"), "c"), "b");
+  assert.equal(nearest(before, without("e"), "e"), "d");
+  assert.equal(nearest(before, [], "e"), null);
+});
+
+test("only the rows in view are drawn, and the rest keep their room", () => {
+  const heights = [...Array(1000)].map((_, i) => 30 + (i % 3) * 18);
+  const total = heights.reduce((a, b) => a + b);
+  for (const offset of [0, 1, 500, 20_000, total - 600, total + 500]) {
+    const { from, to, above, below } = inView(heights, offset, 600, 300);
+    const drawn = heights.slice(from, to).reduce((a, b) => a + b, 0);
+    assert.equal(above + drawn + below, total);
+    assert.ok(from === 0 || from === 999 || above + heights[from] >= offset - 300);
+    assert.ok(to === 1000 || above + drawn > offset + 900, `${offset}`);
+    assert.ok(to - from < 50 && to > from, `${offset}: ${from} to ${to}`);
+  }
+  assert.deepEqual(inView([], 0, 600, 300), { from: 0, to: 0, above: 0, below: 0 });
+  assert.ok(guess(rowsOf([{ id: "s", tasks: [task("x", [], { title: "long ".repeat(30) })] }])[0], 200) > 60);
+});
+
+test("back and forward, past places that are gone", () => {
+  const trail = { past: [], future: [] };
+  const all = () => true;
+  visit(trail, 1); visit(trail, 2);
+  assert.equal(travel(trail, 3, "back", all), 2);
+  assert.equal(travel(trail, 2, "back", all), 1);
+  assert.equal(travel(trail, 1, "back", all), null);
+  assert.equal(travel(trail, 1, "forward", (p) => p !== 2), 3);
+  assert.equal(travel(trail, 3, "back", all), 1);
+  visit(trail, 1);
+  assert.deepEqual(trail, { past: [1], future: [] });
+});
+
+test("words", () => {
+  assert.deepEqual([5, 60, 7200, 86400 * 40].map((s) => ago(0, s * 1000)), ["just now", "1 minute ago", "2 hours ago", "1 month ago"]);
+  assert.equal(firstLine("\n## **Why** it fails\n\nmore"), "Why it fails");
+  assert.equal(firstLine(null), "");
+  assert.equal(past("Finish “Make it”"), "Finished “Make it”");
+});

@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Tasks",
+  "palette": [
+    { "title": "Show or hide tasks", "command": "mod.open", "args": { "name": "herdbook-toggle" }, "words": "herdbook todo list side panel" }
+  ]
+}

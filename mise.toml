@@ -15,6 +15,8 @@ run = "mise run setup"
 # First, so cargo-deny installs as a ready-made binary.
 "aqua:cargo-bins/cargo-binstall" = "1.23.0"
 rust = { version = "1.95", components = "clippy,rustfmt" }
+# Runs the panel's tests. It has no packages to install.
+node = "24"
 lefthook = "2.1.12"
 cocogitto = "7.0.0"
 "cargo:cargo-deny" = "0.20.2"
@@ -45,7 +47,7 @@ run = "cargo install --path . --locked"
 
 [tasks.check-all]
 description = "Every check the git hooks and CI enforce"
-depends = ["fmt-check", "clippy", "test", "deny"]
+depends = ["fmt-check", "clippy", "test", "panel:test", "deny"]
 
 [tasks.fmt]
 description = "Format the code"
@@ -66,6 +68,31 @@ run = "cargo test --locked"
 [tasks.deny]
 description = "Check the crates for known problems, licenses and sources"
 run = "cargo deny --locked check"
+
+# The side panel for the Herdr app.
+
+[tasks."panel:test"]
+description = "Test the panel: its logic, and using it with the real command and a stand-in for Herdr"
+depends = ["build"]
+run = "node --test tests/*.test.js"
+
+[tasks."panel:check"]
+description = "Draw every state of the panel in Herdr's checker. Needs the Herdr app"
+run = "node scripts/check.js"
+
+[tasks."panel:install"]
+description = "Install the herdbook command and put the panel in the Herdr app"
+depends = ["install"]
+run = 'scripts/panel.sh herdbook "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/herdbook"'
+
+[tasks."panel:dev"]
+description = "Put a development build of the panel in the Herdr app, in a window and with a list of its own"
+depends = ["build"]
+run = 'scripts/panel.sh herdbook-dev "$PWD/target/debug/herdbook" "$PWD/.cache/memory"'
+
+[tasks."panel:remove"]
+description = "Take the panel out of the Herdr app. Your tasks stay"
+run = 'cd "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods" && rm -rf herdbook herdbook-toggle herdbook-dev'
 
 [tasks."spike:install"]
 description = "Put the temporary test mod in the Herdr app. It opens from the command palette"

@@ -46,14 +46,22 @@ impl Desk {
             let all = book.walk();
             let some = |dice: &mut Dice| all.get(dice.roll(all.len().max(1))).cloned();
             let Some(id) = some(dice) else {
-                return ops::add(book, next()?, space, "First", by, now);
+                return ops::add(book, next()?, space, usize::MAX, "First", by, now);
             };
             let slot = match some(dice) {
                 Some(id) if dice.roll(4) > 0 => Slot::Task(id),
                 _ => space,
             };
             match dice.roll(kinds) {
-                0 | 1 => ops::add(book, next()?, slot, &format!("Task {now}"), by, now),
+                0 | 1 => ops::add(
+                    book,
+                    next()?,
+                    slot,
+                    usize::MAX,
+                    &format!("Task {now}"),
+                    by,
+                    now,
+                ),
                 2 => ops::set_status(book, &id, Status::Done),
                 3 => ops::set_status(book, &id, Status::Doing),
                 4 => ops::set_status(book, &id, Status::Todo),
@@ -214,7 +222,7 @@ fn add(store: &mut Store, by: &str, now: i64, slot: Slot, title: &str) -> Id {
         .change(by, now, |book, next| {
             let id = next()?;
             made = Some(id.clone());
-            ops::add(book, id, slot, title, by, now)
+            ops::add(book, id, slot, usize::MAX, title, by, now)
         })
         .unwrap();
     made.unwrap()

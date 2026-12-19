@@ -42,7 +42,15 @@ pub fn title(text: &str) -> Result<String> {
     Ok(text)
 }
 
-pub fn add(book: &mut Book, id: Id, slot: Slot, text: &str, by: &str, now: i64) -> Result<String> {
+pub fn add(
+    book: &mut Book,
+    id: Id,
+    slot: Slot,
+    index: usize,
+    text: &str,
+    by: &str,
+    now: i64,
+) -> Result<String> {
     let title = title(text)?;
     if let Slot::Task(parent) = &slot {
         if book.get(parent).is_none() {
@@ -65,7 +73,7 @@ pub fn add(book: &mut Book, id: Id, slot: Slot, text: &str, by: &str, now: i64) 
         finished: None,
         finished_by: None,
     };
-    book.insert(task, slot, usize::MAX);
+    book.insert(task, slot, index);
     Ok(format!("Add {}", name(book, &id)))
 }
 
