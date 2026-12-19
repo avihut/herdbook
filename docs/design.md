@@ -35,6 +35,8 @@ The database must not sit in a synced folder such as iCloud.
 
 These are the middle of 25 runs, measured while the machine was busy with other builds. They are on the high side and due to be repeated. The command loads every task for each action, which is simple and fast enough up to some 5,000. Beyond that, it should load only the project in use.
 
+Called by a mod inside Herdr, an action on a short list takes 20 ms, and the panel hears of another program's change after about 100 ms.
+
 ## Tasks
 
 | Field | Values | In the list |
@@ -54,7 +56,9 @@ These are the middle of 25 runs, measured while the machine was busy with other 
 
 Herdr has spaces, and no projects. A top-level space and its child spaces are a project here.
 
-- Every space has its own list. The panel opens on the space you are in and zooms out to the project with `.`
+- Every space has its own list. The panel opens on the space you are in and follows you to the next one. `.` zooms out to the project, and then to everything.
+- A space's name is what opens it, in the list and at the top. There is no extra icon for that.
+- `[` and `]`, or the mouse's side buttons, go back and forward between the spaces, scopes and texts you were at.
 - Work that belongs to the whole project lives on the parent space.
 - When a space closes, its tasks stay and are dimmed. They can be finished, edited, moved out or deleted, but nothing can be added.
 
@@ -74,6 +78,8 @@ A task's text opens in a pane beside the agent, not in a dialog. The list stays 
 - `1` `2` `3` choose, `⌘↩` sends. Choosing does nothing until it is sent, one option can be recommended, and none is preselected. There is always a field for an answer that isn't on the list.
 - The answer goes to the agent when Undo disappears. Undoing it later reopens the question and tells the agent. The agent may have acted on it by then: undo can't help that.
 - Screenshots have a full-size view, side by side.
+
+A text may come from an agent that read something it shouldn't trust. So nothing in it loads by itself: HTML is shown as text, images as links, and only web links open, when clicked.
 
 Text is edited with Herdr's own Markdown editor. It styles what you type and keeps the marks visible. Editors that hide them, as Linear's does, are made for the web, and mods can't show web pages.
 
@@ -110,7 +116,10 @@ Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tr
 
 ## Look
 
-- Nothing that appears on hover may make a line wrap differently.
+- Nothing that appears on hover may make a line wrap differently, and neither may editing a title.
+- **Whatever waits, shows it.** Before the first list there are placeholder rows and counts. A change that takes longer than 200 ms turns its checkbox into a spinner. A new task is in the list at once and is saved behind it, so the next one can be typed right away.
+- Counts sit on a small surface of their own, so they don't read as part of the name.
+- Only the rows in view are drawn. A mod gets little time per frame, and a row costs up to a millisecond on a busy machine.
 - Two views of the same list, switched with `v`: the outline, arranged by hand, and by status, sorted by importance or time with what was finished last at the end.
 - Colors, tree lines and the focus border are Herdr's own. Checkboxes are square, because round marks already mean agent status there.
 

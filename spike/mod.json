@@ -1,6 +1,0 @@
-{
-  "place": "none",
-  "title": "Herdbook test",
-  "overlay": { "kind": "window", "width": 560, "height": 600, "key": "herdbook-spike" },
-  "palette": [{ "title": "Herdbook: key and drag test", "command": "mod.open", "args": { "name": "herdbook-spike" }, "words": "tasks" }]
-}

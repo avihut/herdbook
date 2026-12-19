@@ -3,8 +3,8 @@
 ## First version: the side panel
 
 1. **The command.** Tasks, nesting, history, undo and redo, several programs at once. *Done.* Still missing: bodies' images, the Markdown copy, editing the list as text, a daily backup.
-2. **A test mod.** Keys, dragging and the time per action inside Herdr, before building on them. *Written, in [`spike/`](../spike), not run in the app yet.*
-3. **The panel.** The outline, dragging, the keyboard, spaces and projects, closed spaces.
+2. **The time per action inside Herdr**, before building on it. *Done, see [Storage](design.md#storage).*
+3. **The panel.** The outline, dragging, the keyboard, spaces and projects, closed spaces. *Built, and it runs in the app as a pane. Keys and dragging are tested against a stand-in for Herdr and still have to prove themselves by hand. Next: a place in the side panel beside Files and Changes, with a button and a key.* Until step 4, a task's text opens in the panel itself, to read.
 4. **The pane beside it.** Bodies and their editor, decisions and answers, the history.
 5. **What is new**, and agents that listen for their tasks.
 

@@ -2,7 +2,7 @@
 
 A nested task list for the [Herdr](https://herdr.dev) desktop app, shared by you and your agents.
 
-> **Early days.** The `herdbook` command works and is tested. The panel for Herdr isn't built yet, so there is nothing to install in the app today. See the [roadmap](docs/roadmap.md).
+> **Early days.** The `herdbook` command works and is tested. A first version of the panel runs in Herdr. Decisions, the history and what is new are still to come. See the [roadmap](docs/roadmap.md).
 
 A herd book is the register of a breed: every animal, and who it descends from. This one keeps tasks and what they descend from, one book for all your projects.
 
@@ -17,9 +17,19 @@ A herd book is the register of a breed: every animal, and who it descends from. 
 
 [`docs/mock/index.html`](docs/mock/index.html) is a clickable mock of all of it, with invented data. Download it and open it in a browser. The [design](docs/design.md) explains the choices.
 
+## The panel
+
+It needs the Herdr desktop app and [mise](https://mise.jdx.dev). In a clone of this repo:
+
+```sh
+mise run panel:install   # builds the command, and puts the panel in the app
+```
+
+Then run "Show or hide tasks" from Herdr's command palette. For a key, bind it to `mod.open:herdbook-toggle` in `~/.config/herdr-app/keys.json`. In the panel, `?` lists every key. `mise run panel:remove` takes it out again, and your tasks stay.
+
 ## The command
 
-It needs [Rust](https://rustup.rs) 1.95 or newer for now:
+To install only the command, you need [Rust](https://rustup.rs) 1.95 or newer:
 
 ```sh
 cargo install --git https://github.com/avihut/herdbook
@@ -65,6 +75,8 @@ The repo uses [mise](https://mise.jdx.dev) and [daft](https://github.com/avihut/
 mise run setup      # tools, crates, git hooks
 mise run check-all  # everything the hooks and CI check
 mise run dev -- list --all   # a development build, on a list of its own
+mise run panel:dev           # the same for the panel, in a window of its own
+mise run panel:check         # draws every state of the panel in Herdr's checker
 ```
 
 ## License
