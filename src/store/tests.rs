@@ -92,6 +92,15 @@ impl Desk {
         made.unwrap()
     }
 
+    /// Takes back or brings back one change from anywhere, by anybody.
+    fn pluck(&mut self, by: &str, dice: &mut Dice) -> bool {
+        self.now += 1;
+        let all = self.store.history().unwrap();
+        let one = &all[dice.roll(all.len())];
+        let done = self.store.pluck(by, self.now, one.n, !one.on).unwrap();
+        !done.labels.is_empty()
+    }
+
     fn book(&self) -> Book {
         self.store.book().unwrap()
     }
@@ -105,7 +114,11 @@ fn undo_reaches_the_start_and_redo_the_end() {
         let mut desk = Desk::new(&mut dice);
         let mut past = vec![desk.book()];
         for _ in 0..80 {
-            if desk.act("you", &mut dice, 12).is_some() {
+            let changed = match dice.roll(8) {
+                0 => desk.pluck("you", &mut dice),
+                _ => desk.act("you", &mut dice, 12).is_some(),
+            };
+            if changed {
                 past.push(desk.book());
             }
         }
@@ -124,6 +137,8 @@ fn undo_reaches_the_start_and_redo_the_end() {
         // The whole session had no pause, so it is one run.
         desk.store.undo("you", true).unwrap();
         assert_eq!(desk.book(), past[0], "session {seed}, all at once");
+        desk.store.redo("you", true).unwrap();
+        assert_eq!(Some(&desk.book()), past.last(), "session {seed}, and back");
     }
     assert!(changes > 3_000, "{changes}");
 }
@@ -148,6 +163,9 @@ fn undo_leaves_what_others_did() {
             }
             if dice.roll(9) == 0 {
                 desk.store.redo("you", false).unwrap();
+            }
+            if dice.roll(9) == 0 {
+                desk.pluck("you", &mut dice);
             }
         }
         while !desk.store.undo("you", false).unwrap().labels.is_empty() {}
@@ -284,6 +302,23 @@ fn one_change_from_the_middle() {
     let on: Vec<bool> = store.history().unwrap().iter().map(|e| e.on).collect();
     assert_eq!(on, [true, true, false, true]);
     assert!(store.pluck("you", 5, 2, false).is_err());
+}
+
+#[test]
+fn undoing_what_somebody_already_took_back_changes_nothing() {
+    let (mut store, space) = one();
+    let id = add(&mut store, "agent", 1, space, "Task");
+    store.pluck("you", 2, 1, false).unwrap();
+    assert!(store.undo("agent", false).unwrap().labels.is_empty());
+    store.undo("you", false).unwrap();
+    assert!(store.book().unwrap().get(&id).is_some());
+    assert!(
+        store.history().unwrap()[1].on,
+        "the history agrees with the list"
+    );
+    // And the agent can undo it again.
+    store.undo("agent", false).unwrap();
+    assert!(store.book().unwrap().get(&id).is_none());
 }
 
 #[test]

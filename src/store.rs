@@ -50,6 +50,8 @@ const MIGRATIONS: &[&str] = &["
         hits text,
         hits_on integer
     ) strict;
+    create index change_state on change (by, state);
+    create index change_hits on change (n) where hits is not null;
     create table counter (next integer not null) strict;
     insert into counter values (0);
 "];
@@ -245,38 +247,26 @@ impl Store {
     }
 
     fn step(&mut self, by: &str, back: bool, run: bool) -> Result<Stepped> {
-        let (from, to, order) = if back {
-            ("on", "undone", "desc")
-        } else {
-            ("undone", "on", "asc")
-        };
+        let to = if back { "undone" } else { "on" };
         let tx = self.write()?;
-        let found: Vec<(i64, i64, String, String)> = {
-            let mut q = tx.prepare(&format!(
-                "select n, at, label, diff from change where by = ? and state = ? order by n {order}"
-            ))?;
-            let mut rows = q.query(params![by, from])?;
-            let mut out: Vec<(i64, i64, String, String)> = Vec::new();
-            while let Some(r) = rows.next()? {
-                let at: i64 = r.get(1)?;
-                if out
-                    .last()
-                    .is_some_and(|last| !run || (last.1 - at).abs() > GAP)
-                {
-                    break;
-                }
-                out.push((r.get(0)?, at, r.get(2)?, r.get(3)?));
-            }
-            out
-        };
         let before = load(&tx)?;
         let mut after = before.clone();
         let mut done = Stepped::default();
-        for (n, _, label, diff) in found {
+        let mut last = None;
+        // Looked up anew each time: undoing a change that took back another
+        // one by itself puts that one in effect again, so it comes next.
+        while let Some((n, at, label, diff)) = next_step(&tx, by, back)? {
+            if last.is_some_and(|last: i64| (last - at).abs() > GAP) {
+                break;
+            }
             let diff: Diff = serde_json::from_str(&diff)?;
             done.outcome += diff.apply(&mut after, back);
             done.labels.push(label);
             tx.execute("update change set state = ? where n = ?", params![to, n])?;
+            if !run {
+                break;
+            }
+            last = Some(at);
         }
         save(&tx, &before, &after)?;
         tx.commit()?;
@@ -310,36 +300,66 @@ impl Store {
 
     /// Newest first.
     pub fn history(&self) -> Result<Vec<Entry>> {
+        let settled = settled(&self.db)?;
         let mut q = self
             .db
-            .prepare("select n, at, by, label, state, hits, hits_on from change order by n desc")?;
-        let mut rows = q.query([])?;
-        let mut settled: HashMap<i64, bool> = HashMap::new();
-        let mut out = Vec::new();
-        while let Some(r) = rows.next()? {
-            let n: i64 = r.get(0)?;
-            // A later change may have taken this one back by itself.
-            let on = match settled.get(&n) {
-                Some(on) => *on,
-                None => r.get::<_, String>(4)? == "on",
-            };
-            if let (true, Some(hits)) = (on, r.get::<_, Option<String>>(5)?) {
-                let hits: Vec<i64> = serde_json::from_str(&hits)?;
-                let hits_on: bool = r.get(6)?;
-                for hit in hits {
-                    settled.entry(hit).or_insert(hits_on);
-                }
-            }
-            out.push(Entry {
+            .prepare("select n, at, by, label, state from change order by n desc")?;
+        let rows = q.query_map([], |r| {
+            let n = r.get(0)?;
+            Ok(Entry {
                 n,
                 at: r.get(1)?,
                 by: r.get(2)?,
                 label: r.get(3)?,
-                on,
-            });
-        }
-        Ok(out)
+                on: match settled.get(&n) {
+                    Some(on) => *on,
+                    None => r.get::<_, String>(4)? == "on",
+                },
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
+}
+
+/// What `by` would undo or redo next: number, time, label, what it did.
+fn next_step(db: &Connection, by: &str, back: bool) -> Result<Option<(i64, i64, String, String)>> {
+    let (state, order) = if back {
+        ("on", "desc")
+    } else {
+        ("undone", "asc")
+    };
+    let settled = settled(db)?;
+    let mut q = db.prepare_cached(&format!(
+        "select n, at, label, diff from change where by = ? and state = ? order by n {order}"
+    ))?;
+    let mut rows = q.query([by, state])?;
+    while let Some(r) = rows.next()? {
+        let n = r.get(0)?;
+        if settled.get(&n) != Some(&!back) {
+            return Ok(Some((n, r.get(1)?, r.get(2)?, r.get(3)?)));
+        }
+    }
+    Ok(None)
+}
+
+/// The changes that a later one took back or brought back by itself, and
+/// whether that left them in effect. For them, this counts and not `state`.
+fn settled(db: &Connection) -> Result<HashMap<i64, bool>> {
+    let mut q = db.prepare_cached(
+        "select n, state = 'on', hits, hits_on from change where hits is not null order by n desc",
+    )?;
+    let mut rows = q.query([])?;
+    let mut out = HashMap::new();
+    while let Some(r) = rows.next()? {
+        let on: bool = r.get(1)?;
+        if *out.get(&r.get(0)?).unwrap_or(&on) {
+            let hits: Vec<i64> = serde_json::from_str(&r.get::<_, String>(2)?)?;
+            for hit in hits {
+                out.entry(hit).or_insert(r.get(3)?);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Sets the dates a change implies, so no command has to remember to.
