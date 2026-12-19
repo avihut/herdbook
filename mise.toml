@@ -77,8 +77,8 @@ depends = ["build"]
 run = "node --test tests/*.test.js"
 
 [tasks."panel:check"]
-description = "Draw every state of the panel in Herdr's checker. Needs the Herdr app"
-run = "node scripts/check.js"
+description = "Check the panel's calls against Herdr's typings, and draw every state in its checker. Needs the Herdr app"
+run = ["node scripts/types.js", "node scripts/check.js"]
 
 [tasks."panel:install"]
 description = "Install the herdbook command and put the panel in the Herdr app"

@@ -851,8 +851,10 @@ export default class Herdbook extends View {
   }
 
   scrolled(cx, by = 0) {
-    if (!this.range || !this.drawn) return;
-    const { from, to } = this.view(this.drawn, 100, Math.max(0, this.scroll.offset().y - by));
+    const { y } = this.scroll.offset();
+    if (!this.range || !this.drawn || (!by && y === this.seen)) return;
+    this.seen = y;
+    const { from, to } = this.view(this.drawn, 100, Math.max(0, y - by));
     if (from < this.range.from || to > this.range.to) cx.notify();
   }
 
