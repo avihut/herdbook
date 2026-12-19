@@ -1,0 +1,30 @@
+# Every check is a mise task, so the hooks, CI and a person at a prompt all run
+# the same one.
+min_version: "2.1.12"
+lefthook: mise exec -- lefthook
+assert_lefthook_installed: true
+
+# In order: the formatter rewrites what is checked next.
+pre-commit:
+  jobs:
+    - name: fmt
+      glob: "*.rs"
+      run: mise run fmt
+      stage_fixed: true
+    - name: whitespace
+      run: git diff --cached --check
+
+commit-msg:
+  jobs:
+    - name: conventional commit
+      run: mise exec -- cog verify --file "{1}"
+
+pre-push:
+  parallel: true
+  jobs:
+    - name: clippy
+      run: mise run clippy
+    - name: test
+      run: mise run test
+    - name: deny
+      run: mise run deny

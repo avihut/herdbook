@@ -1,0 +1,1050 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Herdbook mock</title>
+<meta name="claude:search" content="A clickable mock of a nested task list inside a terminal workspace app. Switch between three forms (side panel, overlay, in the sidebar), drag tasks to reorder or nest them, and drive everything from the keyboard. Dark, dense desktop look; works like an outliner.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap">
+<style>
+/* Dark values are sampled from the running Herdr window. Light ones are derived. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#000000);--fg:light-dark(#2e3436,#eeeeef);--muted:light-dark(#62696c,#8f8f8f);--dim:light-dark(#646a6d,#858585);
+--border:light-dark(#e4e6e7,#181818);--border2:light-dark(#d3d6d8,#2d2d2d);--sel:light-dark(#e9ebec,#171717);--hover:light-dark(#f2f3f4,#101010);
+--line:light-dark(#cfd3d5,#2d2d2e);--accent:light-dark(#3465a4,#3465a4);--accent-ink:light-dark(#2b5790,#82a9dc);--pop:light-dark(#ffffff,#0c0c0c);
+--working:light-dark(#9a7d00,#c4a000);--ok:light-dark(#3f7f04,#4e9a06);--ask:light-dark(#9a5200,#e9a23b);--hi:light-dark(#b3372f,#f0776c);
+--desk:light-dark(#d5d8da,#232427);--desk-ink:light-dark(#22272a,#e9eaec);--desk-muted:light-dark(#4d5558,#a9adb3);--desk-ctl:light-dark(#c5c9cc,#34363a);
+--cur:light-dark(#e3ecf7,#0f1e33);--ring:light-dark(#9db9dc,#2c4f7e);--new:light-dark(#2463b8,#5d9ff2);
+--mono:"MesloLGS NF",Menlo,"Geist Mono",ui-monospace,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--desk);color:var(--fg);font:13px/1.4 Geist,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default;text-align:inherit}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
+
+/* The mock's own controls: deliberately not part of the app */
+#bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 14px;color:var(--desk-ink);flex:none}
+#bar h1{font-size:15px;font-weight:600;margin:0;letter-spacing:-.005em}
+#bar p{margin:0;flex:1 1 260px;color:var(--desk-muted);font-size:13px;line-height:1.35}
+.seg{display:flex;background:var(--desk-ctl);border-radius:8px;padding:2px;flex:none}
+.seg button{padding:5px 11px;border-radius:6px;font-weight:500;color:var(--desk-muted)}
+.seg button[aria-pressed=true]{background:var(--desk);color:var(--desk-ink)}
+.ctl{display:flex;gap:6px}
+.ctl button{padding:6px 10px;border-radius:7px;background:var(--desk-ctl)}
+.ctl button[aria-pressed=true]{background:var(--desk-ink);color:var(--desk)}
+.ctl button:active,.seg button:active{transform:scale(.97)}
+
+/* The app window */
+#win{position:relative;flex:1;margin:0 12px 12px;border-radius:11px;overflow:hidden;background:var(--bg);display:flex;box-shadow:0 0 0 1px var(--border2),0 18px 50px rgb(0 0 0/.28)}
+#side{width:268px;flex:none;display:flex;flex-direction:column;border-right:1px solid var(--border)}
+#brand{height:46px;flex:none;display:flex;align-items:center;gap:7px;padding:0 14px}
+#brand i{width:11px;height:11px;border-radius:50%;background:var(--border2)}
+#brand b{font-weight:600;margin-left:8px}
+.sh{height:31px;flex:none;display:flex;gap:6px;align-items:center;padding:0 10px 0 16px;font-size:11.5px;color:var(--dim)}
+#spaces{flex:1.5;overflow:auto;padding:0 8px 14px;outline:0;position:relative}
+#win[data-form=sidebar] #spaces{flex:4}
+#agents{flex:1;overflow:auto;padding:0 8px 10px;border-top:1px solid var(--border)}
+#agents .sh{padding-left:8px}
+.agent{display:flex;gap:8px;align-items:center;height:30px;width:100%;padding:0 8px;border-radius:8px;color:var(--muted)}
+.sh>span:first-child{flex:1}.agent b{font-weight:600;color:var(--fg)}.agent span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent:hover{background:var(--hover)}
+.mach{height:26px;display:flex;align-items:center;gap:7px;padding:0 8px;font-size:11px;color:var(--dim)}
+.mach span{flex:1}.mach i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.mark{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--dim);flex:none}
+.mark.working{border-color:var(--working) var(--working) transparent transparent;animation:spin .9s linear infinite}
+.mark.done{border:0;background:var(--accent);width:7px;height:7px;margin:1px}
+@keyframes spin{to{transform:rotate(1turn)}}
+
+#work{flex:1;display:flex;flex-direction:column}
+#tabs{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid var(--border);color:var(--muted)}
+.tab{display:flex;align-items:center;gap:7px;height:29px;padding:0 11px;background:var(--sel);border:1px solid var(--border2);border-radius:8px;color:var(--fg);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pbtn{display:flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:6px;flex:none}
+.pbtn:hover{background:var(--hover);color:var(--fg)}.pbtn[aria-pressed=true]{background:var(--sel);color:var(--fg)}
+.pbtn small{font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums}
+#body{flex:1;display:flex;gap:8px;padding:8px;min-height:0}
+#term{flex:1;border:1px solid var(--border);border-radius:10px;overflow:hidden;outline:0;display:flex;flex-direction:column}
+#term:focus,#panel.focus{border-color:var(--accent)}
+#term header{height:30px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);font-weight:600}
+#term header span{color:var(--dim);font-weight:400}
+#term pre{margin:0;padding:12px 14px;font:12px/1.5 var(--mono);white-space:pre-wrap;overflow:auto;flex:1}
+#term pre s{text-decoration:none;color:var(--muted)}#term pre u{text-decoration:none;color:var(--accent-ink)}#term pre b{font-weight:700}
+#cursor{display:inline-block;width:7px;height:14px;vertical-align:-2px;border:1px solid var(--muted)}
+#term:focus #cursor{background:var(--fg);border-color:var(--fg)}
+#status{height:28px;flex:none;display:flex;align-items:center;gap:14px;padding:0 12px;border-top:1px solid var(--border);font-size:11.5px;color:var(--muted)}
+#status span:nth-child(2){flex:1}
+
+/* Herdbook: the shared block */
+.block{position:relative;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+#panel{width:368px;flex:none;border:1px solid var(--border);border-radius:10px}
+#grip{position:absolute;left:0;top:0;bottom:0;width:6px;cursor:col-resize;z-index:3}
+.bh{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px 0 14px;border-bottom:1px solid var(--border)}
+.bh h2{font-size:13px;font-weight:600;margin:0;flex:1;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden}
+.scope{display:flex;border:1px solid var(--border2);border-radius:7px;padding:1px;flex:none}
+.scope button{padding:2px 8px;border-radius:5px;color:var(--muted);font-size:12px}
+.scope button[aria-pressed=true]{background:var(--sel);color:var(--fg)}
+.ib{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--muted);flex:none}
+.ib:hover{background:var(--hover);color:var(--fg)}.ib[aria-pressed=true]{background:var(--sel);color:var(--fg)}
+.find{display:flex;align-items:center;gap:8px;padding:0 14px;height:34px;border-bottom:1px solid var(--border);color:var(--muted);flex:none}
+.find input{flex:1;background:none;border:0;outline:0;color:var(--fg);font:inherit}
+.list{flex:1;overflow:auto;padding:6px;outline:0;position:relative}
+.hint{height:28px;flex:none;display:flex;flex-wrap:wrap;gap:0 12px;padding:0 12px;border-top:1px solid var(--border);font-size:11.5px;line-height:27px;color:var(--muted);white-space:nowrap;overflow:hidden}
+.hint span{flex:none}
+kbd{font:inherit;color:var(--fg)}
+
+/* A row. Lines follow the sidebar's tree: 1px, one solid color, each stretch drawn once */
+.row{position:relative;display:flex;align-items:flex-start;min-height:30px;padding-right:8px;touch-action:pan-y;-webkit-user-select:none;user-select:none}
+.row .pill{position:absolute;top:0;bottom:0;right:0;border-radius:8px}
+.row:hover .pill{background:var(--hover)}
+.row.cur .pill{background:var(--sel)}
+/* Blue only while the keyboard is here, so a list that would take your typing looks different from one that would not */
+:focus .row.cur,.editing .row.cur,.row.opened{--sel:var(--cur)}:focus .row.cur .pill,.editing .row.cur .pill{box-shadow:inset 0 0 0 1px var(--ring)}
+/* The task the pane is showing: a bar, which nothing else in the list has */
+.row.opened .pill::before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:3px;border-radius:2px;background:var(--new)}
+#read:not(.past) .bh{box-shadow:inset 3px 0 var(--new)}
+.new{position:absolute;left:-5px;top:12px;width:7px;height:7px;border-radius:50%;background:var(--new);z-index:2}.new.in{background:var(--bg);border:1.5px solid var(--new)}
+.grp .new,.pill-new .new,.cntnew .new{position:static;display:inline-block;flex:none;align-self:center}
+.row:has(>.new:not(.in)):not(.ask,.doing,.done) .box{border-color:var(--new)}
+.pill-new{display:flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:11px;background:var(--cur);color:var(--accent-ink);font-size:11.5px;font-weight:600;flex:none}.pill-new:hover{box-shadow:inset 0 0 0 1px var(--ring)}
+.pbtn .cntnew{display:flex;align-items:center;gap:4px;font-style:normal;font-weight:600;font-size:11px;color:var(--accent-ink)}
+.row.here>.pill{background:var(--sel)}
+.ln{position:absolute;width:1px;background:var(--line)}
+.arm{position:absolute;top:15px;height:1px;background:var(--line)}
+.bend{position:absolute;top:0;height:16px;border:solid var(--line);border-width:0 0 1px 1px;border-bottom-left-radius:6px}
+.chev{position:absolute;top:8px;width:14px;height:14px;display:grid;place-items:center;color:var(--dim);z-index:1}
+.chev::before{content:"";position:absolute;inset:-8px -2px}
+.chev:hover{color:var(--fg)}.chev svg{width:11px;height:11px}
+.box{position:absolute;top:8px;width:14px;height:14px;border:1.5px solid var(--dim);border-radius:4px;display:grid;place-items:center;z-index:1}
+.box::before{content:"";position:absolute;inset:-8px -5px}
+.box:hover{border-color:var(--fg)}.box:active{transform:scale(.9)}
+.box svg{width:10px;height:10px;stroke-width:3.2;opacity:0}
+.done .box{border-color:var(--line);background:var(--sel)}.done .box svg{opacity:1;color:var(--muted)}
+.tick .box svg{animation:fade .15s ease-out}
+@keyframes fade{from{opacity:0}}
+.tt{position:relative;flex:1;padding:6px 0;line-height:18px;overflow-wrap:anywhere}
+.done .tt{color:var(--dim);text-decoration:line-through;text-decoration-thickness:1px}
+/* Nothing that shows up on hover, selection or editing may change the layout.
+   The end of every row keeps its room, and the + takes the count's place there. */
+.end{position:relative;flex:none;min-width:22px;height:30px;margin-left:6px;line-height:30px;text-align:right}
+.cnt{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.add{position:absolute;right:0;top:5px;width:20px;height:20px;border-radius:5px;display:grid;place-items:center;color:var(--muted);visibility:hidden}
+.add:hover{background:var(--border2);color:var(--fg)}
+.add{background:var(--hover)}.cur .add,.here .add{background:var(--sel)}body:not(.dragging) .row:hover .add{visibility:visible}body:not(.dragging) .row:hover .add~.cnt{visibility:hidden}
+.row textarea{position:relative;flex:1;display:block;height:30px;margin:0;padding:6px 0;border:0;outline:0;resize:none;overflow:hidden;background:none;color:var(--fg);font:inherit;line-height:18px;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+.av{position:absolute;top:6px;width:18px;height:18px;border-radius:5px;display:grid;place-items:center;color:#fff;font-size:10.5px;font-weight:700;z-index:1}
+h2 .av{position:static}
+.sec .tt{font-weight:600}.sec .tt em{font-style:normal;font-weight:400;color:var(--dim);margin-left:3px}
+.gone .tt{color:var(--dim)}.gone .box{border-color:var(--line)}.gone:not(.done) .box:hover{border-color:var(--dim)}
+.sec+.sec,.row+.sec{margin-top:8px}
+#spaces .row{min-height:28px}#spaces .sec{margin:0;min-height:30px}
+#spaces .tt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#spaces .sec .tt{font-weight:400;color:var(--muted)}#spaces .sec.here .tt{color:var(--fg)}#spaces .sec.gone .tt{color:var(--dim)}
+#spaces .end{min-width:0}#spaces .end:has(.cnt:empty){margin-left:0}
+#spaces .add{background:var(--hover)}#spaces .cur .add,#spaces .here .add{background:var(--sel)}#spaces .add:hover{background:var(--border2)}
+#spaces .sec .mark{position:relative;margin:10px 0 0 8px}
+.more{display:flex;align-items:center;gap:8px;height:30px;width:100%;color:var(--muted);border-radius:8px;padding-left:16px}
+.more:hover{background:var(--hover);color:var(--fg)}
+.none{padding:10px 16px;color:var(--muted)}
+
+/* Dragging */
+.row.lift>:not(.ln,.arm,.bend){opacity:.38}
+.row.into .pill{background:color-mix(in srgb,var(--accent) 26%,var(--bg));box-shadow:inset 0 0 0 1.5px var(--accent)}
+.row.dest .box,.row.dest .av{box-shadow:0 0 0 2px var(--accent)}
+#drop{position:absolute;height:2px;background:var(--accent);border-radius:1px;z-index:4;pointer-events:none}
+#drop::before{content:"";position:absolute;box-sizing:border-box;left:-9px;top:-4px;width:10px;height:10px;border-radius:50%;border:2px solid var(--accent);background:var(--bg)}
+#ghost{position:absolute;left:0;top:0;z-index:6;pointer-events:none;max-width:min(300px,82%);display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:color-mix(in srgb,var(--pop) 78%,transparent);border:1px solid var(--border2);box-shadow:0 8px 22px rgb(0 0 0/.35)}
+#ghost span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ghost b{background:var(--accent);color:#fff;border-radius:9px;padding:0 6px;font-size:11px;line-height:17px;font-weight:600}
+body.dragging,body.dragging *{cursor:grabbing!important}
+body.dragging .row:not(.cur,.into,.here):hover .pill{background:none}
+.row.flash .pill{animation:land .7s ease-out}
+@keyframes land{from{background:color-mix(in srgb,var(--accent) 45%,var(--bg))}}
+.toast{height:28px;flex:none;display:flex;gap:12px;align-items:center;padding:0 12px;border-top:1px solid var(--border);background:var(--sel);font-size:11.5px}
+.toast span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toast button{color:var(--accent-ink);font-weight:600;flex:none;position:relative}
+.toast button::before{content:"";position:absolute;inset:-6px -12px}
+
+/* Decisions and task bodies */
+.ask .box{border-color:var(--ask);color:var(--ask);font-size:10px;font-weight:700;line-height:1}
+/* The line under a title: a page means there is something to read */
+.sub{display:flex;align-items:center;gap:6px;font-size:11.5px;line-height:17px;color:var(--dim);text-decoration:none}.sub>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub.has{color:var(--muted)}.sub.has:hover{color:var(--fg)}.page{color:var(--muted)}.page .cut{stroke:var(--bg);stroke-width:2.2}.sub.has:hover .page,.opened .page{color:var(--accent-ink)}.gone .sub{color:var(--dim)}
+.done .tt:has(.sub){text-decoration:none}.done .tt:has(.sub) .q{text-decoration:line-through;text-decoration-thickness:1px}
+.tt.ed{padding:0!important;display:block}.tt.ed textarea{width:100%}.tt.ed .sub,.tt.ed .ans{margin-top:-6px;margin-bottom:6px}.tt.ed .ans+.sub{margin-top:0}.flat .tt.ed>:last-child:not(textarea){margin-bottom:7px}
+#spaces .sub{margin-right:2px}
+.ans{display:block;color:var(--muted);text-decoration:none}.done .tt:has(.ans){text-decoration:none}.done .tt:has(.ans) .q{text-decoration:line-through;text-decoration-thickness:1px}
+.pbtn .wait{color:var(--ask);font-style:normal;font-weight:600;font-size:11px}
+#read.pane{flex:1.35;min-width:330px;border:1px solid var(--border);border-radius:10px}#read.focus{border-color:var(--accent)}
+#read.panel{position:absolute;inset:0 0 28px;z-index:4}
+#read.over{position:absolute;right:0;top:42px;bottom:28px;width:min(540px,54%);z-index:4;border-left:1px solid var(--border2)}
+#over:has(#read) #cols{margin-right:min(540px,54%)}
+#dlg,#zoom{position:absolute;inset:0;z-index:14;background:rgb(0 0 0/.5);display:grid;place-items:center}#zoom{z-index:16;background:rgb(0 0 0/.72)}
+#read.dialog{width:min(820px,94%);height:min(720px,90%);border:1px solid var(--border2);border-radius:12px;box-shadow:0 24px 70px rgb(0 0 0/.5)}
+.doc{flex:1;overflow:auto;padding:18px 20px 22px;font-size:13.5px;line-height:1.55;container-type:inline-size;-webkit-user-select:text;user-select:text}
+.doc>*{max-width:68ch}.doc h3{font-size:17px;line-height:1.3;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}.doc h4{font-size:13.5px;font-weight:600;margin:18px 0 4px}
+.doc p{margin:0 0 10px}.doc .by{color:var(--muted);font-size:12px;margin-bottom:14px}.doc ul{margin:0 0 10px;padding-left:18px}.doc li{margin:2px 0}
+.doc pre{font:12px/1.5 var(--mono);background:var(--sel);border-radius:8px;padding:10px 12px;margin:0 0 12px;overflow-x:auto}
+.doc ol{margin:0 0 10px;padding-left:20px}.doc blockquote{margin:0 0 10px;padding-left:11px;border-left:2px solid var(--border2);color:var(--muted)}.doc code{font:12px/1 var(--mono);background:var(--sel);border-radius:4px;padding:1px 4px}.doc .prose u{color:var(--accent-ink);text-decoration:none}
+.doc .ck{list-style:none;margin-left:-18px}.tk{display:inline-grid;place-items:center;width:13px;height:13px;border:1.5px solid var(--dim);border-radius:4px;margin-right:7px;vertical-align:-2px}.tk svg{stroke-width:3.2}
+.blank{color:var(--muted);padding:9px 12px;border:1px dashed var(--border2);border-radius:8px;width:100%}.blank:hover{color:var(--fg);background:var(--hover)}.blank kbd{margin-left:8px}
+.write{position:relative;border-radius:8px;box-shadow:0 0 0 1px var(--ring);margin:0 0 4px}.write:focus-within{box-shadow:0 0 0 1px var(--accent)}
+.doc .write pre,.write textarea{font:12.5px/1.6 var(--mono);padding:10px 12px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;letter-spacing:0;border:0;width:100%;min-height:150px;background:none;border-radius:0}.write pre{pointer-events:none;overflow:hidden!important}
+.write textarea{position:absolute;inset:0;height:100%;resize:none;outline:0;overflow:hidden;color:transparent;caret-color:var(--fg)}.write textarea::placeholder{color:var(--dim)}.write textarea::selection{background:color-mix(in srgb,var(--accent) 45%,transparent)}
+.write s{text-decoration:none;color:var(--dim)}.write u{text-decoration:none}.write .c{color:var(--ok)}.write .m{color:var(--ask)}.write .l{color:var(--accent-ink)}.write b{font-weight:700}.write .h{color:var(--accent-ink)}
+.doc h3+.meta{margin-top:10px}.hrow,.rh,#menu{-webkit-user-select:none;user-select:none}
+.doc.hist{padding:8px 8px 16px}.doc.hist>*{max-width:none}.hist .by{padding:8px 10px}
+.hrow{display:flex;align-items:center;gap:9px;width:100%;min-height:30px;padding:5px 10px;border-radius:7px;font-size:13px;line-height:18px}.hrow:hover{background:var(--hover)}.hrow>span{flex:1;overflow-wrap:anywhere}.hrow time{flex:none;min-width:26px;text-align:right;font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}.hrow em{font-style:normal;font-size:11.5px;color:var(--dim)}
+.hrow.off>span{color:var(--dim);text-decoration:line-through;text-decoration-thickness:1px}.hrow.off .who{opacity:.5}
+.run{margin:6px 0;border:1px solid var(--border2);border-radius:9px;overflow:hidden}.rh{display:flex;align-items:center;gap:8px;padding:4px 5px 4px 10px;background:var(--sel)}.rh b{flex:1;font-weight:600}.run .hrow{border-radius:0}
+.txt:disabled{color:var(--dim);opacity:.6}
+.tbl{overflow-x:auto;margin:0 0 12px}.doc table{border-collapse:collapse;font-variant-numeric:tabular-nums}.doc th,.doc td{text-align:left;padding:5px 22px 5px 0;border-bottom:1px solid var(--border2);white-space:nowrap}.doc th{font-weight:500;color:var(--muted)}
+.opts{display:grid;gap:8px;margin:18px 0 14px}.doc .opts.pics{max-width:none;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
+.opt{border:1px solid var(--border2);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}.opt.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--bg))}
+.opt button{display:block}.opt .pick{display:flex;gap:10px;padding:10px 12px;flex:1;align-items:flex-start;width:100%}.opt .pick:hover:not(:disabled){background:var(--hover)}.opt.on .pick:hover{background:none}
+.pick kbd,.cmp kbd{width:18px;height:18px;border-radius:5px;background:var(--sel);color:var(--muted);display:inline-grid;place-items:center;font-size:11px;line-height:1;flex:none;margin-top:1px}.on kbd{background:var(--accent)!important;color:#fff!important}
+.pick b{font-weight:600}.pick em{font-style:normal;font-size:11.5px;color:var(--accent-ink);margin-left:8px;white-space:nowrap}.pick small{display:block;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.shot{width:100%;height:auto;stroke:none}.zoom{cursor:zoom-in}
+.note span{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}.note input{width:100%;height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--border2);background:var(--bg);color:var(--fg);font:inherit}
+.send{flex:none;display:flex;align-items:center;gap:12px;min-height:46px;padding:7px 10px 7px 20px;border-top:1px solid var(--border);color:var(--muted)}.send span{flex:1}.send b{font-weight:600;color:var(--fg)}
+.go{background:var(--accent);color:#fff;font-weight:600;border-radius:8px;padding:7px 12px;flex:none}.go kbd{color:#fff;opacity:.85;font-weight:400;margin-left:4px}.go:active{transform:scale(.97)}
+.txt{color:var(--accent-ink);font-weight:500;padding:5px 8px;border-radius:6px;flex:none}.txt:hover{background:var(--hover)}
+#zoom>div{width:min(1240px,96%);max-height:94%;overflow:auto;background:var(--bg);border:1px solid var(--border2);border-radius:12px}
+.cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;padding:16px}.cmp button{border:1px solid var(--border2);border-radius:10px;overflow:hidden;display:block}.cmp button.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}.cmp span{display:block;padding:10px 12px;font-weight:500}.cmp kbd{margin-right:6px}
+
+/* Fields, and the list by status */
+.end{display:flex;align-items:center;justify-content:flex-end;gap:6px}.cnt:empty{display:none}.end>.who+.cnt:empty,.end>.pri+.cnt:empty{display:block;width:16px}
+.who{width:16px;height:16px;border-radius:50%;border:1.5px solid;display:grid;place-items:center;font-style:normal;font-size:9.5px;font-weight:600;line-height:1;color:var(--fg);flex:none}.who.none{border:0}
+.pri{flex:none}.pri.hi{color:var(--hi)}.pri.lo{color:var(--dim)}.pri.from{opacity:.5}
+.doing .box{border-color:var(--working);background:linear-gradient(to top,var(--working) 46%,transparent 46%)}.doing .box:hover{border-color:var(--fg)}
+.grp svg{color:var(--dim);align-self:center}button.grp{width:100%}button.grp:hover svg{color:var(--fg)}
+.grp{display:flex;align-items:baseline;gap:8px;padding:12px 10px 6px 11px}.gbox:first-of-type .grp{padding-top:6px}.grp b{font-weight:600}.grp small{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.sortby{display:block;padding:3px 11px 2px;color:var(--muted);font-size:11.5px;border-radius:6px}.sortby:hover{color:var(--fg)}
+.flat .tt{padding:6px 0 7px}.done.flat .tt{text-decoration:none}.done.flat .q{text-decoration:line-through;text-decoration-thickness:1px}
+.flat time{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums;min-width:22px;text-align:right}
+.gbox.to{border-radius:10px;background:color-mix(in srgb,var(--accent) 12%,var(--bg));box-shadow:inset 0 0 0 1.5px var(--accent)}
+.col.gbox.to{border-radius:0}
+.sel{width:12px;display:inline-block;flex:none}
+.meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 16px;font-size:12px;color:var(--muted)}.meta button{display:flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:1px solid var(--border2);border-radius:7px;color:var(--fg)}.meta button:hover{background:var(--hover)}
+#panel{container-type:inline-size}@container (max-width:335px){.pill-new span,.ttl:has(+.pill-new){display:none}.pill-new{padding:0 6px}.scope button{padding:2px 5px}.bh{gap:2px!important;padding:0 4px 0 12px!important}}
+@container (min-width:440px){.doc .opts.pics{grid-template-columns:repeat(var(--n),minmax(0,1fr))}.pics .pick{flex-direction:column;gap:7px}.pics .pick em{margin-left:0;display:block}}
+
+/* Overlay, menu, keys */
+#scrim{position:absolute;inset:0;background:rgb(0 0 0/.5);z-index:10;display:grid;place-items:center}
+#over{width:min(1080px,94%);height:min(660px,88%);border:1px solid var(--border2);border-radius:12px;box-shadow:0 24px 70px rgb(0 0 0/.5);background:var(--bg)}
+#cols{display:flex;padding:0;overflow:auto}
+.col{flex:1 0 250px;padding:6px 8px 16px;border-right:1px solid var(--border);min-height:100%;height:max-content;position:relative}
+.col:last-child{border:0}
+#menu{position:fixed;z-index:30;min-width:214px;background:var(--pop);border:1px solid var(--border2);border-radius:9px;padding:4px;box-shadow:0 12px 34px rgb(0 0 0/.4);outline:0}
+#menu button{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 9px;border-radius:6px}
+#menu button.on{background:var(--sel)}#menu button span{flex:1}#menu button kbd{color:var(--muted)}
+#menu hr{border:0;border-top:1px solid var(--border);margin:4px 0}
+#menu .av{position:static;flex:none}#menu small{font-size:11.5px;color:var(--muted)}#menu button.two{height:auto;padding:5px 9px}#menu .two span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#menu .two small{display:block}#menu{max-width:min(360px,94vw)}
+#keys{position:absolute;inset:0;z-index:20;display:grid;place-items:center;background:rgb(0 0 0/.5)}
+#keys>div{background:var(--pop);border:1px solid var(--border2);border-radius:12px;padding:18px 22px;width:min(640px,94%);max-height:92%;overflow:auto;outline:0}
+#keys h2{margin:0 0 12px;font-size:15px;font-weight:600}
+#keys dl{columns:2;column-gap:34px;margin:0}
+#keys div div{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--border);break-inside:avoid}
+#keys dt{color:var(--muted)}#keys dd{margin:0;white-space:nowrap}
+#live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+@media(max-width:820px){
+ #win:not([data-form=sidebar]) #side{display:none}
+ #win[data-form=panel]:has(#panel:not([hidden])) #term{display:none}
+ #panel{width:auto!important;flex:1}#grip{display:none}
+ #win[data-form=sidebar] #work{display:none}#win[data-form=sidebar] #side{width:100%;border:0}
+ #status span:last-child{display:none}.col{flex-basis:80%}#keys dl{columns:1}
+ #bar p{flex-basis:100%;order:9}#win{margin:0 8px 8px}.pbtn.alt,#bfile{display:none}
+}
+@media(prefers-reduced-motion:reduce){.mark.working{animation:none}.row.flash .pill,.tick .box svg{animation:none}.box:active,button:active{transform:none!important}}
+</style>
+</head>
+<body>
+<header id="bar">
+ <h1>Herdbook mock</h1>
+ <div class="seg" id="forms" role="group" aria-label="Form">
+  <button data-form="panel">Side panel</button><button data-form="overlay">Overlay</button><button data-form="sidebar">In the sidebar</button>
+ </div>
+ <p id="what"></p>
+ <div class="ctl"><button id="bagent" title="Play one change made by an agent">Agent turn</button><button id="baway" title="Let the agents work while you look elsewhere">Step away</button><button id="bfile" aria-pressed="false" title="Show the file behind the list">File</button><button id="bkeys">Keys</button><button id="btheme">Light</button><button id="breset">Reset</button></div>
+</header>
+<main id="win" data-form="panel">
+ <aside id="side" class="block" aria-label="Spaces and agents">
+  <div id="brand"><i></i><i></i><i></i><b>Herdr</b></div>
+  <div class="sh" id="sh">Spaces</div>
+  <div id="spaces"></div>
+  <div id="agents"></div>
+ </aside>
+ <section id="work">
+  <div id="tabs"></div>
+  <div id="body">
+   <div id="term" tabindex="0" aria-label="Terminal"></div>
+   <div id="panel" class="block" hidden></div>
+  </div>
+  <div id="status"><span>This computer</span><span>4 agents</span><span>Herdr ▾</span><span>⌘⇧P commands</span></div>
+ </section>
+ <div id="scrim" hidden><div id="over" class="block" role="dialog" aria-label="Tasks"></div></div>
+ <div id="dlg" hidden></div><div id="zoom" hidden></div>
+ <div id="keys" hidden></div>
+ <div id="live" aria-live="polite"></div>
+</main>
+<script>
+{
+'use strict';
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const I={right:'<path d="m9 18 6-6-6-6"/>',down:'<path d="m6 9 6 6 6-6"/>',check:'<path d="M4 12.5 9.5 18 20 6.5"/>',plus:'<path d="M5 12h14M12 5v14"/>',
+ file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',changes:'<circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v7a2 2 0 0 0 2 2h5"/>',
+ phone:'<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/>',tasks:'<rect x="3" y="4" width="7" height="7" rx="1.5"/><path d="M14 6h7M8 18h13M4 15v3h3"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+ off:'<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 3.7M6.5 6.6A17 17 0 0 0 2 12s3.500 7 10 7a10 10 0 0 0 5.300-1.500"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>',view:'<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',clock:'<path d="M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7.500V12l3.200 2"/>',pen:'<path d="M4 20h4L19 9l-4-4L4 16zM13.500 6.500l4 4"/>',monitor:'<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>'};
+const ic=(n,s=14)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
+
+/* Sample content: invented */
+const SP=[
+ {id:'tide',name:'Tidewater',c:'#5b8def',up:null,st:'done'},
+ {id:'auth',name:'auth-rewrite',c:'#e3814f',up:'tide',st:'working'},
+ {id:'flaky',name:'flaky-tests',c:'#22a99a',up:'tide',st:'idle'},
+ {id:'spike',name:'import-spike',c:'#8a9a3b',up:'tide',st:'idle'},
+ {id:'cms',name:'Pocket CMS',c:'#8b7cf6',up:null,st:'idle'},
+ {id:'img',name:'image-pipeline',c:'#d9649a',up:'cms',st:'working'},
+ {id:'home',name:'Homelab',c:'#3fae6a',up:null,st:'idle',on:'basement'}];
+const sp=id=>SP.find(s=>s.id===id),proj=id=>sp(id).up||id;
+/* A closed space keeps its tasks: its heading comes after the open ones, dimmed, for as long as it has any to show */
+const live=s=>!S.closed[s.id],members=id=>SP.filter(s=>(s.id===proj(id)||s.up===proj(id))&&(live(s)||S.lists[s.id].length)).sort((a,b)=>live(b)-live(a)),family=id=>members(id).filter(s=>live(s)||S.lists[s.id].some(keep));
+let seq=0;
+const T=(t,kids=[],o={})=>({id:'t'+(++seq),t,done:!!o.d,open:!o.f,kids,...(o.doc?{doc:o.doc}:{})});
+const d={d:1};
+const ASK1=()=>T('Choose what people see when their session ends',[],{doc:'expired'}),ASK2=()=>T('Decide what to do about the export test',[],{doc:'export'});
+const SPIKE=()=>[T('Import a year of old data'),T('Ask what to do with duplicate rows',[T('Count them first',[],d),T('Keep the newest of each')])];
+const sample=()=>{seq=0;return{
+ tide:[T('Cut the 2.0 release',[T('Freeze the sync protocol',[],d),T('Write the migration guide',[T('Cover the token change'),T('Add a section on rolling back')],{doc:'guide'}),T('Tag and publish')]),T('Decide what happens to the old CLI'),T('Reply to the storage vendor')],
+ auth:[T('Replace session cookies with tokens',[T('Issue tokens on sign-in',[],d),T('Rotate tokens on refresh',[T('Keep the old token valid for 30 seconds',[T('Make the grace period a setting',[T('Pick a name for the setting'),T('Cap it at five minutes')])]),T('Log every rejected rotation')]),T('Drop the cookie middleware')]),T('Rate-limit the sign-in route',[T('Per address'),T('Per account')],{f:1}),ASK1(),T('Ask for a review of the threat model')],
+ flaky:[T('Find out why the upload test times out',[T('Reproduce it with a slow disk',[],d),T('Stop sharing the temp folder between workers')]),ASK2(),T('Quarantine the three worst tests')],
+ cms:[T('Autosave drafts'),T('Let editors reorder blocks',[T('Keyboard support first')])],
+ img:[T('Resize on upload instead of on request',[T('Backfill the existing images')]),T('Drop the old thumbnail sizes')],
+ home:[T('Replace the failing backup drive'),T('Move DNS off the old box')],
+ spike:SPIKE()}};
+const TERM={
+ spike:'<s>~/tidewater/import-spike  import-spike</s>\n\nOpened again. The tasks from last time are still here.\n\n',
+ tide:'<s>~/tidewater  main</s>\n\n<b>The 2.0 branch is green.</b> What still blocks the release:\n\n  - the migration guide has no section on rolling back\n  - the token change is described only in the pull request\n\n<u>herdbook listen</u>\n<s>You will hear about tasks assigned to you.</s>\n\n<s>Finished 4 minutes ago</s>\n\n',
+ auth:'<s>~/tidewater/auth-rewrite  auth-rewrite</s>\n\nReading <u>src/session/rotate.ts</u>\n\n<b>Rotation works on the happy path.</b> Two requests that refresh\nat the same moment still race: the second one presents a token\nthat was retired a few milliseconds earlier, and signs the\nperson out.\n\nKeeping the old token valid for a short time fixes it. I am\nadding that now, with a test that fires both requests together.\n\n<u>herdbook ask "Choose what people see when their session ends"</u>\n<s>Waiting for your answer. Carrying on with the rest.</s>\n\n',
+ flaky:'<s>~/tidewater/flaky-tests  flaky-tests</s>\n\nRan the upload suite 50 times: <b>3 failures</b>, all in the same test.\nEach one had another worker writing to the same temp folder.\n\n',
+ cms:'<s>~/pocket-cms  main</s>\n\nNothing running here.\n\n',img:'<s>~/pocket-cms/image-pipeline  image-pipeline</s>\n\nConverting 1,204 images. <b>611 done.</b>\n\n<s>Working, 9 minutes</s>\n\n',home:'<s>basement  ~</s>\n\nsmartctl: <b>2 reallocated sectors</b> on the backup drive.\n\n'};
+const WHAT={panel:'Docked beside Files and Changes. It follows whichever space you are in, and zooms out to the whole project.',
+ overlay:'Summoned over your work, with the project’s spaces side by side. Room to plan; nothing to see while it is closed.',
+ sidebar:'Tasks hang off their space in the tree you already have. Always visible, every project at once, and tight on width.'};
+
+/* Rich bodies. A task can point to a Markdown file beside the list; with options in it, it is a decision */
+const DOCS={
+ expired:{by:'builder',ago:'4 minutes ago',rec:0,src:'A session can end while someone is in the middle of writing. They have to sign in again, and I built three ways to ask. The difference that matters is **what happens to the draft**.\n\n### What I tried\n\n- All three keep the draft in storage, so nothing is lost either way.\n- With the banner I could keep typing for 40 seconds before noticing.\n- The sheet needs one extra component, about half a day.',
+  opts:[{t:'Sheet over the page',d:'The draft stays in view behind it.',pic:'sheet'},{t:'Full page',d:'Simplest to build. The draft is saved, but out of sight.',pic:'page'},{t:'Banner',d:'Never interrupts, and is easy to miss.',pic:'bar'}]},
+ export:{by:'lead',ago:'1 hour ago',rec:1,src:'The export test is the last one failing at random. I ran it 200 times on each setup:\n\n| Setup | Failed | Time |\n| Shared temp folder | 11 | 42 s |\n| Own temp folder | 0 | 44 s |\n| Export stubbed out | 0 | 6 s |\n\nGiving it its own folder fixes it. The question is whether the slow version is worth keeping.',
+  opts:[{t:'Quarantine it',d:'Unblocks the release today. Nobody will look at it again.'},{t:'Give it its own folder',d:'Two seconds slower, and it still tests the real export.'},{t:'Stub the export',d:'Fast, but it no longer tests what breaks.'}]},
+ setting:{by:'builder',ago:'just now',rec:0,src:'It ends up in people’s config files, so it is hard to rename later.\n\n```\nsession:\n  refresh_grace: 30s\n```',
+  opts:[{t:'refresh_grace',d:'Says when it applies.'},{t:'token_overlap',d:'Says what it does.'}]},
+ phone:{by:'builder',ago:'just now',rec:1,src:'Phones get the same picture as laptops today. I can make smaller ones while the conversion runs.\n\n| Width | Average size | Looks soft on |\n| 480 px | 38 KB | most phones from the last three years |\n| 750 px | 71 KB | nothing I tested |',
+  opts:[{t:'480 px',d:'Half the size, and visibly soft.'},{t:'750 px',d:'Sharp everywhere I looked.'}]},
+ guide:{by:'lead',ago:'yesterday',src:'For people upgrading from 1.x. Keep it to one page.\n\n### Has to answer\n\n- Do I have to sign in again? Yes, once.\n- Can old and new servers run side by side? Yes, for up to 30 days.\n- How do I go back? See the section on rolling back.\n\n### Out of scope\n\nAnything about the old command-line tool, until we decide what happens to it.'}};
+const SHOT={
+ base:'<rect width="320" height="200" fill="#f5f7f9"/><rect width="320" height="22" fill="#2f4858"/><rect x="10" y="8" width="46" height="6" rx="3" fill="#fff" opacity=".8"/><rect x="34" y="40" width="130" height="11" rx="3" fill="#46525c"/>'+[64,76,88,100,118,130,142].map((y,i)=>`<rect x="34" y="${y}" width="${[238,226,244,150,232,240,96][i]}" height="5" rx="2.500" fill="#c4ccd3"/>`).join('')+'<rect x="133" y="139" width="1.500" height="11" fill="#2f4858"/>',
+ card:(x,y)=>`<rect x="${x}" y="${y}" width="148" height="96" rx="9" fill="#fff"/><rect x="${x+16}" y="${y+16}" width="84" height="8" rx="3" fill="#46525c"/><rect x="${x+16}" y="${y+31}" width="112" height="5" rx="2.500" fill="#c4ccd3"/><rect x="${x+16}" y="${y+45}" width="116" height="15" rx="4" fill="#eef1f4" stroke="#c4ccd3"/><rect x="${x+16}" y="${y+68}" width="116" height="16" rx="4" fill="#3465a4"/>`,
+ sheet:()=>SHOT.base+'<rect width="320" height="200" fill="#0f1a22" opacity=".42"/>'+SHOT.card(86,56),
+ page:()=>'<rect width="320" height="200" fill="#e6ebef"/>'+SHOT.card(86,52),
+ bar:()=>SHOT.base+'<rect y="22" width="320" height="22" fill="#ffe3a6"/><rect x="34" y="30" width="138" height="6" rx="3" fill="#7a5a12"/><rect x="236" y="26" width="50" height="14" rx="4" fill="#7a5a12"/>'};
+const shot=o=>`<svg class="shot" viewBox="0 0 320 200" role="img" aria-label="Screenshot: ${esc(o.t)}">${SHOT[o.pic]()}</svg>`;
+const inl=t=>esc(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g,'$1<i>$2</i>').replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<u title="$2">$1</u>');
+function mini(src){const L=src.split('\n'),cells=l=>l.split('|').slice(1,-1).map(c=>inl(c.trim())),out=[];let i=0;
+ const take=re=>{const a=[];while(i<L.length&&re.test(L[i]))a.push(L[i++]);return a};
+ while(i<L.length){const l=L[i];let m;
+  if(!l.trim()){i++;continue}
+  if(l.startsWith('```')){i++;const a=[];while(i<L.length&&!L[i].startsWith('```'))a.push(L[i++]);i++;out.push(`<pre>${esc(a.join('\n'))}</pre>`)}
+  else if(m=l.match(/^#{1,6} (.*)/)){i++;out.push(`<h4>${inl(m[1])}</h4>`)}
+  else if(/^\s*\|/.test(l)){const t=take(/^\s*\|/).filter(x=>!/^[\s|:-]+$/.test(x)).map(x=>x.trim());out.push(`<div class="tbl"><table><tr>${cells(t[0]).map(c=>`<th>${c}</th>`).join('')}</tr>${t.slice(1).map(l=>`<tr>${cells(l).map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`)}
+  else if(/^\s*[-*] /.test(l))out.push(`<ul>${take(/^\s*[-*] /).map(x=>{const c=x.match(/^(\s*)[-*] (?:\[([ x])\] )?(.*)/);return`<li style="margin-left:${c[1].length*8}px"${c[2]?' class="ck"':''}>${c[2]?`<i class="tk">${c[2]==='x'?ic('check',10):''}</i>`:''}${inl(c[3])}</li>`}).join('')}</ul>`);
+  else if(/^\s*\d+[.)] /.test(l))out.push(`<ol>${take(/^\s*\d+[.)] /).map(x=>`<li>${inl(x.replace(/^\s*\d+[.)] /,''))}</li>`).join('')}</ol>`);
+  else if(l.startsWith('>'))out.push(`<blockquote>${take(/^>/).map(x=>inl(x.replace(/^> ?/,''))).join('<br>')}</blockquote>`);
+  else{const a=[l];i++;while(i<L.length&&L[i].trim()&&!/^(```|#{1,6} |\s*\||\s*[-*] |\s*\d+[.)] |>)/.test(L[i]))a.push(L[i++]);out.push(`<p>${a.map(inl).join('<br>')}</p>`)}}
+ return out.join('')}
+/* A body is the task's own text, or the sample note it came with */
+const bodyOf=n=>n?.body??DOCS[n?.doc]?.src??'',hasBody=n=>!!bodyOf(n).trim();
+const firstLine=n=>{let head='',code=false;for(const l of bodyOf(n).split('\n')){if(l.startsWith('```')){code=!code;continue}const t=l.replace(/^\s*(#{1,6}|[-*]|\d+[.)]|>)\s+/,'').replace(/^\[[ x]\] /,'').replace(/[*`|]/g,'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').trim();if(!t||/^[-: ]+$/.test(t))continue;if(!code&&!/^#{1,6} /.test(l))return t;head||=t}return head};
+const gist=n=>{const D=DOCS[n.doc];return n.ans?n.ans:asks(n)?`${D.by} asks, ${D.opts.length} options`:firstLine(n)};
+const asks=n=>!!DOCS[n?.doc]?.opts&&!n.done;
+
+/* Who, when, how important, how far. Status is the checkbox: empty, half, ? or ticked */
+const AG=[['auth','builder','working'],['img','builder','working'],['tide','lead','done'],['flaky','lead','idle']];
+const MIN=6e4,HR=36e5,DAY=864e5;
+const META={'Cut the 2.0 release':{pri:1,c:9*DAY,m:DAY},'Freeze the sync protocol':{c:9*DAY,f:2*DAY,by:'tide:lead'},'Write the migration guide':{st:'doing',who:'tide:lead',c:8*DAY,m:DAY},'Cover the token change':{who:'tide:lead',c:8*DAY},'Add a section on rolling back':{pri:1,c:4*HR},'Tag and publish':{c:9*DAY},
+ 'Decide what happens to the old CLI':{pri:-1,who:'you',c:12*DAY},'Reply to the storage vendor':{pri:1,who:'you',c:DAY,m:3*HR},'Replace session cookies with tokens':{st:'doing',who:'auth:builder',pri:1,c:3*DAY,m:2*MIN},'Issue tokens on sign-in':{c:3*DAY,f:20*HR,by:'auth:builder'},'Rotate tokens on refresh':{st:'doing',who:'auth:builder',c:3*DAY,m:2*MIN},
+ 'Keep the old token valid for 30 seconds':{st:'doing',who:'auth:builder',pri:1,c:5*HR,m:2*MIN},'Make the grace period a setting':{c:42*MIN,cb:'auth:builder'},'Pick a name for the setting':{pri:-1,c:41*MIN,cb:'auth:builder'},'Cap it at five minutes':{c:40*MIN,cb:'auth:builder'},'Log every rejected rotation':{who:'auth:builder',c:3*DAY},'Drop the cookie middleware':{c:3*DAY},'Rate-limit the sign-in route':{pri:1,c:2*DAY},
+ 'Choose what people see when their session ends':{who:'you',pri:1,c:4*MIN},'Decide what to do about the export test':{who:'you',c:HR},'Ask for a review of the threat model':{who:'tide:lead',c:2*DAY},'Find out why the upload test times out':{st:'doing',who:'flaky:lead',c:4*DAY,m:HR},'Reproduce it with a slow disk':{c:4*DAY,f:3*HR,by:'flaky:lead'},'Stop sharing the temp folder between workers':{st:'doing',who:'flaky:lead',c:3*HR,m:HR},'Quarantine the three worst tests':{c:4*DAY},'Count them first':{c:20*DAY,f:16*DAY,by:'tide:lead'}};
+const stamp=lists=>{const now=Date.now();for(const k in lists)each(lists[k],n=>{const d=META[n.t]||{c:2*DAY};n.cb??=d.cb??(DOCS[n.doc]?k+':'+DOCS[n.doc].by:'you');if(n.c)return;for(const f of['st','who','pri','by'])if(d[f])n[f]=d[f];n.c=now-d.c;n.m=now-(d.f??d.m??d.c);if(n.done)n.f=now-(d.f??d.c);if(n.done)delete n.st});return lists};
+const statusOf=n=>n.done?'done':asks(n)?'ask':n.st==='doing'?'doing':'todo';
+const GR=[['ask','Needs you'],['doing','In progress'],['todo','To do'],['done','Done']];
+const PRI={1:'High',0:'Normal','-1':'Low'},SORT={pri:'importance',m:'last changed',c:'created'};
+const whoName=w=>!w?'Nobody':w==='you'?'You':w.split(':')[1],whoFull=w=>w&&w!=='you'?`${whoName(w)} in ${sp(w.split(':')[0]).name}`:whoName(w);
+const ago=t=>{const d=Math.max(0,Date.now()-t);return d<MIN?'now':d<HR?Math.floor(d/MIN)+'m':d<DAY?Math.floor(d/HR)+'h':Math.floor(d/DAY)+'d'},agoLong=t=>ago(t)==='now'?'just now':ago(t)+' ago';
+const chip=w=>w?`<i class="who" style="border-color:${w==='you'?'var(--muted)':sp(w.split(':')[0]).c}" title="${esc(whoFull(w))}">${whoName(w)[0].toUpperCase()}</i>`:'';
+const priIcon=(n,from='')=>n.pri?`<svg class="pri ${n.pri>0?'hi':'lo'}${from}" width="12" height="12" viewBox="0 0 24 24" role="img" aria-label="${PRI[n.pri]} importance${from&&', from its parent'}"><path d="${n.pri>0?'m6 12 6-6 6 6M6 19l6-6 6 6':'M12 5v14M6 13l6 6 6-6'}"/></svg>`:'';
+const flat=()=>S.view==='status'&&S.form!=='sidebar';
+
+/* State */
+const KEY='herdbook-mock-1';
+const fresh=()=>({form:'panel',space:'auth',scope:'space',open:true,cur:null,hide:false,w:368,fold:{},closed:{spike:true},reading:false,docs:true,unseen:{},saw:{},told:null,listen:{'tide:lead':1},view:'outline',sort:'pri',allDone:false,gfold:{},lists:sample(),seq});
+let S=fresh();
+try{const v=JSON.parse(localStorage.getItem(KEY));if(v&&v.lists&&v.lists.auth){S={...S,...v};seq=S.seq;S.lists.spike??=SPIKE();if(!v.docs){S.lists.auth.push(ASK1());S.lists.flaky.push(ASK2());const g=function f(a){for(const n of a){if(n.t==='Write the migration guide')return n;const r=f(n.kids);if(r)return r}}(Object.values(S.lists).flat());if(g)g.doc='guide'}}}catch{}
+const save=()=>{S.seq=seq;try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
+let edit=null,query=null,writing=null,hist=false,toast=null,toastT=0,flash=null,tick=null,drag=null,file=false,shownTerm='';const log={};
+
+/* Model */
+function find(id,nodes,space,parent=null,depth=0){
+ if(!nodes){for(const s of SP){const r=find(id,S.lists[s.id],s.id);if(r)return r}return null}
+ for(let i=0;i<nodes.length;i++){const n=nodes[i];if(n.id===id)return{n,sibs:nodes,i,parent,space,depth};const r=find(id,n.kids,space,n,depth+1);if(r)return r}
+ return null}
+const each=(nodes,f)=>nodes.forEach(n=>{f(n);each(n.kids,f)});
+const total=n=>{let a=0;each(n.kids,()=>a++);return a};
+const openCount=sid=>{let a=0;each(S.lists[sid],n=>{if(!n.done)a++});return a};
+
+/* History. Every change is kept as what it did to each task, never as a copy of the list, so taking one back
+   leaves everything else alone, such as what an agent did in the meantime. Saved apart from the list. */
+const HKEY=KEY+'-history',CAP=400,GAP=1e4,F=['t','done','st','who','pri','ans','body','f','by','m'];
+let H={log:[],undo:[],redo:[],n:0};
+try{const v=JSON.parse(localStorage.getItem(HKEY));if(v?.log)H=v}catch{}
+function saveH(){while(H.log.length>CAP){const e=H.log.shift();for(const k of['undo','redo'])H[k]=H[k].filter(i=>i!==e.id)}
+ try{localStorage.setItem(HKEY,JSON.stringify(H))}catch{if(H.log.length>20){H.log.splice(0,H.log.length>>1);const ids=new Set(H.log.map(e=>e.id));for(const k of['undo','redo'])H[k]=H[k].filter(i=>ids.has(i));saveH()}}}
+const ent=id=>H.log.find(e=>e.id===id),eq=(a,b)=>(a??null)===(b??null);
+const pic=()=>{const m=new Map();let o=0;for(const s in S.lists)(function f(a,p){a.forEach((n,i)=>{const{kids,...r}=n;m.set(n.id,{r,n,s,p,prev:a[i-1]?.id??null,next:a[i+1]?.id??null,i,o:o++});f(kids,n.id)})})(S.lists[s],null);return m};
+const pos=({s,p,prev,next,i,o})=>({s,p,prev,next,i,o});
+/* The longest run that kept its order: only the others count as moved */
+const inOrder=a=>{const L=a.map(()=>1),P=a.map(()=>-1),k=new Set();let e=0;a.forEach((x,i)=>{for(let j=0;j<i;j++)if(a[j]<x&&L[j]+1>L[i]){L[i]=L[j]+1;P[i]=j}if(L[i]>L[e])e=i});if(a.length)for(let i=e;i>=0;i=P[i])k.add(i);return k};
+function diff(A,B){const d={add:[],del:[],mv:[],set:[]},same={};
+ for(const[id,b]of B)if(!A.has(id))d.add.push({id,r:b.r,at:pos(b)});
+ for(const[id,a]of A){const b=B.get(id);if(!b){d.del.push({id,r:a.r,at:pos(a)});continue}
+  const f={};for(const k of F)if(!eq(a.r[k],b.r[k]))f[k]=[a.r[k]??null,b.r[k]??null];if(Object.keys(f).length)d.set.push({id,f});
+  if(a.s!==b.s||a.p!==b.p)d.mv.push({id,from:pos(a),to:pos(b)});else(same[a.s+'/'+a.p]??=[]).push(id)}
+ for(const k in same){const ids=same[k],ok=inOrder(ids.map(id=>B.get(id).i));ids.forEach((id,j)=>{if(!ok.has(j))d.mv.push({id,from:pos(A.get(id)),to:pos(B.get(id))})})}
+ return d.add.length+d.del.length+d.mv.length+d.set.length?d:null}
+function insert(n,q){const P=q.p&&find(q.p),list=P?P.n.kids:S.lists[q.s];let at=0;
+ if(q.p&&!P)at=list.length;else if(q.prev){at=list.findIndex(x=>x.id===q.prev)+1;if(!at){at=list.findIndex(x=>x.id===q.next);if(at<0)at=Math.min(q.i,list.length)}}
+ list.splice(at,0,n)}
+/* Replay one change, forwards or backwards. Whatever somebody changed since is left as it is, and counted */
+function apply(d,back){let did=0,kept=0;const come=back?d.del:d.add,go=back?d.add:d.del,way=m=>back?[m.to,m.from]:[m.from,m.to],byO=k=>(a,b)=>k(a).o-k(b).o;
+ for(const x of come){if(find(x.id)){kept++;continue}insert({...x.r,kids:[]},x.at);did++}
+ const off=[];for(const m of[...d.mv].sort(byO(m=>way(m)[1]))){const x=find(m.id),[a,b]=way(m);if(!x||x.space!==a.s||!eq(x.parent?.id,a.p)){kept++;continue}off.push([x.n,b,x.sibs])}
+ for(const[n,,sibs]of off)sibs.splice(sibs.indexOf(n),1);for(const[n,b]of off){insert(n,b);did++}
+ for(const x of d.set){const n=find(x.id)?.n;if(!n){kept++;continue}for(const k in x.f){const[a,b]=back?[x.f[k][1],x.f[k][0]]:x.f[k];if(eq(n[k],a)){b==null?delete n[k]:n[k]=b;did++}else if(k!=='m')kept++}}
+ for(const x of[...go].reverse()){const r=find(x.id);if(!r)continue;r.sibs.splice(r.i,1,...r.n.kids);delete S.unseen[x.id];did++}
+ return{did,kept}}
+const sig=x=>[x.r.t,x.r.done,x.r.st,x.r.who,x.r.pri,x.r.ans,x.r.body,x.p??x.s].join('|');
+let runUi=null,lastKey=0;
+const uiNow=()=>({view:S.view,sort:S.sort,hide:S.hide,scope:S.scope});
+/* Seen, and when: undoing a run brings back the dots that went out around it */
+function saw(id){if(!S.unseen[id])return;delete S.unseen[id];S.saw[id]=Date.now();const k=Object.keys(S.saw);if(k.length>CAP)delete S.saw[k[0]]}
+function unsee(ids){for(const id of ids){delete S.saw[id];if(find(id))S.unseen[id]=1}look=null}
+function change(label,f,by='you',o={}){const A=pic(),cur=S.cur,ui=runUi&&Date.now()-lastKey<GAP?runUi:uiNow();f();const now=o.at??Date.now();
+ for(const[id,b]of pic()){const a=A.get(id);if(a&&sig(a)===sig(b))continue;const n=b.n;n.m=now;
+  if(!a&&!n.c){n.c=now;n.cb=by;if(by!=='you')S.unseen[id]=1}else if(by==='you')saw(id);
+  if(n.done&&!n.f){n.f=now;n.by=by;delete n.st}else if(!n.done){delete n.f;delete n.by}}
+ const d=diff(A,pic());if(!d)return null;
+ const e={id:++H.n,at:now,by,label,d,cur,ui,...(o.hit?{hit:o.hit,on:o.on}:{})};H.log.push(e);toast=null;
+ if(by==='you'){e.over=H.redo.at(-1)??null;H.undo.push(e.id);const n=run().length;if(n>=MANY)tell(n+' changes in a row')}
+ saveH();post();return e}
+/* Your own changes with no pause between them, newest first */
+const MANY=4,run=()=>{const a=[];let t=null;for(let i=H.undo.length-1;i>=0;i--){const e=ent(H.undo[i]);if(t!=null&&t-e.at>GAP)break;t=e.at;a.push(e.id)}return a};
+/* Is a change in effect? A later change can take a single one back, or bring it back */
+function inEffect(){const m=new Map();for(let i=H.log.length-1;i>=0;i--){const e=H.log[i];if(!m.has(e.id))m.set(e.id,!e.off);if(m.get(e.id)&&e.hit)for(const h of e.hit)if(!m.has(h))m.set(h,e.on)}return m}
+/* What ⇧⌘Z can still reach. A new change covers what was undone before it: kept in History, but out of the way */
+function canRedo(){let i=H.redo.length-1,c=ent(H.undo.at(-1))?.over??null;while(i>=0&&H.redo[i]!==c){c=ent(H.redo[i]).over??null;i--}return H.redo.slice(i+1)}
+const touched=(d,back)=>[...(back?d.del:d.add),...d.mv,...d.set].map(x=>x.id);
+function step(back,n=1,all=n>1){const word=back?'Undo':'Redo',hits=new Set(),when=[];let e,c=0,kept=0,did=0;
+ while(c<n){const from=back?H.undo:H.redo;if(!from.length||(!back&&!canRedo().length))break;e=ent(from.pop());(back?H.redo:H.undo).push(e.id);e.off=back;when.push(e.at);const x=apply(e.d,back);did+=x.did;kept+=x.kept;touched(e.d,back).forEach(i=>hits.add(i));c++}
+ if(!c){tell(back?'Nothing to undo':H.redo.length?'Nothing to redo. What you undid is still in History':'Nothing to redo',false);return draw()}
+ if(back&&all&&e.ui){Object.assign(S,e.ui);runUi=null;unsee(Object.keys(S.saw).filter(i=>when.some(t=>Math.abs(t-S.saw[i])<GAP)))}
+ const id=hits.has(e.cur)&&find(e.cur)?e.cur:[...hits].find(i=>find(i))??e.cur;reveal(id);S.cur=id;flash=hits;post();saveH();
+ const late=tookBack();tell((c>1?`${back?'Undid':'Redid'} ${c} changes`:`${word}: ${e.label}`)+(late?`. ${late} had your answer and will hear it changed`:kept?did?'. What an agent changed since stays':'. An agent changed it since, so it stays':''),false);if(c>1)toast[back?'redo':'again']=c;draw();show()}
+/* Take back, or bring back, changes that are not the latest. That is a new change itself, so ⌘Z works on it */
+function pluck(ids,on){const es=ids.map(ent).filter(Boolean).sort((a,b)=>on?a.id-b.id:b.id-a.id);if(!es.length)return;let kept=0;const was=es[0].label,w=on?'Redo':'Undo';
+ const ok=change(es.length>1?`${w} ${es.length} changes`:was.startsWith('Undo: ')?'Redo: '+was.slice(6):w+': '+was,()=>{for(const e of es)kept+=apply(e.d,!on).kept},'you',{hit:ids,on});
+ if(ok){const hit=new Set(touched(ok.d,false));flash=hit;const id=[...hit].find(i=>find(i));if(id){reveal(id);S.cur=id}}
+ tell(ok?ok.label+(kept?'. What changed since stays':''):'Nothing left to take back. It has changed since',!!ok);draw();show()}
+const undoRun=()=>{const n=run().length;step(true,Math.max(n,1),true)};
+
+/* What each agent should have heard by now, against what it was last told. It is sent when Undo disappears,
+   and compared again after every change, so undo, redo and History can never leave an agent with an old answer */
+const due=new Map();
+function wants(){const w=new Map();for(const s of SP)each(S.lists[s.id],n=>{
+  if(DOCS[n.doc]?.opts)w.set('q:'+n.id,{to:n.cb.split(':')[0],t:n.t,v:n.done?'='+(n.ans??''):'',n});
+  if(S.listen[n.who])w.set('a:'+n.id+':'+n.who,{to:n.who.split(':')[0],t:n.t,v:'yes'})});
+ for(const k in S.told)if(!w.has(k))w.set(k,{...S.told[k],v:k[0]==='q'?'gone':''});return w}
+const heard=()=>{S.told={};for(const[k,{to,t,v}]of wants())S.told[k]={to,t,v}};
+function post(){for(const[k,x]of wants()){const old=(S.told[k]??={to:x.to,t:x.t,v:''}).v,p=due.get(k);if(old===x.v){clearTimeout(p?.timer);due.delete(k);if(!x.v&&k[0]==='a')delete S.told[k];continue}
+  if(p?.v===x.v)continue;clearTimeout(p?.timer);due.set(k,{v:x.v,timer:setTimeout(()=>{due.delete(k);const n=x.n;S.told[k]={to:x.to,t:x.t,v:x.v};
+   log[x.to]=(log[x.to]||'')+(k[0]==='a'?`<s>${x.v?'Assigned to you':'No longer yours'}:</s> ${esc(x.t)}\n\n`:x.v==='gone'||x.v==='='?`<s>Closed without an answer:</s> ${esc(x.t)}\n\n`:!x.v?`<s>The answer to “${esc(x.t)}” was taken back. Wait for a new one.</s>\n\n`:`<s>Answer to “${esc(x.t)}”:</s>\n<b>${esc(x.v.slice(1))}</b>${n.say?.trim()&&n.say.trim()!==n.ans?`\n<s>Note: ${esc(n.say.trim())}</s>`:''}\n\n`);
+   drawTerm();drawRead();save()},6000)})}}
+const tookBack=()=>{for(const[k,p]of due)if(k[0]==='q'&&!p.v&&S.told[k].v)return whoName(find(k.slice(2))?.n.cb)||'An agent'};
+/* dest: {space,parent:id|null,before:id|null} */
+function place(id,to){const a=find(id);if(!a)return;
+ a.sibs.splice(a.i,1);
+ const list=to.parent?find(to.parent).n.kids:S.lists[to.space];
+ const at=to.before?list.findIndex(n=>n.id===to.before):-1;
+ list.splice(at<0?list.length:at,0,a.n);
+ if(to.parent)find(to.parent).n.open=true}
+function reveal(id){const r=id&&find(id);if(!r)return;let p=r.parent;while(p){p.open=true;p=find(p.id).parent}S.fold[view()+':'+r.space]=false}
+function setDone(id,v){const r=find(id);r.n.done=v;if(v)each(r.n.kids,k=>{k.done=true});else{delete r.n.ans;let p=r.parent;while(p){p.done=false;p=find(p.id).parent}}}
+
+/* Rows: one flat, depth-first list per view */
+const view=()=>S.form==='sidebar'?'side':S.form==='overlay'?'over':'panel';
+const folded=(v,sid)=>S.fold[v+':'+sid]??(v==='side'&&sid!==S.space);
+const keep=n=>{if(S.hide&&n.done&&n.id!==edit?.id)return false;if(!query)return true;let hit=n.t.toLowerCase().includes(query.toLowerCase());each(n.kids,k=>{hit||=k.t.toLowerCase().includes(query.toLowerCase())});return hit};
+const STEP={panel:22,over:22,side:18};
+function taskRows(sid,v,base,hang,through,moreBelow){
+ const out=[];
+ const walk=(nodes,depth,px,thr)=>{const vis=nodes.filter(keep);vis.forEach((n,i)=>{
+  const last=i===vis.length-1&&!(depth===0&&moreBelow),cx=base+depth*STEP[v],kids=n.kids.filter(keep),open=(n.open||!!query)&&kids.length>0;
+  out.push({kind:'task',id:n.id,n,space:sid,depth,cx,base,px,last,thr,kids:kids.length,open});
+  if(open)walk(n.kids,depth+1,cx,px!=null&&!last?[...thr,px]:thr)})};
+ walk(S.lists[sid],0,hang,through);return out}
+/* By status: one flat list of what can be acted on. A parent waits until its subtasks are finished, and of
+   nested tasks in progress only the deepest shows. Order comes from the sort, so nothing is arranged by hand here */
+function buildFlat(v){const pool={ask:[],doing:[],todo:[],done:[]},busy=n=>n.kids.some(k=>!k.done&&(k.st==='doing'||asks(k)||busy(k)));
+ for(const s of (v==='over'||S.scope==='project')?members(S.space):[sp(S.space)])(function f(a,up,path,from){for(const n of a){const g=statusOf(n),own=n.pri??0,got=n.pri==null?from:own;
+  const show=g==='done'?!up?.done:g==='doing'?!busy(n):g==='ask'||!n.kids.some(k=>!k.done);
+  if((show&&(!query||n.t.toLowerCase().includes(query.toLowerCase())))||edit?.id===n.id)pool[g].push({kind:'task',id:n.id,n,space:s.id,depth:0,cx:24,base:24,px:null,last:true,thr:[],kids:0,open:false,grp:g,path,got,rank:own>0?3:got>0?2:got<0?0:1});f(n.kids,n,[...path,n.t],got)}})(S.lists[s.id],null,[],0);
+ const by={pri:(a,b)=>b.rank-a.rank||b.n.m-a.n.m,m:(a,b)=>b.n.m-a.n.m,c:(a,b)=>b.n.c-a.n.c}[S.sort];
+ for(const g in pool)pool[g].sort(g==='done'?(a,b)=>b.n.f-a.n.f:by);
+ flatCount=Object.fromEntries(Object.entries(pool).map(([g,a])=>[g,a.length]));
+ if(S.hide)pool.done=[];else if(!S.allDone)pool.done=pool.done.slice(0,5);
+ for(const g in pool)if(v!=='over'&&S.gfold[g]&&!query)pool[g]=pool[g].filter(r=>r.id===edit?.id);
+ return GR.flatMap(([g])=>pool[g])}
+let flatCount={},marks=new Map();
+/* Something an agent added carries a dot until you have looked at it. If it is out of sight, the nearest row above it gets a ring */
+function markNew(){marks=new Map();for(const id in S.unseen){const r=find(id);if(!r){if(!H.redo.length)saw(id);continue}
+ if(rows.some(x=>x.id===id)){marks.set(id,'new');continue}if(flat())continue;
+ let p=r.parent;while(p&&!rows.some(x=>x.id===p.id))p=find(p.id).parent;const up=p?.id??[r.space,proj(r.space)].map(s=>'s:'+s).find(i=>rows.some(x=>x.id===i));if(up&&!marks.has(up))marks.set(up,'in')}}
+const dot=id=>{const m=marks.get(id),n=m==='new'&&find(id)?.n;return m?`<i class="new ${m}" role="img" aria-label="${n?'New':'Something new inside'}" title="${n?`New. ${whoName(n.cb)} added it ${agoLong(n.c)}`:'Something new inside'}"></i>`:''};
+const news=()=>Object.keys(S.unseen).map(id=>find(id)).filter(Boolean).sort((a,b)=>(proj(b.space)===proj(S.space))-(proj(a.space)===proj(S.space))||b.n.c-a.n.c);
+/* Looked at: you stopped on it for a moment, clicked it or opened it. Passing over it with a key held down does not count */
+let look=null;
+function looked(){if(!look)return false;const had=look.foc&&(look.sure||Date.now()-look.at>=800)&&S.unseen[look.id];if(had)saw(look.id);return had}
+const page=`<svg class="page" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.500h9l5 5v14H5z" fill="currentColor" stroke-linejoin="round"/><path class="cut" d="M8.500 12h7M8.500 16.500h7"/></svg>`;
+const under=(n,t)=>t||hasBody(n)?`<span class="sub${hasBody(n)?' has':''}"${hasBody(n)?' title="Open  o"':''}>${hasBody(n)?page:''}<span>${esc(t)}</span></span>`:'';
+const opened=id=>reading()&&!hist&&S.cur===id;
+function flatHTML(r,v){const n=r.n,q=r.grp==='ask',one=v==='panel'&&S.scope==='space',full=[...(one?[]:[sp(r.space).name]),...r.path],crumb=(full.length>2&&!one?[full[0],full.at(-1)]:full.slice(one?-1:0)).join(' › ');
+ const cls=['row','flat',S.cur===n.id&&'cur',drag?.on&&drag.id===n.id&&'lift',lit(n.id)&&'flash',opened(n.id)&&'opened',!live(sp(r.space))&&'gone',n.done&&'done',q&&'ask',r.grp==='doing'&&'doing'].filter(Boolean).join(' ');
+ const txt=edit?.id===n.id?`<textarea id="edit" rows="1" aria-label="Task" placeholder="What needs doing?" autocomplete="off" spellcheck="false">${esc(n.t)}</textarea>`:`<span class="q">${esc(n.t)}</span>`,subs=(n.ans?`<span class="ans">${esc(n.ans)}</span>`:'')+under(n,crumb);
+ const t=n.done?n.f:S.sort==='c'?n.c:n.m;
+ return`<div class="${cls}" id="${v}-${n.id}" data-id="${n.id}" role="treeitem" aria-level="2" aria-selected="${S.cur===n.id}" aria-checked="${n.done}" style="padding-left:39px">${dot(n.id)}<span class="pill" style="left:6px"></span><button class="box" tabindex="-1" data-a="${q?'open':'tick'}" aria-label="${q?'Open this decision':n.done?'Reopen':'Finish'}" style="left:17px">${q?'?':ic('check')}</button><span class="tt${edit?.id===n.id?' ed':''}">${txt}${subs}</span><span class="end">${n.pri==null&&r.got?priIcon({pri:r.got},' from'):priIcon(n)}<time title="Created ${agoLong(n.c)}, changed ${agoLong(n.m)}">${ago(t)}</time>${chip(n.done?n.by:n.who)||'<i class="who none"></i>'}</span></div>`}
+const groups=(v,tag)=>GR.filter(([g])=>v==='over'||!(g==='ask'&&!flatCount.ask)&&!(g==='done'&&S.hide)).map(([g,t])=>{const mine=rows.filter(r=>r.grp===g),shut=v!=='over'&&S.gfold[g]&&!query,more=shut?0:flatCount[g]-mine.length;
+ return`<div class="${tag} gbox" data-g="${g}" role="group" aria-label="${t}">${v==='over'?`<div class="grp"><b>${t}</b><small>${flatCount[g]}</small></div>`:`<button class="grp" data-a="gfold" data-g="${g}" tabindex="-1" aria-expanded="${!shut}"><b>${t}</b><small>${flatCount[g]}</small>${ic(shut?'right':'down',11)}${shut&&news().some(r=>statusOf(r.n)===g&&(S.scope==='project'?proj(r.space)===proj(S.space):r.space===S.space))?'<i class="new in" title="Something new inside"></i>':''}</button>`}${mine.map(r=>flatHTML(r,v)).join('')}${!flatCount[g]&&!shut?'<div class="none">Nothing here.</div>':''}${g==='done'&&more>0&&!S.hide?`<button class="more" data-a="alldone" tabindex="-1">Show ${more} more</button>`:''}${g==='todo'&&!query&&!shut?`<button class="more" data-a="more" data-sp="${S.space}" tabindex="-1">${ic('plus',13)}Add task</button>`:''}</div>`}).join('');
+const byHand=()=>{tell('Sorted by '+SORT[S.sort]+'. Press v for the outline to arrange by hand',false);draw()};
+function setStatus(id,g,by){const n=find(id)?.n;if(!n||g==='ask')return;if(asks(n))return openDoc(id);const w=GR.find(x=>x[0]===g)[1];
+ if(change({done:'Finish ',doing:'Start ',todo:n.done?'Reopen ':'Stop '}[g]+name(id),()=>{S.gfold[g]=false;if(g==='done')setDone(id,true);else{if(n.done)setDone(id,false);g==='doing'?n.st='doing':delete n.st}},by)){flash=id;tell(name(id)+': '+w.toLowerCase())}draw()}
+function setPri(id,p){const n=find(id).n;change(`Make ${name(id)} ${PRI[p].toLowerCase()} importance`,()=>{p?n.pri=p:delete n.pri});tell(name(id)+': '+PRI[p].toLowerCase()+' importance');draw();show()}
+function assign(id,w){const n=find(id).n;if(change(w?`Assign ${name(id)} to ${whoName(w).toLowerCase()}`:'Unassign '+name(id),()=>{w?n.who=w:delete n.who}))tell(w?`Assigned to ${whoFull(w)}${S.listen[w]?', who is listening for tasks':''}`:'Nobody is on '+name(id));draw()}
+const at=id=>{const q=rowEl(id).getBoundingClientRect();return[q.left+60,q.bottom+2]},on=b=>`<i class="sel">${b?ic('check',12):''}</i>`;
+const statusMenu=(id,x,y)=>{const n=find(id).n;openMenu(GR.filter(([g])=>g!=='ask').map(([g,t],i)=>({t,k:String(i+1),av:on(statusOf(n)===g),f:()=>setStatus(id,g)})),x,y,'Status')};
+const priMenu=(id,x,y)=>{const n=find(id).n;openMenu([1,0,-1].map((p,i)=>({t:PRI[p],k:String(i+1),av:on((n.pri||0)===p),f:()=>setPri(id,p)})),x,y,'Importance')};
+const whoMenu=(id,x,y)=>{const n=find(id).n,list=['you',...AG.filter(([s])=>live(sp(s))&&proj(s)===proj(S.space)).map(([s,r])=>s+':'+r),''];openMenu(list.map((w,i)=>({t:whoFull(w),sub:S.listen[w]?'listening':'',k:String(i+1),av:on((n.who||'')===w),f:()=>assign(id,w)})),x,y,'Assign to')};
+function setView(v){if(S.form==='sidebar'){tell('The sidebar only has the outline',false);return draw()}commit();S.view=v;draw();show()}
+const viewMenu=(x,y)=>openMenu([{t:'Outline, arranged by hand',k:S.view==='status'?'v':'',av:on(S.view!=='status'),f:()=>setView('outline')},{t:'By status',k:S.view==='status'?'':'v',av:on(S.view==='status'),f:()=>setView('status')},'-',...Object.entries(SORT).map(([k,t],i)=>({t:'Sort by '+t,k:String(i+1),av:on(S.view==='status'&&S.sort===k),f:()=>{S.sort=k;setView('status')}})),'-',{t:'Hide finished tasks',k:'d',av:on(S.hide),f:()=>{S.hide=!S.hide;draw()}}],x,y,'View');
+function build(v){
+ if(flat()&&v!=='side')return buildFlat(v);
+ const out=[];
+ if(v==='side'){
+  for(const s of SP.filter(s=>!s.up)){const kids=family(s.id).filter(k=>k.up);
+   const one=(x,depth,last)=>{const cx=31+depth*25,f=folded(v,x.id),more=depth===0&&kids.length>0;
+    const thr=depth&&!last?[31]:[];
+    const ts=f?[]:taskRows(x.id,v,cx+20,cx,thr,more);
+    out.push({kind:'space',id:'s:'+x.id,space:x.id,depth:0,cx,base:cx+20,px:depth?31:null,last,thr:[],open:ts.length>0||more,fold:f,kids:ts.length});
+    out.push(...ts)};
+   one(s,0,true);kids.forEach((k,i)=>one(k,1,i===kids.length-1))}
+ }else for(const s of (v==='over'||S.scope==='project')?family(S.space):[sp(S.space)]){
+  if(query&&v==='panel'&&!S.lists[s.id].some(keep))continue;
+  const f=!query&&v==='panel'&&S.scope==='project'&&folded(v,s.id);
+  out.push({kind:'space',id:'s:'+s.id,space:s.id,depth:0,cx:29,base:29,px:null,last:true,thr:[],fold:f,open:false,kids:1});
+  if(!f)out.push(...taskRows(s.id,v,29,null,[],false))}
+ return out}
+
+/* Drawing */
+const avatar=(s,x)=>`<span class="av" style="background:${live(s)?s.c:'#5f6368'}${x==null?'':`;left:${x-9}px`}">${esc(s.name[0].toUpperCase())}</span>`;
+function rowHTML(r,v){
+ const moving=drag?.on&&drag.ids.has(r.id),cur=S.cur===r.id;
+ let g=r.thr.map(x=>`<i class="ln" style="left:${x}px;top:0;bottom:0"></i>`).join('');
+ const half=r.kind==='task'?7:9;
+ if(r.px!=null){const w=r.cx-half-3-r.px-(r.kind==='task'&&r.kids?9:0);
+  if(r.last)g+=`<i class="bend" style="left:${r.px}px;width:${Math.max(w,4)}px"></i>`;
+  else g+=`<i class="ln" style="left:${r.px}px;top:0;bottom:0"></i><i class="arm" style="left:${r.px+1}px;width:${Math.max(w-1,3)}px"></i>`}
+ if(r.open)g+=`<i class="ln" style="left:${r.cx}px;top:${r.kind==='task'?24:25}px;bottom:0"></i>`;
+ const gone=!live(sp(r.space)),cls=['row',cur&&'cur',moving&&'lift',lit(r.id)&&'flash',opened(r.id)&&'opened',gone&&'gone'];
+ if(r.kind==='space'){const s=sp(r.space),n=openCount(s.id),side=v==='side';
+  const chev=side||(v==='panel'&&S.scope==='project')?`<button class="chev" tabindex="-1" data-a="fold" aria-label="${r.fold?'Show':'Hide'} tasks" style="left:${r.cx-9-(side&&r.px!=null?14:17)}px">${ic(r.fold?'right':'down')}</button>`:'';
+  return `<div class="${[...cls,'sec',side&&s.id===S.space&&'here'].filter(Boolean).join(' ')}" id="${v}-${r.id}" data-id="${r.id}" role="treeitem" aria-level="1" aria-expanded="${!r.fold}" aria-selected="${cur}" style="padding-left:${r.cx+18}px">
+   ${g}${dot(r.id)}<span class="pill" style="left:${r.cx-(side&&r.px!=null?14:side?17:r.cx)}px"></span>${chev}${avatar(s,r.cx)}<span class="tt">${esc(s.name)}${v==='panel'&&S.scope==='space'&&s.up?` <em>in ${esc(sp(s.up).name)}</em>`:gone?' <em>closed</em>':''}</span>
+   <span class="end">${gone?'':`<button class="add" tabindex="-1" data-a="add" aria-label="Add a task to ${esc(s.name)}" title="Add a task here">${ic('plus',13)}</button>`}<span class="cnt" title="${n} open">${n||''}</span></span>${side&&!gone?`<span class="mark ${s.st}"></span>`:''}</div>`}
+ const n=r.n,all=total(n);let dn=0;each(n.kids,k=>{if(k.done)dn++});
+ const q=asks(n);if(n.done)cls.push('done');if(q)cls.push('ask');else if(n.st==='doing'&&!n.done)cls.push('doing');if(tick===n.id)cls.push('tick');
+ const txt=edit?.id===n.id?`<textarea id="edit" rows="1" ${v==='side'?'wrap="off"':''} aria-label="Task" placeholder="What needs doing?" autocomplete="off" spellcheck="false">${esc(n.t)}</textarea>`:`<span class="q">${esc(n.t)||'&nbsp;'}</span>`,whole=v==='side'?(edit?.id===n.id?txt:`<span class="tt" title="${esc(n.t)}">${txt}</span>`):`<span class="tt${edit?.id===n.id?' ed':''}">${txt}${under(n,gist(n))}</span>`;
+ return `<div class="${cls.filter(Boolean).join(' ')}" id="${v}-${n.id}" data-id="${n.id}" role="treeitem" aria-level="${r.depth+2}" aria-selected="${cur}" aria-checked="${n.done}" ${r.kids?`aria-expanded="${r.open}"`:''} style="padding-left:${r.cx+15}px">
+  ${g}${dot(n.id)}<span class="pill" style="left:${r.cx-12}px"></span>${r.kids?`<button class="chev" tabindex="-1" data-a="fold" aria-label="${r.open?'Fold':'Unfold'}" style="left:${r.px!=null?r.px+(STEP[v]>18?2:-1):r.cx-22}px">${ic(r.open?'down':'right')}</button>`:''}
+  <button class="box" tabindex="-1" data-a="${q?'open':'tick'}" aria-label="${q?'Open this decision':n.done?'Reopen':'Finish'}" style="left:${r.cx-7}px">${q?'?':ic('check')}</button>${whole}
+  <span class="end">${edit?.id===n.id||gone?'':`<button class="add" tabindex="-1" data-a="sub" aria-label="Add a subtask" title="Add a subtask">${ic('plus',13)}</button>`}${v==='side'?'':priIcon(n)+(n.done?'':chip(n.who))}${v==='side'&&hasBody(n)?`<span class="sub has" title="Open  o">${page}</span>`:''}<span class="cnt" title="${all?dn+' of '+all+' done':''}">${all?dn+'/'+all:''}</span></span></div>`}
+const hints=()=>writing?'<span><kbd>⌘B</kbd> bold</span><span><kbd>⌘I</kbd> italic</span><span><kbd>esc</kbd> done</span>':hist?'<span><kbd>⌘Z</kbd> undo</span><span><kbd>⇧⌘Z</kbd> redo</span><span><kbd>⌥⌘Z</kbd> undo a run</span><span><kbd>esc</kbd> close</span>':reading()&&asks(docNode())?'<span><kbd>1–3</kbd> choose</span><span><kbd>⌘↩</kbd> send</span><span><kbd>n</kbd> next</span><span><kbd>esc</kbd> close</span>':edit?'<span><kbd>↩</kbd> next task</span><span><kbd>⇥</kbd> nest</span><span><kbd>esc</kbd> stop</span>':flat()?'<span><kbd>space</kbd> done</span><span><kbd>s</kbd> start</span><span><kbd>a</kbd> assign</span><span><kbd>p</kbd> importance</span><span><kbd>v</kbd> outline</span>':'<span><kbd>↩</kbd> new</span><span><kbd>space</kbd> done</span><span><kbd>⇥</kbd> nest</span><span><kbd>?</kbd> keys</span><span><kbd>⌥ ↑↓</kbd> move</span>';
+/* A message takes the hint strip's place, so it never covers a task */
+const strip=h=>toast?`<div class="toast"><span>${esc(toast.t)}</span>${toast.open?'<button data-a="open">Open</button>':toast.undo?'<button data-a="undo">Undo</button>':''}${toast.undo===true&&run().length>=MANY?`<button data-a="undorun" title="⌥⌘Z">Undo all ${run().length}</button>`:''}${toast.seen?'<button data-a="unsee">Undo</button>':''}${toast.redo?`<button data-a="redon">Redo all ${toast.redo}</button>`:toast.again?`<button data-a="undon">Undo all ${toast.again}</button>`:''}</div>`:h?`<div class="hint">${h}</div>`:'';
+const foot=()=>hints()+(S.form==='overlay'&&!flat()?'<span><kbd>[ ]</kbd> space</span>':'');
+const tools=()=>`<button class="ib" data-a="view" aria-label="View and order" title="View and order  v" aria-pressed="${flat()}">${ic('view')}</button><button class="ib" data-a="find" aria-label="Filter" title="Filter  /" aria-pressed="${query!=null}">${ic('search')}</button><button class="ib" data-a="hist" aria-label="History" title="History  z" aria-pressed="${hist}">${ic('clock')}</button>`;
+const pill=()=>{const n=news().length;return n?`<button class="pill-new" data-a="whatsnew" title="What agents added since you last looked"><i class="new"></i>${n}<span> new</span></button>`:''};
+const finder=()=>query==null?'':`<label class="find">${ic('search')}<input id="q" value="${esc(query)}" placeholder="Filter tasks" aria-label="Filter tasks" autocomplete="off"></label>`;
+const treeAttr=label=>`role="tree" tabindex="0" aria-label="${label}"`;
+
+function drawTerm(){const dn=file&&reading()&&!hist&&docNode(),term=dn&&(hasBody(dn)||DOCS[dn.doc]?.opts)?`<header>${esc(fileName().replace('tasks.md','notes/'+noteName(dn)+'.md'))} <span>in Herdr’s memory folder</span></header><pre>${esc(docMd(dn))}</pre>`:file?`<header>${esc(fileName())} <span>in Herdr’s memory folder</span></header><pre>${esc(md())}</pre>`:`<header>${sp(S.space).st==='idle'?'shell':'agent'} <span>${esc(sp(S.space).name)}</span></header><pre>${TERM[S.space]}${log[S.space]||''}› <i id="cursor"></i></pre>`;
+ if(term!==shownTerm){const top=$('#term pre')?.scrollTop||0;$('#term').innerHTML=shownTerm=term;$('#term pre').scrollTop=file?top:1e6}
+ $('#bfile').setAttribute('aria-pressed',file);}
+let rows=[];
+function draw(){
+ if(S.form!=='overlay'&&S.form!=='panel')query=null;if(hist&&S.form!=='sidebar'&&!S.open)hist=false;
+ const v=view();rows=build(v);
+ if(S.cur&&!rows.some(r=>r.id===S.cur)){const r=find(S.cur);let p=r?.parent;while(p&&!rows.some(x=>x.id===p.id))p=find(p.id).parent;S.cur=p?p.id:null}
+ S.cur??=rows.find(r=>r.space===S.space&&r.kind==='task')?.id??rows[0]?.id??null;
+ if(look?.id!==S.cur){looked();look={id:S.cur,at:Date.now(),sure:false,foc:document.activeElement===tree()||look?.foc&&!!edit}}
+ if(reading()&&!hist)saw(S.cur);markNew();
+ const had=tree()&&document.activeElement===tree(),scroll={};
+ for(const s of['#list','#cols','#spaces']){const e=$(s);if(e)scroll[s]=[e.scrollTop,e.scrollLeft]}
+ $('#win').dataset.form=S.form;$('#what').textContent=WHAT[S.form];
+ $$('#forms button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.form===S.form));
+
+ /* sidebar */
+ const side=$('#spaces');
+ const mach=(n,i)=>`<div class="mach">${ic('monitor',13)}<span>${n}</span><i></i></div>`;
+ const sideRows=v==='side'?rows:SP.filter(live).flatMap(s=>{const kids=SP.filter(k=>live(k)&&k.up===proj(s.id));return[{kind:'space',id:'s:'+s.id,space:s.id,cx:s.up?56:31,px:s.up?31:null,last:kids.at(-1)===s,thr:[],open:!s.up&&kids.length>0,kids:0,plain:1}]});
+ let html=mach('This computer');
+ for(const r of sideRows){if(r.kind==='space'&&sp(r.space).on)html+=mach(sp(r.space).on);html+=v==='side'?rowHTML(r,'side'):rowHTML(r,'side').replace(/<button class="chev"[\s\S]*?<\/button>/,'').replace(/<span class="end">[\s\S]*?<\/span><\/span>/,'')}
+ side.innerHTML=html;
+ if(v==='side'){side.setAttribute('role','tree');side.tabIndex=0;side.setAttribute('aria-label','Spaces and tasks')}else{side.removeAttribute('role');side.removeAttribute('tabindex')}
+ $('#sh').innerHTML='<span>Spaces</span>'+(v==='side'?pill()+`<button class="ib" data-a="hist" aria-label="History" title="History  z" aria-pressed="${hist}">${ic('clock')}</button>`:'');$$('#side>.toast,#side>.hint').forEach(e=>e.remove());if(v==='side')side.insertAdjacentHTML('afterend',strip(foot()));
+ $('#agents').innerHTML='<div class="sh">Agents</div>'+AG.filter(([s])=>live(sp(s))).map(([s,r,st])=>`<button class="agent" data-space="${s}"><span><b>${esc(sp(s).name)}</b> · ${r}</span><i class="mark ${st}"></i></button>`).join('');
+
+ /* tabs and terminal */
+ const shown=S.open&&S.form!=='sidebar',n=openCount(S.space);
+ $('#tabs').innerHTML=`<div class="tab">${esc(sp(S.space).name)}</div><span style="flex:1"></span><button class="pbtn alt" data-x="1">${ic('file')}Files</button><button class="pbtn alt" data-x="1">${ic('changes')}Changes</button><button class="pbtn alt" data-x="1">${ic('phone')}Simulator</button>${S.form==='sidebar'?'':`<button class="pbtn" id="btasks" aria-pressed="${shown}" title="Tasks  ⌘J">${ic('tasks')}Tasks <small>${n||''}</small>${waiting().length?`<i class="wait" title="Decisions waiting on you">${waiting().length}?</i>`:''}${news().length?`<i class="cntnew" title="${news().length} new, from every project"><i class="new"></i>${news().length}</i>`:''}</button>`}`;
+ drawTerm();
+
+ /* panel */
+ const P=$('#panel');P.hidden=S.form!=='panel'||!S.open;P.style.width=S.w+'px';
+ P.innerHTML=P.hidden?'':`<div id="grip"></div><div class="bh"><h2><span class="ttl">Tasks</span>${pill()}</h2><div class="scope" role="group" aria-label="Show"><button data-a="space" aria-pressed="${S.scope==='space'}" title="Only this space  .">This space</button><button data-a="project" aria-pressed="${S.scope==='project'}" title="Every space in ${esc(sp(proj(S.space)).name)}  .">Project</button></div>${tools()}</div>${finder()}
+  <div class="list" id="list" ${treeAttr('Tasks')}>${flat()?`<button class="sortby" data-a="view" tabindex="-1">Sorted by ${SORT[S.sort]} ▾</button>`+groups('panel','sect'):rows.map(r=>rowHTML(r,'panel')).join('')}${query&&!rows.some(r=>r.kind==='task')?'<div class="none">No task matches.</div>':''}${!flat()&&S.scope==='space'&&!query?`<button class="more" data-a="more" data-sp="${S.space}" tabindex="-1">${ic('plus',13)}Add task</button>`:''}</div>${strip(foot())}`;
+
+ /* overlay */
+ const O=$('#over');$('#scrim').hidden=S.form!=='overlay'||!S.open;
+ if($('#scrim').hidden)O.innerHTML='';else{const pr=sp(proj(S.space));
+  O.innerHTML=`<div class="bh"><h2>${avatar(pr)}${esc(pr.name)}${pill()}</h2>${tools()}<button class="ib" data-a="close" aria-label="Close" title="Close  esc">${ic('x')}</button></div>${finder()}<div class="list" id="cols" ${treeAttr('Tasks in '+esc(pr.name))}>${flat()?groups('over','col'):family(S.space).map(s=>`<div class="col" data-sp="${s.id}" role="group">${rows.filter(r=>r.space===s.id).map(r=>rowHTML(r,'over')).join('')}${query||!live(s)?'':`<button class="more" data-a="more" data-sp="${s.id}" tabindex="-1">${ic('plus',13)}Add task</button>`}</div>`).join('')}</div>${strip(foot())}`}
+
+ drawRead();
+ for(const s in scroll){const e=$(s);if(e)[e.scrollTop,e.scrollLeft]=scroll[s]}
+ const t=tree();
+ if(t){t.classList.toggle('editing',!!edit);if(S.cur)t.setAttribute('aria-activedescendant',v+'-'+S.cur);
+  if(had&&!edit)t.focus({preventScroll:true});
+  if(edit){const i=$('#edit');if(i){fit();i.focus({preventScroll:true});if(edit.sel==null)i.select();else i.setSelectionRange(edit.sel,edit.sel)}}}
+ focusRing();flash=tick=null;save()}
+const tree=()=>S.form==='sidebar'?$('#spaces'):S.form==='overlay'?$('#cols'):$('#list');
+const blockOf=()=>S.form==='sidebar'?$('#side'):S.form==='overlay'?$('#over'):$('#panel');
+function focusRing(){const a=document.activeElement;for(const b of[$('#panel'),$('#over'),R])b.classList.toggle('focus',b.contains(a))}
+document.addEventListener('focusin',e=>{focusRing();const t=tree();if(t&&t===e.target){if(look&&!look.foc){look.foc=true;look.at=Date.now()}}else if(look?.foc&&$('#term').contains(e.target)&&looked()){look=null;draw()}});
+const lit=id=>flash===id||!!flash?.has?.(id);
+const rowEl=id=>tree()?.querySelector(`[data-id="${id}"]`);
+const fit=()=>{const i=$('#edit');if(!i||i.wrap==='off')return;i.style.height='0';i.style.height=i.scrollHeight+'px'};
+const show=()=>rowEl(S.cur)?.scrollIntoView({block:'nearest',inline:'nearest'});
+const say=t=>{$('#live').textContent=t};
+function tell(t,undo=true){toast={t,undo};say(t);clearTimeout(toastT);toastT=setTimeout(()=>{toast=null;$$('.toast').forEach(e=>{e.outerHTML=strip(foot())})},6000)}
+const name=id=>{const t=find(id)?.n.t||'task';return '“'+(t.length>34?t.slice(0,33)+'…':t)+'”'};
+
+/* Actions */
+function go(id){if(!id)return;S.cur=id;draw();show()}
+function commit(){endWrite();if(!edit)return;const e=edit,i=$('#edit'),t=(i?i.value:'').replace(/\s*\n\s*/g,' ').trim();edit=null;const r=find(e.id);if(!r)return;
+ if(e.fresh){if(!t){r.sibs.splice(r.i,1);S.cur=e.back??null;H.log=H.log.filter(x=>x.id<e.ent.id);H.undo=H.undo.filter(i=>i<e.ent.id)}else{r.n.t=e.ent.d.add[0].r.t=t;e.ent.label='Add '+name(e.id)}return saveH()}
+ r.n.t=e.was;if(t&&t!==e.was)change('Edit '+name(e.id),()=>{r.n.t=t})}
+function startEdit(id,sel=null){commit();if(!find(id))return;S.cur=id;edit={id,sel,was:find(id).n.t};draw();show()}
+const shut=s=>{tell(sp(s).name+' is closed. Press m to move a task to an open space',false);draw()};
+function add(to){commit();if(!live(sp(to.space)))return shut(to.space);const n=T(''),en=change('Add task',()=>{const l=to.parent?find(to.parent).n.kids:S.lists[to.space],at=to.before?l.findIndex(x=>x.id===to.before):-1;l.splice(at<0?l.length:at,0,n);if(to.parent)find(to.parent).n.open=true});
+ S.gfold.todo=false;toast=null;edit={id:n.id,fresh:true,back:S.cur,was:'',ent:en};S.cur=n.id;S.fold[view()+':'+to.space]=false;draw();show()}
+function addAfter(id){if(flat())return add({space:S.space,parent:null,before:S.lists[S.space][0]?.id});if(id?.startsWith('s:')){const s=id.slice(2);return add({space:s,parent:null,before:S.lists[s][0]?.id})}
+ const r=find(id);if(!r)return add({space:S.space,parent:null});
+ if(r.n.kids.length&&r.n.open&&rows.find(x=>x.id===id)?.open)return add({space:r.space,parent:r.n.id,before:r.n.kids[0].id});
+ add({space:r.space,parent:r.parent?.id??null,before:r.sibs[r.i+1]?.id})}
+function toggle(id){if(id.startsWith('s:'))return;if(asks(find(id).n))return openDoc(id);const r=find(id);const v=!r.n.done;change((v?'Finish ':'Reopen ')+name(id),()=>setDone(id,v));S.cur=id;tick=id;say((v?'Finished ':'Reopened ')+name(id));
+ if(flat()){const i=rows.findIndex(x=>x.id===id),g=rows[i]?.grp,nx=[rows[i+1],rows[i-1]].find(x=>x?.grp===g);S.cur=nx?.id??id;tell((v?'Finished ':'Reopened ')+name(id));return draw()}
+ if(v&&S.hide){const i=rows.findIndex(x=>x.id===id);S.cur=rows[i+1]?.id??rows[i-1]?.id;tell('Finished '+name(id))}draw()}
+function foldRow(id,v){if(id.startsWith('s:')){const s=id.slice(2);if(view()==='over'||(view()==='panel'&&S.scope==='space'))return;S.fold[view()+':'+s]=v??!folded(view(),s)}else{const n=find(id).n;n.open=v===undefined?!n.open:!v}S.cur=id;draw()}
+function remove(id){if(id.startsWith('s:'))return;const r=find(id),i=rows.findIndex(x=>x.id===id),k=total(r.n),nm=name(id);
+ const nxt=rows.slice(i+1).find(x=>x.depth<=r.depth&&x.kind==='task'&&x.space===r.space)??rows[i-1];
+ change('Delete '+nm,()=>r.sibs.splice(r.i,1));S.cur=nxt?.id??null;tell('Deleted '+nm+(k?` and ${k} subtask${k>1?'s':''}`:''));draw();show()}
+function nest(id){if(flat())return byHand();const r=find(id);if(!r||!r.i)return;keepText();const up=r.sibs[r.i-1];change('Nest '+name(id),()=>place(id,{parent:up.id}));say('Nested under '+name(up.id));draw();show()}
+function unnest(id){if(flat())return byHand();const r=find(id);if(!r?.parent)return;keepText();const p=find(r.parent.id);change('Un-nest '+name(id),()=>place(id,{space:r.space,parent:p.parent?.id??null,before:p.sibs[p.i+1]?.id}));say('Moved out of '+name(p.n.id));draw();show()}
+function keepText(){const i=$('#edit');if(edit&&i){find(edit.id).n.t=i.value;edit.sel=i.selectionStart}}
+function shift(id,dir){if(flat())return byHand();const r=find(id);if(!r)return;const to=dir<0?r.sibs[r.i-1]:r.sibs[r.i+1];let dest;
+ if(to)dest={space:r.space,parent:r.parent?.id??null,before:dir<0?to.id:r.sibs[r.i+2]?.id};
+ else if(r.parent){const p=find(r.parent.id);dest={space:r.space,parent:p.parent?.id??null,before:dir<0?p.n.id:p.sibs[p.i+1]?.id}}
+ else{const secs=rows.filter(x=>x.kind==='space').map(x=>x.space),s=secs[secs.indexOf(r.space)+dir];if(!s||!live(sp(s)))return;dest={space:s,parent:null,before:dir<0?null:S.lists[s][0]?.id};S.fold[view()+':'+s]=false}
+ change('Move '+name(id),()=>place(id,dest));if(dest.space!==r.space)tell('Moved to '+sp(dest.space).name);draw();show()}
+function toSpace(id,s){change('Move '+name(id),()=>place(id,{space:s,parent:null,before:S.lists[s][0]?.id}));tell(`Moved ${name(id)} to ${sp(s).name}`);const i=rows.findIndex(x=>x.id===id);flash=id;draw();if(S.cur!==id&&!rows.some(r=>r.id===S.cur))S.cur=rows[i]?.id}
+function setScope(s){if(S.form!=='panel')return;S.scope=s;draw();show()}
+function enter(id){if(id===S.space||!live(sp(id)))return;commit();S.space=id;const r=S.cur&&!S.cur.startsWith('s:')&&find(S.cur);
+ if(r?.space!==id)S.cur=S.lists[id][0]?.id??'s:'+id;if(S.form==='sidebar')S.fold['side:'+id]=false;draw();show();say('In '+sp(id).name)}
+function summon(){if(S.form==='sidebar'){const t=tree();document.activeElement===t?$('#term').focus():t.focus();return}
+ const t=tree(),inside=S.open&&blockOf().contains(document.activeElement);
+ if(inside){commit();S.open=false;draw();$('#term').focus()}else{S.open=true;draw();tree().focus();show()}}
+function leave(){if(S.form==='overlay'){S.open=false;query=null;draw()}$('#term').focus()}
+const focusTree=()=>tree()?.focus({preventScroll:true});
+
+/* Keys */
+const jump=dir=>{if(flat()){const g=[...new Set(rows.map(r=>r.grp))],i=g.indexOf(rows.find(r=>r.id===S.cur)?.grp)+dir;return go(rows.find(r=>r.grp===g[i])?.id)}const secs=rows.filter(r=>r.kind==='space'),me=rows.find(r=>r.id===S.cur)?.space,i=secs.findIndex(s=>s.space===me)+dir,s=secs[i];if(!s)return;const first=rows.find(r=>r.kind==='task'&&r.space===s.space);go(first?.id??s.id)};
+document.addEventListener('keydown',e=>{
+ const mod=e.metaKey||e.ctrlKey,k=e.key;
+ if(!$('#menu')){if(mod&&!e.shiftKey&&!e.altKey&&k.toLowerCase()==='j'){e.preventDefault();return summon()}}
+ if(drag?.on&&k==='Escape'){e.preventDefault();return endDrag(false)}
+ if(!$('#keys').hidden){if(k==='Escape'||k==='?'){e.preventDefault();keys(false)}return}
+ if($('#menu'))return menuKey(e);
+ if(zoom){e.preventDefault();if(k==='Escape'||k==='c'){zoom=false;draw()}else if(mod&&k==='Enter')sendAnswer();else if(/^[1-9]$/.test(k))pickOpt(+k-1);return}
+ if(document.activeElement?.id==='other'){if(k==='Enter'){e.preventDefault();sendAnswer()}else if(k==='Escape'){e.preventDefault();focusTree()}return}
+ const a=document.activeElement;
+ if(a?.id==='write')return writeKey(e);
+ /* ⌘Z belongs to the list only while the keyboard is in it; the terminal keeps its own */
+ if(mod&&(k.toLowerCase()==='z'||e.altKey&&e.code==='KeyZ')&&!edit&&a?.id!=='q'&&a?.id!=='term'){e.preventDefault();return e.altKey?undoRun():step(!e.shiftKey)}
+ if(a?.id==='edit')return editKey(e);
+ if(a?.id==='q'){if(k==='Escape'){e.preventDefault();query=null;draw();focusTree()}else if(k==='Enter'||k==='ArrowDown'){e.preventDefault();focusTree();go(rows.find(r=>r.kind==='task'&&r.n.t.toLowerCase().includes(query.toLowerCase()))?.id)}return}
+ if(a!==tree()||!a)return;
+ const i=rows.findIndex(r=>r.id===S.cur),r=rows[i];if(!r)return;
+ if(Date.now()-lastKey>=GAP||!runUi)runUi=uiNow();lastKey=Date.now();
+ let hit=true;
+ if(mod&&(k==='Backspace'))remove(r.id);
+ else if(mod&&k==='Enter'&&reading()&&!hist)sendAnswer();
+ else if(mod)hit=false;
+ else if(e.altKey&&(k==='ArrowUp'||e.code==='KeyK'))shift(r.id,-1);
+ else if(e.altKey&&(k==='ArrowDown'||e.code==='KeyJ'))shift(r.id,1);
+ else if(e.altKey)hit=false;
+ else switch(k){
+  case'ArrowDown':case'j':go(rows[i+1]?.id);break;
+  case'ArrowUp':case'k':go(rows[i-1]?.id);break;
+  case'Home':case'g':go(rows[0].id);break;
+  case'End':case'G':go(rows.at(-1).id);break;
+  case'ArrowRight':case'l':if(r.kind==='space'?r.fold:r.kids&&!r.open)foldRow(r.id,false);else if(rows[i+1]&&(r.kind==='space'?rows[i+1].space===r.space:rows[i+1].depth>r.depth))go(rows[i+1].id);break;
+  case'ArrowLeft':case'h':if(r.kind==='space'?!r.fold:r.open)foldRow(r.id,true);else if(r.kind==='task'){const p=find(r.id).parent;go(p?p.id:'s:'+r.space)}break;
+  case'Enter':if(r.kind==='space'&&S.form==='sidebar'&&!e.shiftKey)enter(r.space);else if(e.shiftKey&&r.kind==='task')add({space:r.space,parent:r.id});else addAfter(r.id);break;
+  case' ':case'x':toggle(r.id);break;
+  case'e':case'F2':if(r.kind==='task')startEdit(r.id);break;
+  case'Tab':if(r.kind==='task')e.shiftKey?unnest(r.id):nest(r.id);break;
+  case'Backspace':case'Delete':remove(r.id);break;
+  case'[':jump(-1);break;case']':jump(1);break;
+  case'.':setScope(S.scope==='space'?'project':'space');break;
+  case'd':S.hide=!S.hide;draw();break;
+  case'v':setView(flat()?'outline':'status');break;
+  case's':if(r.kind==='task')setStatus(r.id,statusOf(r.n)==='doing'?'todo':'doing');break;
+  case'p':if(r.kind==='task')setPri(r.id,{0:1,1:-1,'-1':0}[r.n.pri||0]);break;
+  case'a':if(r.kind==='task')whoMenu(r.id,...at(r.id));break;
+  case'o':if(r.kind==='task')reading()&&!hist?closeDoc():openDoc(r.id);break;
+  case'n':nextAsk();break;
+  case'b':if(r.kind==='task')write(r.id);break;
+  case'u':nextNew();break;case'U':allSeen();break;
+  case'z':history_();break;
+  case'c':if(reading()&&!hist){zoom=true;draw()}break;
+  case'1':case'2':case'3':case'4':if(reading()&&!hist)pickOpt(+k-1);break;
+  case'PageDown':case'PageUp':if(reading()||hist)$('.doc',R)?.scrollBy(0,k==='PageDown'?300:-300);else hit=false;break;
+  case'/':if(S.form!=='sidebar'){query='';draw();$('#q').focus()}break;
+  case'm':if(r.kind==='task')moveMenu(r.id);break;
+  case'?':keys(true);break;
+  case'Escape':if(hist)history_();else if(reading())closeDoc();else if(query!=null){query=null;draw()}else leave();break;
+  default:hit=false}
+ if(hit)e.preventDefault()});
+function editKey(e){const k=e.key,id=edit.id,fresh=edit.fresh;
+ if(k==='Enter'){e.preventDefault();const empty=!e.target.value.trim();
+  if(empty&&fresh){const r=find(id);if(r.parent){edit.sel=0;return unnest(id)}commit();draw();return focusTree()}
+  commit();if(e.shiftKey)add({space:find(id).space,parent:id});else if(fresh)addAfter(id);else{draw();focusTree()}}
+ else if(k==='Escape'){e.preventDefault();if(!fresh)e.target.value=edit.was;commit();draw();focusTree()}
+ else if(k==='Tab'){e.preventDefault();e.shiftKey?unnest(id):nest(id)}
+ else if(k==='ArrowUp'||k==='ArrowDown'){e.preventDefault();const i=rows.findIndex(r=>r.id===id),to=rows[i+(k==='ArrowUp'?-1:1)]?.id;commit();if(to&&(to.startsWith('s:')||find(to)))S.cur=to;draw();focusTree();show()}
+ else if(k==='Backspace'&&!e.target.value){e.preventDefault();const i=rows.findIndex(r=>r.id===id);if(fresh){commit();S.cur=rows[i-1]?.id;draw();focusTree()}else{edit=null;remove(id);focusTree()}}}
+
+/* Mouse: one press handler; it becomes a drag only after a few pixels */
+const win=$('#win');
+win.addEventListener('pointerdown',e=>{
+ if(e.button||drag)return;
+ if(e.target.id==='grip'){e.preventDefault();const x=e.clientX,w=S.w;const mv=m=>{S.w=Math.min(Math.max(w+x-m.clientX,280),Math.min(900,$('#body').clientWidth-260));$('#panel').style.width=S.w+'px'};const up=()=>{removeEventListener('pointermove',mv);save()};addEventListener('pointermove',mv);addEventListener('pointerup',up,{once:true});return}
+ if(e.target.closest('input,textarea,#read,#zoom'))return;
+ const row=e.target.closest('.row');
+ if(writing||edit&&!e.target.closest('#edit')){commit();draw();if(!row?.dataset.id)return}
+ const t=tree();
+ if(!row&&t&&blockOf().contains(e.target)&&!e.target.closest('button,label')&&S.form!=='sidebar'&&e.offsetX<=e.target.clientWidth){e.preventDefault();focusTree();return}
+ if(!row||!t?.contains(row)&&!t?.querySelector(`[data-id="${row.dataset.id}"]`))return;
+ if(e.target.closest('button'))return;
+ const id=row.dataset.id;if(id.startsWith('s:')||!t.contains(document.getElementById(row.id)))return;
+ e.preventDefault();focusTree();
+ const sub=!!e.target.closest('.sub.has');
+ if(S.cur!==id){S.cur=id;draw()}if(look)look.sure=look.foc=true;
+ const r=rows.find(x=>x.id===id),box=rowEl(id).getBoundingClientRect();
+ drag={id,sub,on:false,x:e.clientX,y:e.clientY,px:e.clientX,py:e.clientY,grab:e.clientX-(box.left+r.cx),ids:new Set([id]),touch:e.pointerType!=='mouse'};
+ each(find(id).n.kids,k=>drag.ids.add(k.id));
+ /* Touch events keep going to the pressed element even after a redraw removes it */
+ if(drag.touch)e.target.addEventListener('touchmove',m=>{if(drag?.on&&m.cancelable)m.preventDefault()},{passive:false});
+ if(drag.touch)drag.hold=setTimeout(()=>{if(drag&&!drag.on){drag.held=true;startDrag()}},260)});
+addEventListener('pointermove',e=>{if(!drag)return;
+ if(e.pointerType==='mouse'&&!(e.buttons&1))return endDrag(false);
+ drag.px=e.clientX;drag.py=e.clientY;
+ if(!drag.on){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;if(drag.touch&&!drag.held){clearTimeout(drag.hold);drag=null;return}startDrag()}
+ if(drag?.on)track()});
+addEventListener('pointerup',e=>{if(!drag)return;if(!drag.on){clearTimeout(drag.hold);const d=drag;drag=null;if(d.sub)openDoc(d.id);return}drag.px=e.clientX;drag.py=e.clientY;track();endDrag(true)});
+addEventListener('pointercancel',()=>{if(drag){clearTimeout(drag.hold);drag.on?endDrag(false):drag=null}});
+let noClick=false;
+function startDrag(){
+ if(query){tell('Clear the filter to rearrange tasks',false);drag=null;draw();return}
+ drag.on=true;document.body.classList.add('dragging');draw();
+ const n=find(drag.id).n,k=total(n),g=document.createElement('div');g.id='ghost';g.innerHTML=`<span>${esc(n.t)}</span>${k?`<b>${k+1}</b>`:''}`;blockOf().append(g);
+ track();scrollLoop()}
+
+/* Where a release would land. Pure: rows in, destination out (the mod should keep it this way and test it).
+   y: the row under the pointer and how far down it (0..1). want: the depth the pointer's x asks for. */
+function landing(rows,i,frac,want,moving){
+ const still=j=>rows[j]&&!moving.has(rows[j].id),prev=j=>{while(j>=0&&!still(j))j--;return j},next=j=>{while(j<rows.length&&!still(j))j++;return j};
+ const r=rows[i];let a,b;
+ if(!still(i)){a=prev(i);b=next(i)}
+ else if(r.kind==='space'){
+  if(frac<.3&&i>0&&prev(i-1)>=0){a=prev(i-1);b=i}
+  else{const f=rows.findIndex((x,j)=>j>i&&x.kind==='task'&&x.space===r.space&&still(j)&&x.depth===0);return{mode:'line',space:r.space,parent:null,before:f<0?null:rows[f].id,top:f<0,depth:0,after:i,dest:r.id,base:r.base}}}
+ else if(frac>=.3&&frac<=.7)return{mode:'into',space:r.space,parent:r.id,before:null,row:i};
+ else if(frac<.3){a=prev(i-1);b=i}
+ else{a=i;b=next(i+1)}
+ const A=rows[a];if(!A)return null;
+ if(A.kind==='space')return landing(rows,a,.5,want,moving);
+ const B=rows[b]?.kind==='task'&&rows[b].space===A.space?rows[b]:null;
+ const min=B?B.depth:0,max=A.kids&&!A.open?A.depth:A.depth+1,depth=Math.max(min,Math.min(max,want));
+ let p=a;while(p>=0&&!(rows[p].kind==='task'&&rows[p].depth===depth-1&&!moving.has(rows[p].id))&&depth>0)p--;
+ return{mode:'line',space:A.space,parent:depth?rows[p].id:null,before:B&&B.depth===depth?B.id:null,depth,after:a,dest:depth?rows[p].id:null,base:A.base}}
+
+function track(){
+ const b=blockOf(),bb=b.getBoundingClientRect(),g=$('#ghost');if(!g)return;
+ g.style.transform=`translate(${Math.max(6,Math.min(drag.px-bb.left+14,b.clientWidth-g.offsetWidth-6))}px,${drag.py-bb.top+14}px)`;
+ clearMarks();drag.to=null;
+ const out=drag.px<bb.left-12||drag.px>bb.right+12||drag.py<bb.top-12||drag.py>bb.bottom+12;
+ if(out){unspring();return}
+ if(flat()){const b=$$('.gbox',tree()).find(e=>{const q=e.getBoundingClientRect();return S.form==='overlay'?drag.px>=q.left&&drag.px<q.right:drag.py<q.bottom})||$$('.gbox',tree()).at(-1),g=b?.dataset.g;unspring();if(b&&g!=='ask'&&g!==statusOf(find(drag.id).n)){b.classList.add('to');drag.to={status:g}}return}
+ let els=$$('.row',tree());
+ if(S.form==='overlay'){const c=$$('.col').reduce((m,c)=>{const q=c.getBoundingClientRect(),dd=Math.max(q.left-drag.px,0,drag.px-q.right);return dd<m[0]?[dd,c]:m},[1e9,null])[1];els=$$('.row',c)}
+ const rect=els.map(e=>e.getBoundingClientRect());
+ let i=rect.findIndex(q=>drag.py<q.bottom);let frac=.99;
+ if(i<0)i=els.length-1;else frac=Math.max(0,(drag.py-rect[i].top)/rect[i].height);
+ const el=els[i];if(!el)return;const set=S.form==='overlay'?rows.filter(r=>r.space===el.closest('.col').dataset.sp):rows,ri=set.findIndex(r=>r.id===el.dataset.id);
+ const want=Math.round((drag.px-drag.grab-rect[i].left-set[ri].base)/STEP[view()]);
+ const to=landing(set,ri,frac,want,drag.ids);if(!to||(!live(sp(to.space))&&find(drag.id).space!==to.space))return unspring();drag.to=to;
+ if(to.mode==='into'){el.classList.add('into');const r=set[ri];if(r.kids&&!r.open)spring(r.id);else unspring();return}
+ const head=set[to.after];if(head.kind==='space'&&head.fold)spring(head.id);else unspring();
+ if(to.dest)rowEl(to.dest)?.classList.add('dest');
+ const list=S.form==='overlay'?el.closest('.col'):tree(),lr=list.getBoundingClientRect(),aft=rowEl(set[to.after].id).getBoundingClientRect();
+ const x=to.base+to.depth*STEP[view()]-7,y=aft.bottom-lr.top+(list.scrollTop||0);
+ const l=document.createElement('div');l.id='drop';const pad=aft.left-lr.left;l.style.cssText=`left:${x+pad+6}px;right:${pad+4}px;top:${y-1}px`;list.append(l)}
+function clearMarks(){$('#drop')?.remove();$$('.into,.dest,.gbox.to').forEach(e=>e.classList.remove('into','dest','to'))}
+/* Pausing on something folded opens it */
+function spring(id){if(drag.sp===id)return;unspring();drag.sp=id;drag.spT=setTimeout(()=>{if(drag?.on){drag.opened=id;foldRowKeep(id);track()}},550)}
+function unspring(){if(drag){clearTimeout(drag.spT);drag.sp=null}}
+function foldRowKeep(id){const c=S.cur;foldRow(id,false);S.cur=c;const g=$('#ghost');if(!g){const n=find(drag.id).n,k=total(n),h=document.createElement('div');h.id='ghost';h.innerHTML=`<span>${esc(n.t)}</span>${k?`<b>${k+1}</b>`:''}`;blockOf().append(h)}draw2()}
+function draw2(){const g=$('#ghost');draw();if(g&&!g.isConnected)blockOf().append(g)}
+function scrollLoop(){if(!drag?.on)return;const t=tree(),q=t.getBoundingClientRect(),y=drag.py,z=30;let v=0;
+ if(drag.px>q.left&&drag.px<q.right){if(y<q.top+z)v=-(q.top+z-y)/4;else if(y>q.bottom-z)v=(y-q.bottom+z)/4}
+ if(v){const was=t.scrollTop;t.scrollTop+=Math.max(-12,Math.min(12,v));if(t.scrollTop!==was)track()}requestAnimationFrame(scrollLoop)}
+function endDrag(drop){
+ unspring();const{id,to}=drag;drag=null;$('#ghost')?.remove();clearMarks();document.body.classList.remove('dragging');noClick=true;setTimeout(()=>{noClick=false});
+ if(drop&&to?.status)setStatus(id,to.status);
+ else if(drop&&to&&to.parent!==id){const was=find(id).space;if(change('Move '+name(id),()=>place(id,to))){flash=id;tell('Moved '+name(id)+(to.parent?' under '+name(to.parent):to.space!==was?' to '+sp(to.space).name:''))}}
+ else if(!drop)say('Cancelled');
+ draw();focusTree()}
+
+win.addEventListener('click',e=>{
+ if(noClick){noClick=false;return}
+ const ag=e.target.closest('.agent');if(ag){enter(ag.dataset.space);return}
+ if(e.target.closest('#btasks')){if(S.open){commit();S.open=false;draw();$('#term').focus()}else summon();return}
+ if(e.target.id==='scrim'){commit();return leave()}
+ if(e.target.id==='dlg')return closeDoc();
+ if(e.target.id==='zoom'){zoom=false;draw();return focusTree()}
+ const b=e.target.closest('[data-a]'),row=e.target.closest('.row'),id=row?.dataset.id;
+ if(b){const a=b.dataset.a;if(docAct(a,b))return;
+  if(a==='undo'){const u=toast?.undo;toast=null;typeof u==='number'?pluck([u],false):step(true);return focusTree()}
+  if(a==='undorun'){undoRun();return focusTree()}
+  if(a==='unsee'){unsee(toast?.seen??[]);toast=null;draw();return focusTree()}
+  if(a==='redon'||a==='undon'){step(a==='undon',toast?.redo||toast?.again||1);return focusTree()}
+  if(a==='whatsnew'){const q=b.getBoundingClientRect();return newMenu(q.left,q.bottom+4)}
+  if(a==='hist'){history_();return focusTree()}
+  if(a==='close')return leave();
+  if(a==='view'){const q=b.getBoundingClientRect();return viewMenu(q.left,q.bottom+4)}
+  if(a==='gfold'){const g=b.dataset.g;S.gfold[g]=!S.gfold[g];draw();return focusTree()}
+  if(a==='alldone'){S.allDone=true;draw();return focusTree()}
+  if(a==='find'){query=query==null?'':null;draw();return query==null?focusTree():$('#q').focus()}
+  if(a==='space'||a==='project'){setScope(a);return focusTree()}
+  if(a==='more')return add({space:b.dataset.sp,parent:null});
+  if(!id)return;
+  if(a==='fold'){if(e.altKey&&!id.startsWith('s:')){const n=find(id).n,v=!n.open;n.open=v;each(n.kids,k=>{if(k.kids.length)k.open=v});S.cur=id;draw()}else foldRow(id);return focusTree()}
+  if(a==='tick'){toggle(id);return focusTree()}
+  if(a==='sub')return add({space:find(id).space,parent:id});
+  if(a==='add')return add({space:id.slice(2),parent:null,before:S.lists[id.slice(2)][0]?.id});
+  return}
+ if(id?.startsWith('s:')){const s=id.slice(2);if($('#side').contains(row)){if(S.form==='sidebar')S.cur=id;enter(s);if(S.form==='sidebar'){S.cur=id;draw();focusTree()}}else{S.cur=id;draw();focusTree()}}});
+win.addEventListener('dblclick',e=>{if(e.target.closest('.prose')){getSelection()?.removeAllRanges();return write(S.cur)}const r=e.target.closest('.row');if(r&&!e.target.closest('button,textarea,.sub.has')&&!r.dataset.id.startsWith('s:'))startEdit(r.dataset.id)});
+win.addEventListener('input',e=>{if(e.target.id==='edit')return fit();if(e.target.id==='write')return paint();if(e.target.id==='other'){docNode().say=e.target.value;return save()}if(e.target.id!=='q')return;query=e.target.value;const p=e.target.selectionStart;draw();const q=$('#q');q.focus();q.setSelectionRange(p,p)});
+addEventListener('pagehide',()=>{if(edit||writing){commit();save()}});
+win.addEventListener('focusout',e=>{if(e.target.id==='write')setTimeout(()=>{if(writing&&document.activeElement?.id!=='write'&&document.hasFocus()){endWrite();draw()}});if(e.target.id==='edit')setTimeout(()=>{if(edit&&document.activeElement?.id!=='edit'&&document.hasFocus()){commit();draw()}})});
+
+/* The file and the command. The project's own space is the title; its child spaces are the headings */
+const fileName=()=>sp(proj(S.space)).name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'/tasks.md';
+const md=()=>{const line=(n,d)=>'  '.repeat(d)+`- [${{done:'x',doing:'/',ask:'?',todo:' '}[statusOf(n)]}] ${hasBody(n)?`[${n.t}](notes/${noteName(n)}.md)${n.ans?' → '+n.ans:''}`:n.t}${n.who?' @'+(n.who==='you'?'you':sp(n.who.split(':')[0]).name+'/'+whoName(n.who)):''}${n.pri?' !'+PRI[n.pri].toLowerCase():''} ^${sid(n)}\n`+n.kids.map(k=>line(k,d+1)).join('');
+ return members(S.space).map(s=>`${s.up?'##':'#'} ${s.name}\n\n`+S.lists[s.id].map(n=>line(n,0)).join('')).join('\n')};
+/* Named once, so renaming the task does not leave its file behind */
+const noteName=n=>n.doc||(n.note??=(n.t.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').replace(/^(.{0,32})-.*$/,'$1')||'note')+'-'+sid(n));
+const docMd=n=>{const D=DOCS[n.doc]||{},o=D.opts;return`# ${n.t}\n\n${D.by?`${o?'Asked':'Written'} by ${D.by} in ${sp(find(n.id).space).name}\n\n`:''}${bodyOf(n)}\n`+(o?'\n## Options\n\n'+o.map((x,i)=>`${i+1}. **${x.t}**${D.rec===i?' (recommended)':''}. ${x.d}${x.pic?`\n   ![${x.t}](${n.doc}-${x.pic}.png)`:''}\n`).join('')+`\n## Answer\n\n${n.ans?n.ans+(n.say&&n.say!==n.ans?'\n\n> '+n.say:''):'(waiting)'}\n`:'')};
+/* A short id that never changes ends each line, so times and answers can point at it */
+const sid=n=>{let h=7;for(const c of n.id+'herdbook')h=(h*31+c.codePointAt(0))>>>0;return h.toString(36).slice(-3).padStart(3,'0')};
+let turn=0;
+const IDEAS=[['Cover this with a test','Update the notes for the new flow'],['Try it with two requests at once','Check the old clients still work'],['Write down why it works','Remove the temporary logging']];
+const roleIn=s=>AG.find(a=>a[0]===s)?.[1]||'builder';
+function agentTurn(){commit();const s=S.space,by=s+':'+roleIn(s),who=roleIn(s),leaf=function f(nodes,p){for(const n of nodes){if(n.done||asks(n))continue;const r=f(n.kids,n);return r||{n,p}}return null}(S.lists[s],null);
+ const k=turn%4,idea=IDEAS[Math.floor(turn/4)%IDEAS.length];turn++;let cmd,id,msg,en;
+ if(k===3){const n=T('Name the setting for the grace period',[],{doc:'setting'});change(`Ask “${n.t}”`,()=>S.lists[s].push(n),by);log[s]=(log[s]||'')+`<u>herdbook ask "${esc(n.t)}" --file setting.md</u>\n<s>Waiting for your answer. Carrying on with the rest.</s>\n\n`;tell(who+' needs a decision');toast.open=n.id;flash=n.id;draw();return focusTree()}
+ if(k===0&&leaf){id=leaf.n.id;cmd='done '+sid(leaf.n);msg='finished '+name(id);en=change('Finish '+name(id),()=>setDone(id,true),by)}
+ else{const to=k===2?family(s).find(x=>x.id!==s&&live(x))||sp(s):sp(s),under=k===2?null:leaf?.p,n=T(idea[k===2?1:0]);id=n.id;
+  cmd=`add "${n.t}"`+(under?' --under '+sid(under):to.id!==s?' --space '+to.name:'');msg=`added “${n.t}”`+(to.id!==s?' to '+to.name:'');
+  en=change(`Add “${n.t}”`,()=>{(under?under.kids:S.lists[to.id]).push(n)},by)}
+ log[s]=(log[s]||'')+`<u>herdbook ${esc(cmd)}</u>\n<s>${esc(msg[0].toUpperCase()+msg.slice(1))}</s>\n\n`;
+ tell(who+' '+msg,en.id);flash=id;draw();focusTree()}
+/* Agents carry on while nobody is watching: in this space, inside a folded task, elsewhere, and in another project */
+let trips=0;
+function away(){commit();const byT=t=>{for(const s of SP){let r;each(S.lists[s.id],n=>{if(n.t===t&&!n.done)r??=n});if(r&&live(s))return r}},now=Date.now(),first=Math.max(H.log.at(-1)?.at||0,now-41*MIN),at=i=>first+(now-first)*(i+1)/6;
+ const put=(s,i,t,under,o)=>{const n=T(t,[],o),p=under&&byT(under);change(`${o?'Ask':'Add'} “${t}”`,()=>(p?p.kids:S.lists[s]).push(n),s+':'+roleIn(s),{at:at(i)})};
+ if(trips++%2){put('auth',0,'Reject tokens from before the last restart','Rotate tokens on refresh');put('tide',1,'List the changed settings','Write the migration guide');put('img',2,'Keep the colour profile when resizing')}
+ else{put('auth',0,'Refuse a token that was already retired twice','Rotate tokens on refresh');put('auth',1,'Per device','Rate-limit the sign-in route');
+  const d=byT('Stop sharing the temp folder between workers');if(d)change('Finish '+name(d.id),()=>setDone(d.id,true),'flaky:lead',{at:at(2)});
+  put('flaky',3,'Check the download test for the same fault');put('img',4,'Decide how small the phone images can go',null,{doc:'phone'})}
+ toast=null;draw();$('#term').focus();say('You are back. '+news().length+' new')}
+function newMenu(x,y){const a=news(),items=a.slice(0,12).map(r=>({t:r.n.t,sub:`${asks(r.n)?whoName(r.n.cb)+' asks':whoName(r.n.cb)}, ${sp(r.space).name}, ${agoLong(r.n.c)}`,two:1,f:()=>goNew(r.n.id)}));
+ if(a.length>12)items.push({t:`${a.length-12} more`,k:'u',f:nextNew});openMenu([...items,'-',{t:'Mark all as seen',k:'⇧U',f:allSeen}],x,y,'New')}
+function goNew(id){const r=find(id);if(!r)return;if(proj(r.space)!==proj(S.space)||!S.lists[r.space])enter(r.space);S.open=true;if(S.form==='panel'&&r.space!==S.space)S.scope='project';query=null;reveal(id);S.cur=id;flash=id;draw();
+ if(S.cur!==id){S.view='outline';reveal(id);S.cur=id;flash=id;draw()}focusTree();if(look)look.sure=look.foc=true;show()}
+function nextNew(){const a=news();if(!a.length){tell('Nothing new',false);return draw()}const i=a.findIndex(r=>r.n.id===S.cur);if(i>=0&&a.length===1){if(look)look.sure=true;return}goNew(a[(i+1)%a.length].n.id)}
+function allSeen(){const a=news().map(r=>r.n.id);a.forEach(saw);S.unseen={};tell(a.length?`Marked ${a.length} as seen`:'Nothing new',false);if(a.length)toast.seen=a;draw();focusTree()}
+
+/* The reader: one task's body. It follows the selection, so the keyboard never leaves the list */
+const R=document.createElement('section');R.id='read';R.setAttribute('aria-label','Task');
+const READ='A pane beside the agent that asked. The list stays in reach, and the pane follows it.',PAST='Every change, yours and the agents’. The list goes back and forth with it.';
+let shownRead='',zoom=false;
+const reading=()=>S.reading&&(S.form==='sidebar'||S.open);
+const docNode=()=>S.cur&&!S.cur.startsWith('s:')?find(S.cur)?.n:null;
+const readAs=()=>S.form==='overlay'?'over':innerWidth<=820?(S.form==='panel'?'panel':'dialog'):'pane';
+const waiting=()=>{const a=[];for(const s of members(S.space))if(live(s))each(S.lists[s.id],n=>{if(asks(n))a.push(n.id)});return a};
+const metaHTML=n=>`<div class="meta">${asks(n)?'<button data-a="mstatus" disabled>Needs you</button>':`<button data-a="mstatus" title="Status">${GR.find(g=>g[0]===statusOf(n))[1]}</button>`}<button data-a="mwho" title="Assigned to">${chip(n.who)}${esc(whoName(n.who))}</button><button data-a="mpri" title="Importance">${priIcon(n)}${PRI[n.pri||0]}</button><span>Created ${agoLong(n.c)}${n.cb&&n.cb!=='you'?' by '+esc(whoName(n.cb)):''}, ${n.done?`finished ${agoLong(n.f)}${n.by?' by '+esc(whoName(n.by).toLowerCase()):''}`:`changed ${agoLong(n.m)}`}</span></div>`;
+const head=(as,t,more='')=>`<div class="bh">${as==='panel'?'<button class="ib" data-a="unread" aria-label="Back to the list" title="Back  esc">←</button>':''}<h2>${t}</h2>${more}${as==='panel'?'':`<button class="ib" data-a="unread" aria-label="Close" title="Close  esc">${ic('x')}</button>`}</div>`;
+function readHTML(as){const n=docNode(),D=DOCS[n?.doc],o=D?.opts,left=waiting(),w=n&&writing===n.id;
+ const top=head(as,o?'Decision':'Task',(o?.[0].pic&&!w?'<button class="txt" data-a="zoom" title="Compare full size  c">Compare</button>':'')+(n&&!w?`<button class="ib" data-a="write" aria-label="Edit the text" title="Edit the text  b">${ic('pen')}</button>`:''));
+ if(!n)return top+'<div class="doc"><p class="by">Select a task to read it.</p></div>';
+ const intro=`<h3>${esc(n.t)}</h3>${D?`<p class="by">${D.by} ${o?'asks':'wrote this'} in ${esc(sp(find(n.id).space).name)}</p>`:''}${metaHTML(n)}`,picked=n.done?o?.findIndex(x=>x.t===n.ans):n.pick;
+ if(w)return top+`<div class="doc">${intro}<div class="write"><pre aria-hidden="true"></pre><textarea id="write" aria-label="Text" placeholder="Write something. Markdown works." spellcheck="false"></textarea></div></div><div class="send"><span>Saved when you leave it</span><button class="go" data-a="wrote">Done <kbd>esc</kbd></button></div>`;
+ return top+`<div class="doc">${intro}${hasBody(n)?`<div class="prose" title="Double-click to edit">${mini(bodyOf(n))}</div>`:`<button class="blank" data-a="write">Write something <kbd>b</kbd></button>`}
+ ${o?`<div class="opts${o[0].pic?' pics':''}" style="--n:${o.length}" role="radiogroup" aria-label="Options">${o.map((x,i)=>`<div class="opt${picked===i?' on':''}">${x.pic?`<button class="zoom" data-a="zoom" aria-label="Compare the screenshots full size">${shot(x)}</button>`:''}<button class="pick" role="radio" aria-checked="${picked===i}" data-a="pick" data-i="${i}" ${n.done?'disabled':''}><kbd>${i+1}</kbd><span><b>${esc(x.t)}</b>${D.rec===i?'<em>Recommended</em>':''}<small>${esc(x.d)}</small></span></button></div>`).join('')}</div>
+ ${n.done?'':`<label class="note"><span>Add a note, or answer in your own words</span><input id="other" autocomplete="off"></label>`}`:''}</div>
+ ${o?`<div class="send">${n.done?`<span>${due.has('q:'+n.id)?`Going to ${D.by} in a moment`:`${D.by} has your answer`}: <b>${esc(n.ans||'closed without one')}</b></span>${left.length?`<button class="txt" data-a="nextask">Next decision, ${left.length} left</button>`:''}`:`<span>${due.has('q:'+n.id)&&S.told['q:'+n.id]?.v?`${D.by} will hear that you took the answer back`:`Goes back to ${D.by}`}</span><button class="go" data-a="send">Send answer <kbd>⌘↩</kbd></button>`}</div>`:''}`}
+
+/* The editor. Herdr's own one shows Markdown as you type it, styled but with its marks, so this does the same.
+   A plain field lies over a colored copy of its text. Both use one fixed-width font, so the letters line up */
+function tint(src){let code=false;return src.split('\n').map(l=>{const e=esc(l);if(/^```/.test(l)){code=!code;return`<u class="c">${e}</u>`}if(code)return`<u class="c">${e}</u>`;
+ const t=e.replace(/(`[^`]+`)/g,'<u class="c">$1</u>').replace(/(\*\*)(.+?)(\*\*)/g,'<s>$1</s><b>$2</b><s>$3</s>').replace(/(^|[\s(])(\*)([^*\s][^*]*)(\*)/g,'$1<s>$2</s><i>$3</i><s>$4</s>').replace(/(\[)([^\]]+)(\]\([^)]+\))/g,'<s>$1</s><u class="l">$2</u><s>$3</s>');
+ if(/^#{1,6} /.test(l))return`<b class="h">${t}</b>`;if(/^&#62;/.test(e))return`<s>${t}</s>`;return t.replace(/^(\s*(?:[-*]|\d+[.)])(?: \[[ x]\])?) /,'<u class="m">$1</u> ').replace(/\|/g,'<s>|</s>')}).join('\n')+'\n'}
+const paint=()=>{const i=$('#write');if(i)i.previousElementSibling.innerHTML=tint(i.value)};
+function write(id){if(writing===id)return;openDoc(id);if(S.cur!==id)return;writing=id;draw();const i=$('#write');i.focus();i.setSelectionRange(i.value.length,i.value.length)}
+function endWrite(){if(!writing)return;const id=writing,i=$('#write'),n=find(id)?.n;writing=null;if(!i||!n)return;const v=i.value.replace(/\s+$/,''),old=bodyOf(n);if(v!==old){if(v)noteName(n);change((v?old?'Edit the text of ':'Write in ':'Clear the text of ')+name(id),()=>{v||n.doc?n.body=v:delete n.body})}}
+function writeKey(e){const i=e.target,k=e.key,mod=e.metaKey||e.ctrlKey,a=i.selectionStart,b=i.selectionEnd,v=i.value,ls=v.lastIndexOf('\n',a-1)+1,line=v.slice(ls,a),ins=t=>document.execCommand('insertText',false,t);
+ if(k==='Escape'||mod&&k==='Enter'){e.preventDefault();endWrite();draw();return focusTree()}
+ if(mod&&/^[bi]$/i.test(k)){e.preventDefault();const m=k.toLowerCase()==='b'?'**':'*',t=v.slice(a,b),on=v.slice(a-m.length,a)===m&&v.slice(b,b+m.length)===m&&t;if(on){i.setSelectionRange(a-m.length,b+m.length);ins(t);i.setSelectionRange(a-m.length,b-m.length)}else{ins(m+t+m);i.setSelectionRange(a+m.length,b+m.length)}return}
+ if(k==='Enter'&&!e.shiftKey&&!mod){const m=line.match(/^(\s*)([-*]|\d+)([.)]?)( \[[ x]\])? (.*)/);if(!m||a!==b||(!m[3]&&/\d/.test(m[2])))return;e.preventDefault();
+  if(!m[5].trim()){i.setSelectionRange(ls,a);document.execCommand('delete');return i.setSelectionRange(ls,ls)}ins('\n'+m[1]+(/\d/.test(m[2])?+m[2]+1:m[2])+m[3]+(m[4]?' [ ]':'')+' ')}
+ else if(k==='Tab'){e.preventDefault();if(e.shiftKey){const s=line.match(/^ {1,2}/)?.[0]||v.slice(ls).match(/^ {1,2}/)?.[0];if(s){i.setSelectionRange(ls,ls+s.length);document.execCommand('delete');i.setSelectionRange(Math.max(ls,a-s.length),Math.max(ls,b-s.length))}}
+  else if(/^\s*([-*]|\d+[.)]) /.test(line)){i.setSelectionRange(ls,ls);ins('  ');i.setSelectionRange(a+2,b+2)}else ins('  ')}}
+
+/* History: every change, newest first. A run is what you did without a pause, so a slip can go in one click */
+function histHTML(as){const on=inEffect(),runs=[],L=[...H.log].map((e,i)=>[e,i]).sort((a,b)=>b[0].at-a[0].at||b[1]-a[1]).map(x=>x[0]);
+ for(const e of L){const g=runs.at(-1),mine=e.by==='you';if(g&&g.mine===mine&&g.at(-1).at-e.at<=GAP&&(mine||g[0].by===e.by))g.push(e);else{const n=[e];n.mine=mine;runs.push(n)}}
+ const line=e=>`<button class="hrow${on.get(e.id)?'':' off'}" data-a="hent" data-i="${e.id}">${chip(e.by)}<span>${esc(e.label)}</span>${on.get(e.id)?'':'<em>undone</em>'}<time>${ago(e.at)}</time></button>`;
+ const body=runs.map(g=>{if(g.length<MANY||!g.mine)return g.map(line).join('');const up=g.filter(e=>on.get(e.id)).length,sec=Math.max(1,Math.round((g[0].at-g.at(-1).at)/1000));
+  return`<div class="run" role="group"><div class="rh"><b>${g.length} changes in ${sec} second${sec>1?'s':''}</b><button class="txt" data-a="hrun" data-i="${g.map(e=>e.id).join()}" data-on="${up?0:1}">${up?'Undo':'Redo'} all ${up||g.length}</button></div>${g.map(line).join('')}</div>`}).join('');
+ return head(as,'History',`<button class="txt" data-a="hundo" title="⌘Z" ${H.undo.length?'':'disabled'}>Undo</button><button class="txt" data-a="hredo" title="⇧⌘Z" ${canRedo().length?'':'disabled'}>Redo</button>`)+`<div class="doc hist">${body||'<p class="by">Nothing yet. Every change to the list shows up here, yours and the agents’.</p>'}</div><div class="send"><span>⌘Z takes back your own changes, never an agent’s</span></div>`}
+function history_(){if(hist){hist=false;draw();return focusTree()}commit();S.open=true;zoom=false;hist=true;R.top=0;draw();focusTree()}
+function entMenu(id,b){const e=ent(id),on=inEffect().get(id),u=H.undo.indexOf(id),n=H.undo.length-u,cr=canRedo(),j=cr.indexOf(id),m=cr.length-j,items=[],q=b.getBoundingClientRect();if(!e)return;
+ if(on&&u>=0&&n>1)items.push({t:`Undo everything from here on, ${n} changes`,f:()=>step(true,n)});
+ if(on)items.push({t:'Undo only this',f:()=>n===1&&u>=0?step(true):pluck([id],false)});
+ if(!on&&j>=0&&m>1)items.push({t:`Redo up to here, ${m} changes`,f:()=>step(false,m)});
+ if(!on)items.push({t:'Redo only this',f:()=>j>=0&&m===1?step(false):pluck([id],true)});
+ const t=touched(e.d,false).find(i=>find(i));if(t)items.push('-',{t:'Show the task',f:()=>{reveal(t);S.cur=t;flash=t;draw();show()}});
+ let k=0;openMenu(items.map(x=>x==='-'?x:{...x,k:String(++k)}),q.left+34,q.bottom+2,'Change')}
+function runAct(ids,on){if(!on)ids=ids.filter(i=>inEffect().get(i));const t=(on?canRedo():H.undo).slice(-ids.length);t.length===ids.length&&ids.every(i=>t.includes(i))?step(!on,ids.length):pluck(ids,on)}
+R.addEventListener('scroll',e=>{R.top=e.target.scrollTop},true);
+function drawRead(){const on=hist||reading(),as=readAs(),host={pane:$('#body'),over:$('#over'),panel:$('#panel'),dialog:$('#dlg')}[as];
+ if(on&&as!=='over')$('#what').textContent=hist?PAST:READ;
+ $('#dlg').hidden=!(on&&as==='dialog');
+ if(!on){R.remove();shownRead='';zoom=false;$('#zoom').hidden=true;return}
+ if(writing&&writing===S.cur&&!hist&&R.isConnected&&$('#write',R))return;
+ if(R.parentNode!==host)as==='pane'?host.insertBefore(R,$('#panel')):host.append(R);
+ const key=hist?'history':S.cur;R.className='block '+as+(hist?' past':'');R.setAttribute('aria-label',hist?'History':'Task');if(R.of!==key){R.of=key;R.top=0}
+ const html=hist?histHTML(as):readHTML(as);if(html!==shownRead)R.innerHTML=shownRead=html;
+ const b=$('.doc',R),i=$('#other');if(b)b.scrollTop=R.top||0;if(i&&document.activeElement!==i)i.value=docNode()?.say||'';
+ if(writing){const w=$('#write');if(w){w.value=bodyOf(docNode());paint()}}
+ const n=docNode(),o=DOCS[n?.doc]?.opts;zoom=zoom&&!hist&&!!o?.[0].pic;$('#zoom').hidden=!zoom;
+ if(zoom)$('#zoom').innerHTML=`<div role="dialog" aria-label="Compare"><div class="bh"><h2>${esc(n.t)}</h2><button class="ib" data-a="unzoom" aria-label="Close" title="Close  esc">${ic('x')}</button></div><div class="cmp">${o.map((x,i)=>`<button data-a="pick" data-i="${i}" class="${(n.done?x.t===n.ans:n.pick===i)?'on':''}" ${n.done?'disabled':''}>${shot(x)}<span><kbd>${i+1}</kbd> ${esc(x.t)}</span></button>`).join('')}</div></div>`}
+function openDoc(id){commit();const r=find(id);if(!r)return;if(S.form==='panel'&&r.space!==S.space)S.scope='project';S.open=true;hist=false;reveal(id);S.cur=id;S.reading=true;saw(id);draw();focusTree();show()}
+function closeDoc(){if(hist)return history_();endWrite();S.reading=false;zoom=false;draw();focusTree()}
+function nextAsk(){const w=waiting();if(!w.length){tell('No decisions waiting',false);return draw()}openDoc(w[(w.indexOf(S.cur)+1)%w.length])}
+function pickOpt(i){const n=docNode(),o=DOCS[n?.doc]?.opts;if(!o||n.done||!o[i])return;n.pick=n.pick===i?null:i;draw()}
+function sendAnswer(){const n=docNode(),D=DOCS[n?.doc];if(!D?.opts||n.done)return;const text=(n.say||'').trim();
+ if(n.pick==null&&!text){tell('Choose an option or write an answer first',false);return draw()}
+ const ans=n.pick==null?text:D.opts[n.pick].t;change('Answer '+name(n.id),()=>{n.done=true;n.ans=ans});
+ zoom=false;tell(`For ${D.by}: ${ans}`);draw();focusTree()}
+function docAct(a,b){const m={mstatus:statusMenu,mwho:whoMenu,mpri:priMenu}[a];if(m){const q=b.getBoundingClientRect();m(S.cur,q.left,q.bottom+4);return true}
+ const f={write:()=>write(S.cur),wrote:()=>{endWrite();draw()},hundo:()=>step(true),hredo:()=>step(false),hrun:()=>runAct(b.dataset.i.split(',').map(Number),b.dataset.on==='1'),hent:()=>entMenu(+b.dataset.i,b),pick:()=>pickOpt(+b.dataset.i),zoom:()=>{zoom=true;draw()},unzoom:()=>{zoom=false;draw()},unread:closeDoc,send:sendAnswer,nextask:nextAsk,open:()=>openDoc(b.closest('.row')?.dataset.id??toast.open)}[a];if(!f)return false;f();if(!['unread','write','hent'].includes(a))focusTree();return true}
+/* Menus */
+let menu=null;
+function openMenu(items,x,y,label){closeMenu();menu={items,i:items.findIndex(m=>m.f)};const m=document.createElement('div');m.id='menu';m.setAttribute('role','menu');m.setAttribute('aria-label',label);m.tabIndex=-1;
+ m.innerHTML=items.map((t,i)=>t==='-'?'<hr>':`<button role="menuitem" tabindex="-1" data-i="${i}"${t.two?' class="two"':''}>${t.av||''}<span>${esc(t.t)}${t.sub&&t.two?`<small>${esc(t.sub)}</small>`:''}</span>${t.sub&&!t.two?`<small>${esc(t.sub)}</small>`:''}<kbd>${t.k||''}</kbd></button>`).join('');document.body.append(m);
+ const w=m.offsetWidth,h=m.offsetHeight;m.style.left=Math.max(6,Math.min(x,innerWidth-w-6))+'px';m.style.top=Math.max(6,Math.min(y,innerHeight-h-6))+'px';m.focus();
+ m.addEventListener('mousemove',e=>{const b=e.target.closest('button');if(b&&+b.dataset.i!==menu.i){menu.i=+b.dataset.i;mark()}});m.addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i)});mark()}
+const mark=()=>$$('#menu button').forEach(b=>b.classList.toggle('on',+b.dataset.i===menu.i));
+function pick(i){const f=menu.items[i].f;closeMenu();focusTree();f()}
+function closeMenu(){$('#menu')?.remove();menu=null}
+function menuKey(e){e.preventDefault();const k=e.key,n=menu.items.length;if(k==='Escape'){closeMenu();return focusTree()}if(k==='Enter'||k===' ')return pick(menu.i);
+ if(k==='ArrowDown'||k==='j'||k==='ArrowUp'||k==='k'){const s=k==='ArrowDown'||k==='j'?1:-1;do menu.i=(menu.i+s+n)%n;while(menu.items[menu.i]==='-');return mark()}
+ const j=menu.items.findIndex(m=>m.k===k);if(j>=0)pick(j)}
+addEventListener('pointerdown',e=>{if(menu&&!e.target.closest('#menu')){closeMenu()}},true);
+function moveMenu(id){const r=find(id),q=rowEl(id).getBoundingClientRect();openMenu(SP.filter(s=>live(s)&&(s.id!==r.space||r.parent)).map((s,i)=>({t:s.name,k:String(i+1),av:avatar(s),f:()=>toSpace(id,s.id)})),q.left+60,q.bottom+2,'Move to space')}
+function closeSpace(id){const s=sp(id),n=openCount(id);commit();S.closed[id]=true;if(S.space===id)S.space=s.up;
+ tell(`Closed ${s.name}.`+(n?` ${n} unfinished task${n>1?'s':''} stay${n>1?'':'s'} in ${sp(s.up).name}`:''),false);draw();focusTree()}
+function spaceMenu(id,x,y){const s=sp(id),up=s.up&&sp(s.up);
+ if(live(s)){if(up)openMenu([{t:'Go to this space',k:'↩',f:()=>enter(id)},'-',{t:'Close space',k:'',f:()=>closeSpace(id)}],x,y,s.name);return}
+ openMenu([{t:'Open this space again',k:'',f:()=>{delete S.closed[id];tell('Opened '+s.name+' again',false);enter(id);draw();focusTree()}},{t:'Move its tasks to '+up.name,k:'',f:()=>{change('Move the tasks of '+s.name,()=>{S.lists[up.id].push(...S.lists[id].splice(0))});tell('Moved the tasks of '+s.name+' to '+up.name);draw()}},'-',{t:'Delete its tasks',k:'',f:()=>{change('Delete the tasks of '+s.name,()=>{S.lists[id]=[]});tell('Deleted the tasks of '+s.name);draw()}}],x,y,s.name)}
+win.addEventListener('contextmenu',e=>{const row=e.target.closest('.row');if(row?.dataset.id.startsWith('s:')&&!edit){e.preventDefault();return spaceMenu(row.dataset.id.slice(2),e.clientX,e.clientY)}if(!row||!tree()?.contains(row))return;e.preventDefault();const id=row.dataset.id;if(id.startsWith('s:')||edit)return;S.cur=id;draw();focusTree();const n=find(id).n;
+ openMenu([{t:asks(n)?'Answer…':'Open',k:'o',f:()=>openDoc(id)},{t:hasBody(n)?'Edit the text':'Write something',k:'b',f:()=>write(id)},...(asks(n)?[]:[{t:n.done?'Reopen':'Finish',k:'space',f:()=>toggle(id)}]),{t:'Edit the title',k:'e',f:()=>startEdit(id)},'-',...(asks(n)?[]:[{t:statusOf(n)==='doing'?'Not in progress':'In progress',k:'s',f:()=>setStatus(id,statusOf(n)==='doing'?'todo':'doing')}]),{t:'Assign to…',k:'a',f:()=>whoMenu(id,...at(id))},{t:'Importance…',k:'p',f:()=>priMenu(id,...at(id))},'-',{t:'New task below',k:'↩',f:()=>addAfter(id)},{t:'New subtask',k:'⇧↩',f:()=>add({space:find(id).space,parent:id})},'-',{t:'Nest',k:'⇥',f:()=>nest(id)},{t:'Un-nest',k:'⇧⇥',f:()=>unnest(id)},{t:'Move up',k:'⌥↑',f:()=>shift(id,-1)},{t:'Move down',k:'⌥↓',f:()=>shift(id,1)},{t:'Move to space…',k:'m',f:()=>moveMenu(id)},'-',{t:'Delete',k:'⌫',f:()=>remove(id)}],e.clientX,e.clientY,'Task')});
+function keys(on){const K=$('#keys');K.hidden=!on;if(!on)return focusTree();
+ const L=[['Show, focus, then hide tasks','⌘J'],['Back to the terminal','esc'],['Move between tasks','↑ ↓  or  j k'],['Fold, or go to the parent','←  or  h'],['Unfold, or go inside','→  or  l'],['Previous or next space','[  ]'],['This space or whole project','.'],['Filter','/'],['Outline or by status','v'],['In progress, or not','s'],['Assign','a'],['Importance: high, low, normal','p'],['Open or close a task','o'],['Next decision waiting on you','n'],['Choose an option, then send','1 2 3  then  ⌘↩'],['Compare screenshots','c'],['Write or edit a task’s text','b'],['Next new task','u'],['Mark everything as seen','⇧U'],['New task below','↩'],['New subtask','⇧↩'],['Finish or reopen','space'],['Edit the title','e  or  double-click'],['Nest and un-nest','⇥  ⇧⇥'],['Move up or down','⌥↑  ⌥↓'],['Move to another space','m'],['Delete','⌫'],['Undo and redo','⌘Z  ⇧⌘Z'],['Undo everything since you last paused','⌥⌘Z'],['History','z'],['Hide finished tasks','d'],['Fold a whole branch','⌥ click its arrow'],['Every command for a task, or close a space','right-click']];
+ K.innerHTML=`<div tabindex="-1" role="dialog" aria-label="Keys"><h2>Keys</h2><dl>${L.map(([a,b])=>`<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl></div>`;K.firstChild.focus()}
+$('#keys').addEventListener('click',e=>{if(e.target.id==='keys')keys(false)});
+
+/* The mock's controls */
+$('#forms').addEventListener('click',e=>{const f=e.target.dataset.form;if(!f)return;commit();query=null;toast=null;S.form=f;S.open=true;draw();focusTree();show()});
+$('#bagent').onclick=agentTurn;
+$('#baway').onclick=away;
+$('#bfile').onclick=()=>{file=!file;draw();focusTree()};
+$('#bkeys').onclick=()=>keys($('#keys').hidden);
+const isDark=()=>document.documentElement.dataset.theme?document.documentElement.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches;
+const label=()=>{$('#btheme').textContent=isDark()?'Light':'Dark'};
+$('#btheme').onclick=()=>{document.documentElement.dataset.theme=isDark()?'light':'dark';label()};label();new MutationObserver(label).observe(document.documentElement,{attributeFilter:['data-theme']});
+$('#breset').onclick=()=>{const f=S.form;edit=query=toast=writing=look=runUi=null;hist=false;H={log:[],undo:[],redo:[],n:0};saveH();for(const p of due.values())clearTimeout(p.timer);due.clear();turn=trips=0;for(const k in log)delete log[k];S=fresh();begin();S.form=f;draw();focusTree()};
+function begin(){stamp(S.lists);if(S.told)return post();heard();if(S.seeded)return;S.seeded=true;for(const s of SP)each(S.lists[s.id],n=>{if(asks(n)||n.t==='Cap it at five minutes')S.unseen[n.id]=1})}
+begin();draw();focusTree();
+window.__mock={get S(){return S},get H(){return H},due,get rows(){return rows},find,landing};
+}
+</script>
+</body>
+</html>

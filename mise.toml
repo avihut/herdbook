@@ -1,0 +1,68 @@
+[settings]
+# Refuse tool versions younger than a week, unless pinned below.
+minimum_release_age = "7d"
+
+# Entering a worktree, or changing what setup reads, brings its tools, crates
+# and git hooks up to date. Cached, so usually it does nothing.
+[hooks]
+enter = "mise run setup"
+
+[[watch_files]]
+patterns = ["mise.toml", "lefthook.yml", "Cargo.toml", "Cargo.lock"]
+run = "mise run setup"
+
+[tools]
+# First, so cargo-deny installs as a ready-made binary.
+"aqua:cargo-bins/cargo-binstall" = "1.23.0"
+rust = { version = "1.95", components = "clippy,rustfmt" }
+lefthook = "2.1.12"
+cocogitto = "7.0.0"
+"cargo:cargo-deny" = "0.20.2"
+
+[tasks.setup]
+description = "Install the pinned tools, fetch the crates, install the git hooks"
+sources = ["mise.toml", "lefthook.yml", "Cargo.toml", "Cargo.lock", "scripts/setup.sh"]
+outputs = [".cache/setup.stamp"]
+run = "scripts/setup.sh"
+
+[tasks.build]
+description = "Build a development binary"
+run = "cargo build --locked"
+
+[tasks.dev]
+description = "Run a development build on a list of its own, never your real one: mise run dev -- list --all"
+depends = ["build"]
+quiet = true
+raw = true
+env = { HERDBOOK_DIR = "{{config_root}}/.cache/memory" }
+run = "exec '{{config_root}}/target/debug/herdbook'"
+
+[tasks.install]
+description = "Install the herdbook command"
+run = "cargo install --path . --locked"
+
+# One task per check. The git hooks and CI call the same ones.
+
+[tasks.check-all]
+description = "Every check the git hooks and CI enforce"
+depends = ["fmt-check", "clippy", "test", "deny"]
+
+[tasks.fmt]
+description = "Format the code"
+run = "cargo fmt"
+
+[tasks.fmt-check]
+description = "Check the formatting"
+run = "cargo fmt --check"
+
+[tasks.clippy]
+description = "Lint, warnings denied"
+run = "cargo clippy --all-targets --locked -- -D warnings"
+
+[tasks.test]
+description = "Run the tests. They use folders of their own, never your list"
+run = "cargo test --locked"
+
+[tasks.deny]
+description = "Check the crates for known problems, licenses and sources"
+run = "cargo deny --locked check"

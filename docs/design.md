@@ -1,0 +1,109 @@
+# Design
+
+How Herdbook should look and behave, and why. The [mock](mock/index.html) shows all of it. What is built so far is in the [roadmap](roadmap.md).
+
+## The parts
+
+- **`herdbook`**, a command in Rust with SQLite built in. It holds every rule: what finishing means, the history, undo, messages to agents.
+- **A mod for Herdr**, in plain JavaScript as Herdr runs it. It draws, handles keys and dragging, and calls the command. The one rule it keeps for itself is where a dragged task lands, because dragging can't wait for a program to start.
+
+A mod can't open a database, and its file functions can't append, lock or rename. So everything goes through the command, which agents use as well.
+
+## Storage
+
+One SQLite file for all projects, `~/.config/herdr-app/memory/herdbook.db`.
+
+**Why not a Markdown file?** It would work for the list alone. With a lock, nothing is lost when several agents write at once, and a list of thousands of tasks is fast enough. What doesn't fit is everything around the list: times, history, what is new, bodies. One change would touch three or four files, and a crash in between would leave them disagreeing. The history alone would pass the 1 MiB a mod can read after some 2,800 changes.
+
+**Why not both?** Two stores mean every feature twice, and a sync between them that can go wrong.
+
+Planned, so the list can still be read and edited as text:
+
+- After each change, a copy per project: `memory/<project>/tasks.md`, with bodies in `notes/`. Edits to the copy are not picked up, and its first line says so.
+- `herdbook edit` without an id opens the list in your editor and applies the difference when you save, as one change.
+- A daily backup of the database, kept for two weeks.
+
+The database must not sit in a synced folder such as iCloud.
+
+## Tasks
+
+| Field | Values | In the list |
+| --- | --- | --- |
+| Status | to do, in progress, done | the checkbox: empty, half filled, ticked |
+| Assignee | you, or an agent: a role in a space | a round initial in the space's color |
+| Importance | high, normal, low | an arrow, nothing for normal |
+| Text | Markdown | a page icon and its first line |
+| Created, changed, finished, and by whom | set by Herdbook | in the pane |
+
+- A title is all a task needs.
+- Finishing a task finishes everything under it. Reopening one reopens its parents. Finishing the last subtask does not finish the parent.
+- "Changed" means the title, text, status, assignee, importance or parent. Reordering doesn't count.
+- A task has a short id without digits or vowels. It is never used twice.
+
+## Spaces and projects
+
+Herdr has spaces, and no projects. A top-level space and its child spaces are a project here.
+
+- Every space has its own list. The panel opens on the space you are in and zooms out to the project with `.`
+- Work that belongs to the whole project lives on the parent space.
+- When a space closes, its tasks stay and are dimmed. They can be finished, edited, moved out or deleted, but nothing can be added.
+
+## Agents
+
+- An agent changes the list with the same command. Herdr says which agent is in which terminal, so its changes carry its name.
+- Its changes appear at once and are named, with their own Undo. They never move your selection, and wait while you type or drag.
+- **Assigning is a label.** Nothing is sent. An agent that wants to hear about its tasks runs `herdbook listen`, and the assign menu shows who is listening.
+- `herdbook ask` puts a decision in the list. Asking is opting in to its answer.
+
+## Decisions and bodies
+
+A task's text opens in a pane beside the agent, not in a dialog. The list stays in reach, and the pane follows the selection.
+
+- The open task has a blue bar at its left edge, and the pane has the same bar.
+- A task with options is a decision. Its checkbox shows `?`, it counts as "Needs you", and the Tasks button shows how many are waiting.
+- `1` `2` `3` choose, `⌘↩` sends. Choosing does nothing until it is sent, one option can be recommended, and none is preselected. There is always a field for an answer that isn't on the list.
+- The answer goes to the agent when Undo disappears. Undoing it later reopens the question and tells the agent. The agent may have acted on it by then: undo can't help that.
+- Screenshots have a full-size view, side by side.
+
+Text is edited with Herdr's own Markdown editor. It styles what you type and keeps the marks visible. Editors that hide them, as Linear's does, are made for the web, and mods can't show web pages.
+
+## History and undo
+
+Made for one case above all: typing into the list by mistake, and noticing only after many changes.
+
+- **A change is stored as what it did,** per task and field, never as a copy of the list. Undoing takes back only that. If somebody changed the same thing since, theirs stays, and the message says so.
+- `⌘Z` and `⇧⌘Z` step through your own changes only.
+- **A run** is every change with less than 10 seconds between them. From four on, the panel offers "Undo all", and `⌥⌘Z` does the same.
+- **The history** (`z`) lists everything, also what agents did. Any change can be taken back by itself, or everything from there on.
+- A new change after an undo ends redo, as everywhere, but what was undone stays in the history and can be brought back.
+- A task an agent put under yours moves up when you undo yours. It is never deleted with it.
+- `⌘Z` in a terminal belongs to the terminal. The selected task is only blue while the list has the keyboard.
+
+## What is new
+
+- What an agent adds is new until you have looked at it. Nothing has to guess when you are away.
+- A new task has a blue dot. If it is inside something folded, the nearest row above has a ring.
+- "3 new" lists them, from every project. `u` goes to the next one, `⇧U` marks all as seen.
+- Looked at means clicked, opened, changed, or rested on for about a second. Passing by with an arrow key doesn't count.
+- Undoing a run brings back the dots that went out during it.
+
+## Dragging
+
+- The whole row is the handle. A press becomes a drag after 5 px.
+- A line between rows shows where the task lands, and moving sideways picks its depth. A highlighted row means it will nest inside.
+- The label hangs below the pointer, so it never covers the line.
+- Resting on something folded opens it, and the edges scroll. Escape cancels.
+
+## Keyboard
+
+Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one. `?` lists them all. What the keyboard does takes effect at once, without animation.
+
+## Look
+
+- Nothing that appears on hover may make a line wrap differently.
+- Two views of the same list, switched with `v`: the outline, arranged by hand, and by status, sorted by importance or time with what was finished last at the end.
+- Colors, tree lines and the focus border are Herdr's own. Checkboxes are square, because round marks already mean agent status there.
+
+## References
+
+Patterns studied while designing: [Todoist](https://mobbin.com/flows/15afbcfb-de29-43d0-b495-ef9cd216e881) and [Superlist](https://mobbin.com/flows/ac320a7d-6e78-4da2-bba6-685ac9bdbd90) for dragging, [Linear](https://mobbin.com/screens/c61980d9-a5a7-4ccf-aac8-b3ba125e299a) for progress counts, [Asana](https://mobbin.com/screens/bfe4aa10-a69d-4bb4-976a-ca14365c9c59) for the open task beside its pane, [Productboard](https://mobbin.com/screens/a4aa36d8-9151-4cc1-bec6-704a1bb846ce) for decisions, [Notion](https://mobbin.com/screens/780626a3-20f5-4795-ac3b-bdbaef325210) for the history, and Apple's guidelines for [drag and drop](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop), [outlines](https://developer.apple.com/design/human-interface-guidelines/outline-views) and [undo](https://developer.apple.com/design/human-interface-guidelines/undo-and-redo).

@@ -1,0 +1,185 @@
+//! The command as people and agents use it. Every test has a folder of its
+//! own, so none of them touches the real list.
+
+use serde_json::Value;
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+use tempfile::TempDir;
+
+fn command(dir: &TempDir, args: &[&str]) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_herdbook"));
+    c.args(args).env("HERDBOOK_DIR", dir.path());
+    for var in ["HC_TERMINAL_ID", "HERDBOOK_AS", "HERDBOOK_SPACE"] {
+        c.env_remove(var);
+    }
+    c
+}
+
+fn raw(dir: &TempDir, args: &[&str]) -> Output {
+    command(dir, args).output().unwrap()
+}
+
+fn ok(dir: &TempDir, args: &[&str]) -> String {
+    let out = raw(dir, args);
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn fails(dir: &TempDir, args: &[&str]) -> String {
+    let out = raw(dir, args);
+    assert!(!out.status.success(), "{args:?} should fail");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+fn desk() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    ok(&dir, &["spaces", "--add", "auth"]);
+    dir
+}
+
+fn add(dir: &TempDir, title: &str, more: &[&str]) -> String {
+    let args = [&["--space", "auth", "--json", "add", title], more].concat();
+    let made: Value = serde_json::from_str(&ok(dir, &args)).unwrap();
+    made["id"].as_str().unwrap().to_string()
+}
+
+fn list(dir: &TempDir) -> String {
+    ok(dir, &["--space", "auth", "list"])
+}
+
+#[test]
+fn a_list_from_start_to_finish() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]);
+    let b = add(&dir, "Keep the old one valid", &["--under", &a]);
+    let c = add(&dir, "Write it down", &[]);
+    ok(&dir, &["start", &b]);
+    ok(&dir, &["assign", &b, "auth/builder"]);
+    ok(&dir, &["importance", &b, "high"]);
+    let want = format!(
+        "# auth\n- [ ] Rotate tokens  ^{a}\n  - [/] Keep the old one valid  @auth/builder  !high  ^{b}\n- [ ] Write it down  ^{c}\n"
+    );
+    assert_eq!(list(&dir), want);
+
+    ok(&dir, &["done", &a]);
+    assert!(list(&dir).contains("  - [x] Keep"));
+    ok(&dir, &["reopen", &b]);
+    assert!(
+        list(&dir).contains("- [ ] Rotate"),
+        "its parent reopens too"
+    );
+    ok(&dir, &["undo"]);
+    ok(&dir, &["undo"]);
+    assert_eq!(list(&dir), want);
+
+    ok(&dir, &["move", &c, "--before", &a]);
+    assert!(list(&dir).starts_with("# auth\n- [ ] Write"));
+    ok(&dir, &["move", &a, "--under", &c]);
+    ok(&dir, &["rm", &c]);
+    assert_eq!(list(&dir), "# auth\n");
+    assert_eq!(ok(&dir, &["undo", "--run"]), "Undid 9 changes\n");
+    assert_eq!(ok(&dir, &["undo"]), "Nothing to undo\n");
+    assert_eq!(ok(&dir, &["redo", "--run"]), "Redid 9 changes\n");
+}
+
+#[test]
+fn text_is_piped_in() {
+    let dir = desk();
+    let id = add(&dir, "Ask", &[]);
+    let body = |text: &str| {
+        let mut child = (command(&dir, &["body", &id])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null()))
+        .spawn()
+        .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+    };
+    body("## Who\nAsk the team.\n\n");
+    assert_eq!(
+        ok(&dir, &["show", &id]),
+        format!("- [ ] Ask  …  ^{id}\n\n## Who\nAsk the team.\n")
+    );
+    body("");
+    assert_eq!(ok(&dir, &["show", &id]), format!("- [ ] Ask  ^{id}\n"));
+}
+
+#[test]
+fn mistakes_say_what_to_do() {
+    let dir = desk();
+    let id = add(&dir, "Task", &[]);
+    let under = add(&dir, "Under", &["--under", &id]);
+    assert!(fails(&dir, &["list"]).contains("--space"));
+    assert!(fails(&dir, &["--space", "atuh", "list"]).contains("no space called atuh"));
+    assert!(fails(&dir, &["done", "zzz"]).contains("no task zzz"));
+    assert!(fails(&dir, &["move", &id, "--under", &under]).contains("under itself"));
+    assert!(fails(&dir, &["edit", &id, "  "]).contains("needs a title"));
+    ok(&dir, &["spaces", "--add", "auth"]);
+    assert!(fails(&dir, &["--space", "auth", "list"]).contains("2 spaces are called auth"));
+    let out = raw(&dir, &["--json", "done", "zzz"]);
+    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(error["error"].as_str().unwrap().contains("no task zzz"));
+}
+
+#[test]
+fn undo_is_only_your_own() {
+    let dir = desk();
+    let id = add(&dir, "Task", &[]);
+    ok(&dir, &["--as", "auth/builder", "done", &id]);
+    assert_eq!(ok(&dir, &["undo"]), "Undid: Add “Task”\n");
+    assert_eq!(
+        ok(&dir, &["--as", "auth/builder", "undo"]).lines().count(),
+        2
+    );
+}
+
+/// Several agents finish something at the same moment. Nobody's work is lost,
+/// also when the very first thing they do is create the list.
+#[test]
+fn many_at_once() {
+    let dir = TempDir::new().unwrap();
+    let start: Vec<_> = (0..8)
+        .map(|i| {
+            command(&dir, &["spaces", "--add", &format!("space {i}")])
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for mut child in start {
+        assert!(child.wait().unwrap().success());
+    }
+    std::thread::scope(|s| {
+        for i in 0..8 {
+            let dir = &dir;
+            s.spawn(move || {
+                for n in 0..15 {
+                    ok(
+                        dir,
+                        &[
+                            "--space",
+                            &format!("space {i}"),
+                            "--as",
+                            &format!("agent {i}"),
+                            "add",
+                            &format!("{i}-{n}"),
+                        ],
+                    );
+                }
+            });
+        }
+    });
+    let all = ok(&dir, &["list", "--all"]);
+    assert_eq!(all.lines().filter(|l| l.starts_with("- [ ]")).count(), 120);
+    let ids: std::collections::HashSet<_> = all.lines().filter_map(|l| l.split_once('^')).collect();
+    assert_eq!(ids.len(), 120);
+}

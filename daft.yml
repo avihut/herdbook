@@ -1,0 +1,17 @@
+layout: contained
+
+# A new worktree starts with a warm build.
+copy:
+  paths:
+    - target/
+  fallback: skip
+
+hooks:
+  worktree-post-create:
+    jobs:
+      - name: mise-trust
+        run: mise trust
+      - name: setup
+        description: Pinned tools, crates and git hooks
+        run: mise run setup
+        needs: [mise-trust]
