@@ -336,9 +336,8 @@ export const initial = (who) => ([...(who === "you" ? "Y" : who.split("/").pop()
 export const firstLine = (body) =>
   (body ?? "").split("\n").map((l) => l.replace(/^[\s#>*+-]+|[*_`]+/g, "").trim()).find(Boolean) ?? "";
 
-// Makes links of images on the web: showing one would fetch it.
-export function withoutImages(body) {
-  const text = body.replace(/!(?=\[(?:[^[\]]|\[[^\]]*\])*\]\(\s*<?\s*(?:https?:)?\/\/)/gi, "");
-  const named = /^[\s>]*\[[^\]]+\]:\s*<?\s*(?:https?:)?\/\//im.test(text); // "[name]: https://…"
-  return named ? text.replace(/!(?=\[)/g, "") : text;
-}
+// Takes every image apart into "!" and a link, since showing one may fetch it.
+// Only the two characters that start one matter, not where it leads: whoever
+// reads the address may disagree with the app about it. The space keeps code
+// such as `vec! [1, 2]` right.
+export const withoutImages = (body) => body.replace(/!(?=\[)/g, "! ");

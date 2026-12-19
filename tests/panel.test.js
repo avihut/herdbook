@@ -205,9 +205,7 @@ test("words", () => {
   assert.equal(past("Finish “Make it”"), "Finished “Make it”");
 });
 
-test("a text loads nothing from the web", () => {
-  const out = (s) => withoutImages(s);
-  assert.equal(out("See ![a [b] c](https://x.y/z.png) and ![d](<//x.y>)"), "See [a [b] c](https://x.y/z.png) and [d](<//x.y>)");
-  assert.equal(out("![a][b]\n\n[b]: HTTP://x.y/z.png"), "[a][b]\n\n[b]: HTTP://x.y/z.png");
-  assert.equal(out("![a](notes/a.png) `vec![1, 2]` [link](https://x.y)"), "![a](notes/a.png) `vec![1, 2]` [link](https://x.y)");
+test("a text loads no images", () => {
+  for (const s of ["![a](https://x.y/z.png)", "!![a](https://x.y)", "a![b [c] d](<//x.y>)", "![a][b]\n\n- [b]: https://x.y", "![a\\]](https&#58;//x.y)", "![[a]](h\\ttp://x.y)", "!\\![a](b)"]) assert.doesNotMatch(withoutImages(s), /!\[/, s);
+  assert.equal(withoutImages("See ![it](https://x.y), [this](https://x.y) & `vec![1]`!"), "See ! [it](https://x.y), [this](https://x.y) & `vec! [1]`!");
 });
