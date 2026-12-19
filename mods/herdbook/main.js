@@ -80,8 +80,23 @@ export default class Herdbook extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "focus") this.list.focus();
+        if (command === "hide") this.hide(cx);
         cx.notify();
       }
+    });
+  }
+
+  // Closes the pane the panel is in, once everything typed so far is saved. If
+  // that fails the pane stays, to say so.
+  hide(cx) {
+    const tab = focused()?.tab;
+    const pane = panes().find((p) => p.mod === "herdbook" && p.tab === tab)?.pane;
+    if (!pane) return;
+    const { note } = this;
+    this.commit(cx, false);
+    if (this.writing) this.list.focus(); // or a pane that stays would have its keys in a field that is gone
+    this.queue(cx, async () => {
+      if (this.note === note || !this.note?.bad) run("pane.close", { pane });
     });
   }
 

@@ -25,7 +25,7 @@ It needs the Herdr desktop app and [mise](https://mise.jdx.dev). In a clone of t
 mise run panel:install   # builds the command, and puts the panel in the app
 ```
 
-Then run "Show or hide tasks" from Herdr's command palette. For a key, bind it to `mod.open:herdbook-toggle` in `~/.config/herdr-app/keys.json`. In the panel, `?` lists every key. `mise run panel:remove` takes it out again, and your tasks stay.
+Then run "Show or hide tasks" from Herdr's command palette. For a key, bind it to `mod.open:herdbook-toggle` in `~/.config/herdr-app/keys.json`. A button in a mod of your own can run the same command, and `herdbook.hide` closes the panel once what is being typed is saved. In the panel, `?` lists every key. `mise run panel:remove` takes it out again, and your tasks stay.
 
 ## The command
 

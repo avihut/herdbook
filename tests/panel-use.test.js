@@ -65,7 +65,7 @@ before(() => {
 beforeEach(async () => {
   for (const s of fresh()) for (const t of s.tasks) cli("remove", t.id);
   host.spaces.forEach((s) => (s.active = s.id === "s2"));
-  Object.assign(host, { slow: 0, missing: false, calls: [] });
+  Object.assign(host, { slow: 0, missing: false, calls: [], ran: [], panes: [], waiting: [] });
   localStorage.setItem("scope", '"space"');
   panel = new Panel();
   panel.init(null, cx);
@@ -329,6 +329,28 @@ test("the key that hides the panel knows where the keyboard is and was", async (
   handle().focus(); // somewhere else in the app
   await settle();
   assert.equal(host.shared["herdbook.keyboard"], false);
+});
+
+test("hiding the panel saves what is being typed first", async () => {
+  host.panes = [{ pane: "p8", tab: "b2", mod: "herdbook" }, { pane: "p9", tab: "b1", mod: "herdbook" }];
+  const hide = async () => { host.waiting.splice(0).forEach((go) => go("hide")); await new Promise((go) => setTimeout(go, 5)); };
+  const closed = () => host.ran.filter(([name]) => name === "pane.close").map(([, args]) => args.pane);
+  await press("enter");
+  panel.field.type("Half typed");
+  host.slow = 40;
+  await hide();
+  assert.deepEqual(closed(), [], "still saving");
+  await settle();
+  assert.equal(picture(), "Half typed*");
+  assert.deepEqual(closed(), ["p9"]);
+
+  host.ran = [];
+  await press("enter");
+  panel.field.type("Refused");
+  host.missing = true;
+  await hide();
+  await settle();
+  assert.deepEqual(closed(), [], "it stays, to say what went wrong");
 });
 
 test("a long list draws again when its scrollbar is dragged", async () => {

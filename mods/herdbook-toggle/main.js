@@ -33,7 +33,7 @@ export default class Toggle extends View {
       if (!pane) {
         setShared("herdbook.fit", here.tab); // a split takes half the tab: the new pane narrows itself
         run("pane.split", { direction: "right", mod: "herdbook" });
-      } else if (here.pane === pane.pane) run("pane.close", { pane: pane.pane });
+      } else if (here.pane === pane.pane) run("herdbook.hide");
       else { run("pane.focus", { pane: pane.pane }); focus(); }
     }
     closeOverlay(overlay);
