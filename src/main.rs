@@ -129,9 +129,11 @@ fn main() -> ExitCode {
     let json = cli.json;
     let done = match run(cli) {
         Ok(text) => {
-            let text = if json { text } else { plain(&text) };
             // `herdbook list | head` closes the pipe on us. That is no failure.
-            match std::io::stdout().lock().write_all(text.as_bytes()) {
+            match std::io::stdout()
+                .lock()
+                .write_all(safe(&text, json).as_bytes())
+            {
                 Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.into()),
                 _ => Ok(()),
             }
@@ -141,22 +143,32 @@ fn main() -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if json => {
-            println!("{}", json!({ "error": e.to_string() }));
+            println!(
+                "{}",
+                safe(&json!({ "error": e.to_string() }).to_string(), json)
+            );
             ExitCode::FAILURE
         }
         Err(e) => {
-            eprintln!("herdbook: {}", plain(&e.to_string()));
+            eprintln!("herdbook: {}", safe(&e.to_string(), json));
             ExitCode::FAILURE
         }
     }
 }
 
 /// Tasks can carry text from anywhere. None of it may steer the terminal.
-fn plain(text: &str) -> String {
-    let safe = |c: char| !c.is_control() || matches!(c, '\n' | '\t');
-    text.chars()
-        .map(|c| if safe(c) { c } else { '\u{fffd}' })
-        .collect()
+fn safe(text: &str, json: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' | '\t' => out.push(c),
+            // Only ever inside a string, where the escape means the same.
+            c if c.is_control() && json => out += &format!("\\u{:04x}", u32::from(c)),
+            c if c.is_control() => out.push('\u{fffd}'),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 struct Context {

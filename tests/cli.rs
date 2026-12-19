@@ -128,7 +128,7 @@ fn text_from_anywhere_cannot_steer_the_terminal() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"one\r\x1b[2Ktwo\n\tthree")
+        .write_all("one\r\u{1b}[2Ktwo\n\tthree\u{9b}\u{7f}".as_bytes())
         .unwrap();
     assert!(child.wait().unwrap().success());
     let seen = [list(&dir), ok(&dir, &["show", &id]), ok(&dir, &["history"])].concat();
@@ -144,6 +144,14 @@ fn text_from_anywhere_cannot_steer_the_terminal() {
         "nobody can add a line that isn't a task"
     );
     assert!(seen.contains("two\n\tthree"));
+
+    let json = ok(&dir, &["--json", "show", &id]);
+    assert!(!json.trim_end().chars().any(char::is_control), "{json:?}");
+    let task: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        task["body"], "one\r\u{1b}[2Ktwo\n\tthree\u{9b}\u{7f}",
+        "JSON loses nothing"
+    );
 }
 
 #[test]
