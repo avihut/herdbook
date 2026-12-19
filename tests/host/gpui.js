@@ -30,11 +30,18 @@ export const ScrollHandle = { new: () => ({ scroll_to_item() {}, offset: () => (
 
 export const focus = { now: null };
 const focusable = (more) => {
-  const self = { ...more, handlers: {}, is_focused: () => focus.now === self,
-    focus() { const was = focus.now; focus.now = self; if (was && was !== self) was.handlers?.blur?.({}, focus.cx); } };
+  const self = { ...more, handlers: {},
+    focus() {
+      const was = focus.now;
+      focus.now = self;
+      if (was === self) return;
+      was?.handlers.blur?.({}, focus.cx);
+      self.handlers.focus?.({}, focus.cx);
+    } };
   return self;
 };
-export const handle = () => focusable({});
+// Only a handle can be asked whether it has the keyboard. A text field can't.
+export const handle = () => { const self = focusable({}); self.is_focused = () => focus.now === self; return self; };
 const state = { new: () => {
   let value = "";
   const self = focusable({

@@ -7,14 +7,13 @@
 // What `herdbook spaces --sync` takes. Herdr keeps which space is inside which
 // per machine, by ids without the machine's name.
 export function herdrSpaces(live, hierarchy) {
-  const ids = new Set(live.map((s) => s.id));
   return live.map((s) => {
     const machine = s.machine ?? "";
     const prefix = machine ? `${machine}/` : "";
     const parents = hierarchy?.[machine]?.parents ?? {};
     const above = (id) => {
       const up = parents[id.slice(prefix.length)];
-      return up && ids.has(prefix + up) ? prefix + up : "";
+      return up ? prefix + up : ""; // even a closed one: its tasks stay in the project
     };
     const parent = above(s.id);
     const seen = new Set([s.id]);
@@ -336,3 +335,10 @@ export const initial = (who) => ([...(who === "you" ? "Y" : who.split("/").pop()
 // The first line of a text, without its Markdown marks.
 export const firstLine = (body) =>
   (body ?? "").split("\n").map((l) => l.replace(/^[\s#>*+-]+|[*_`]+/g, "").trim()).find(Boolean) ?? "";
+
+// Makes links of images on the web: showing one would fetch it.
+export function withoutImages(body) {
+  const text = body.replace(/!(?=\[(?:[^[\]]|\[[^\]]*\])*\]\(\s*<?\s*(?:https?:)?\/\/)/gi, "");
+  const named = /^[\s>]*\[[^\]]+\]:\s*<?\s*(?:https?:)?\/\//im.test(text); // "[name]: https://…"
+  return named ? text.replace(/!(?=\[)/g, "") : text;
+}

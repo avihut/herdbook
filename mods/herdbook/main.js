@@ -6,7 +6,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, panes, run, setShared, settings, shared, spaces, theme, watchFolder } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, ago, closedSpaces, find, firstLine, guess, herdrSpaces, initial, inView, keyMove, landing, left, moveArgs, nearest, nestDraft, past, progress, project, putTask, rowsOf, travel, visit, withDraft } from "./lib.js";
+import { addArgs, ago, closedSpaces, find, firstLine, guess, herdrSpaces, initial, inView, keyMove, landing, left, moveArgs, nearest, nestDraft, past, progress, project, putTask, rowsOf, travel, visit, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 const STEP = 22; // how far each level moves in
@@ -71,7 +71,10 @@ export default class Herdbook extends View {
     this.field.set_auto_grow(1, 12);
     this.field.on("change", (_e, cx) => this.typed(cx));
     this.field.on("submit", (_e, cx) => this.commit(cx, true));
-    this.field.on("blur", (_e, cx) => this.commit(cx, false));
+    this.field.on("focus", (_e, cx) => this.inField(cx, true));
+    this.field.on("blur", (_e, cx) => { this.inField(cx, false); this.commit(cx, false); });
+    this.query.on("focus", (_e, cx) => this.inField(cx, true));
+    this.query.on("blur", (_e, cx) => this.inField(cx, false));
     if (checking()) return;
     cx.spawn(async (cx) => {
       for (;;) {
@@ -87,9 +90,23 @@ export default class Herdbook extends View {
   // Called by render alone: Herdr draws only what is on screen, so a hidden
   // panel reads nothing. What it starts may not call cx.notify() before its
   // first await.
+  // A text field can't be asked whether it has the keyboard, it only says when.
+  inField(cx, on) { this.writing = on; cx.notify(); }
+
   tick(cx) {
     const f = focused();
     if (f?.terminal) this.terminal = f.terminal;
+    // For the key that shows and hides the panel. Setting it draws every mod
+    // again, so only when it changes, and not while drawing.
+    const typing = Boolean(this.writing) || this.list.is_focused();
+    if (typing !== this.typing) {
+      this.typing = typing;
+      cx.spawn(async () => {
+        await null;
+        if (typing && this.terminal) setShared("herdbook.terminal", this.terminal);
+        setShared("herdbook.keyboard", typing);
+      });
+    }
     const live = spaces();
     const sync = JSON.stringify(herdrSpaces(live, shared("space-hierarchy")));
     if (live.length && sync !== this.synced && !this.error) this.read(cx, sync);
@@ -753,11 +770,17 @@ export default class Herdbook extends View {
       .tooltip(who === "you" ? "You" : who).child(initial(who));
   }
 
-  checkbox(task, t, { gone, busy } = {}) {
+  // The field keeps 10 px free on its right. Without them a title would wrap
+  // elsewhere as soon as it is edited.
+  input() {
+    return div().min_w(0).mr(-10).child(Textarea.new(this.field).w_full().text_size(13).line_height("18px"));
+  }
+
+  checkbox(task, t, { busy } = {}) {
     if (busy) return icon("spinner", 14, t.muted).spin(900);
     const done = task.status === "done";
     const doing = task.status === "doing";
-    const border = doing ? t.working : done ? t.border : gone ? t.border : t.dim;
+    const border = doing ? t.working : done ? t.border : t.dim;
     return div().size(14).flex_none().relative().overflow_hidden().flex().items_center().justify_center().rounded(4).border_1().border_color(border).when(done, (el) => el.bg(t.selected))
       .when(doing, (el) => el.child(div().absolute().left(0).right(0).bottom(0).h(6).bg(t.working)))
       .when(done, (el) => el.child(icon("check", 10, t.muted)));
@@ -782,6 +805,7 @@ export default class Herdbook extends View {
         .children(!this.spaces && !this.error ? [this.bar(120, t, 11)] : [
           ...(up ? [crumb(up), div().flex_none().text_color(t.muted).child("/")] : []),
           div().min_w(0).pl(up ? 4 : 0).truncate().font_semibold().child(open ? "Task" : name ?? "Tasks"),
+          ...(scope === "space" && !open && this.closed().has(space) ? [div().flex_none().pl(7).text_size(11.5).text_color(t.muted).child("closed")] : []),
         ]))
       .child(this.iconButton("filter", "search", "Filter", t, () => (this.finding ? this.unfilter() : this.filter()), { on: this.finding }));
   }
@@ -815,7 +839,7 @@ export default class Herdbook extends View {
     if (this.edit) return strip(hint("↩", this.edit.id ? "save" : "next"), hint("⇥", "nest"), hint("esc", "cancel"));
     if (this.list.is_focused()) return strip(hint("↩", "new"), hint("space", "done"), hint("⇥", "nest"), hint("⌥↑↓", "move"), hint("?", "keys"));
     const key = keys().find((k) => String(k.action).includes("herdbook-toggle"))?.keys;
-    return strip(key ? hint(String(key).replace("cmd-", "⌘").replace("shift-", "⇧").replace("ctrl-", "⌃").replace("alt-", "⌥").toUpperCase(), "to type here") : "Click a task to use the keyboard");
+    return strip(key ? hint(String(key).replace("cmd-", "⌘").replace("shift-", "⇧").replace("ctrl-", "⌃").replace("alt-", "⌥").toUpperCase(), "to type here") : this.spaces && this.rows().length ? "Click a task to use the keyboard" : "");
   }
 
   // ---- rows
@@ -896,16 +920,16 @@ export default class Herdbook extends View {
       .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
       .child(this.surface(row, t).when(row.gone, (el) => el.opacity(0.55)).when(Boolean(moving?.has(id)), (el) => el.opacity(0.4))
         .child(div().id(`tick-${id}`).h(28).flex_none().flex().items_center().cursor_pointer().accessibility_label(done ? "Reopen" : "Finish").on_mouse_down("left", stop)
-          .on_click((_e, cx) => { this.place.task = id; this.list.focus(); this.finish(cx, id); cx.notify(); }).child(this.checkbox(task, t, { gone: row.gone, busy })))
+          .on_click((_e, cx) => { this.place.task = id; this.list.focus(); this.finish(cx, id); cx.notify(); }).child(this.checkbox(task, t, { busy })))
         .child(v_flex().flex_1().min_w(0).py(5)
-          .child(editing ? Textarea.new(this.field).w_full().text_size(13).line_height(18) : div().w_full().min_w(0).line_height(18).text_color(done ? t.dim : t.foreground).when(done, (el) => el.line_through()).child(task.title))
-          .when(Boolean(text), (el) => el.child(h_flex().id(`text-${id}`).min_w(0).gap(5).items_center().cursor_pointer().text_size(11.5).line_height(17).text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
+          .child(editing ? this.input() : div().w_full().min_w(0).line_height("18px").text_color(done ? t.dim : t.foreground).when(done, (el) => el.line_through()).child(task.title))
+          .when(Boolean(text), (el) => el.child(h_flex().id(`text-${id}`).min_w(0).gap(5).items_center().cursor_pointer().text_size(11.5).line_height("17px").text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
             .on_click((_e, cx) => { this.list.focus(); this.go(cx, { open: id, task: id }); }).child(icon("text", 11, t.muted)).child(div().flex_1().min_w(0).truncate().child(text)))))
         .child(h_flex().h(28).flex_none().gap(6).items_center()
           .when(task.importance !== "normal", (el) => el.child(icon(task.importance, 12, task.importance === "high" ? t.blocked : t.dim)))
           .when(Boolean(task.assignee), (el) => el.child(this.who(task.assignee, t)))
           .when(all > 0, (el) => el.child(this.pill(`${finished}/${all}`, t)))
-          .child(this.plus(`sub-${id}`, "New subtask", t, (cx) => this.draft(cx, { space: row.space, parent: id, after: null })))))
+          .child(row.gone ? div().size(18).flex_none() : this.plus(`sub-${id}`, "New subtask", t, (cx) => this.draft(cx, { space: row.space, parent: id, after: null })))))
       .when(to?.mode === "line" && to.after >= 0 && this.drawn[to.after]?.id === id, (el) => el.child(this.mark(to, t)))
       .when(to?.mode === "line" && to.after < 0 && this.drawn[0]?.id === id, (el) => el.child(this.mark(to, t, true)));
   }
@@ -913,7 +937,7 @@ export default class Herdbook extends View {
   // Always there, so it never changes how a title wraps. It only shows its sign
   // where the pointer is.
   plus(id, label, t, onClick) {
-    return div().id(id).size(18).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer().text_size(15).line_height(18).text_color(fade(t.muted, "55")).tooltip(label)
+    return div().id(id).size(18).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer().text_size(15).line_height("18px").text_color(fade(t.muted, "55")).tooltip(label)
       .hover((s) => s.bg(t.border).text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx)).child("+");
   }
 
@@ -940,7 +964,7 @@ export default class Herdbook extends View {
     return h_flex().id("draft").relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).children(this.lines(row, t))
       .child(h_flex().flex_1().min_w(0).min_h(30).items_start().pl(2).pr(4).gap(8).rounded(8).border_1().border_color(fade(t.accent, "99")).bg(fade(t.accent, "2e"))
         .child(div().h(28).flex_none().flex().items_center().child(this.checkbox({ status: "todo" }, t)))
-        .child(div().flex_1().min_w(0).py(5).child(Textarea.new(this.field).w_full().text_size(13).line_height(18))));
+        .child(div().flex_1().min_w(0).py(5).child(this.input())));
   }
 
   // ---- what is in the panel
@@ -952,7 +976,7 @@ export default class Herdbook extends View {
   }
 
   message(t, title, lines, button) {
-    return v_flex().flex_1().px(20).pt(28).gap(8).child(div().font_semibold().child(title)).children(lines.map((l) => (typeof l === "string" ? div().text_color(t.muted).line_height(19).child(l) : l)))
+    return v_flex().flex_1().px(20).pt(28).gap(8).child(div().font_semibold().child(title)).children(lines.map((l) => (typeof l === "string" ? div().text_color(t.muted).line_height("19px").child(l) : l)))
       .when(Boolean(button), (el) => el.child(h_flex().pt(6).child(Button.new("again").h(28).px(11).flex().flex_none().items_center().rounded(7).border_1().border_color(t.border).text_size(12).font_medium().cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { button[1](cx); cx.notify(); }).child(button[0]))));
   }
@@ -976,6 +1000,12 @@ export default class Herdbook extends View {
     return this.message(t, "No tasks yet", ["Agents in this space can add them too, with the herdbook command."], this.closed().has(space) ? null : ["New task", (cx) => this.draft(cx, { space, parent: null, after: null })]);
   }
 
+  // Agents write these, so nothing in them may load or open by itself.
+  markdown(task) {
+    return TextView.markdown(`body-${task.id}`, withoutImages(task.body)).raw_html(false).selectable(true)
+      .on_link_click((url, cx) => { if (/^https?:\/\//i.test(url)) cx.open_url(url); });
+  }
+
   // One task's text. Writing it comes with the pane beside the agent.
   reading(t) {
     const { task } = this.get(this.place.open);
@@ -986,10 +1016,10 @@ export default class Herdbook extends View {
       ...(task.assignee ? [`Assigned to ${task.assignee}`] : []),
     ];
     return v_flex().id("reading").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(8)
-      .child(h_flex().items_start().gap(9).child(div().h(21).flex_none().flex().items_center().child(this.checkbox(task, t))).child(div().flex_1().min_w(0).text_size(15).line_height(21).font_semibold().child(task.title)))
-      .child(div().text_size(12).line_height(17).text_color(t.muted).child(facts.join(" · ")))
-      .child(div().text_size(12).line_height(17).text_color(t.muted).child(`Added ${ago(task.created, now)} by ${task.created_by}${task.changed > task.created ? ` · changed ${ago(task.changed, now)}` : ""}`))
-      .child(div().pt(8).child(task.body ? TextView.markdown(`body-${task.id}`, task.body).selectable(true) : div().text_color(t.muted).child("No text yet.")));
+      .child(h_flex().items_start().gap(9).child(div().h(21).flex_none().flex().items_center().child(this.checkbox(task, t))).child(div().flex_1().min_w(0).text_size(15).line_height("21px").font_semibold().child(task.title)))
+      .child(div().text_size(12).line_height("17px").text_color(t.muted).child(facts.join(" · ")))
+      .child(div().text_size(12).line_height("17px").text_color(t.muted).child(`Added ${ago(task.created, now)} by ${task.created_by}${task.changed > task.created ? ` · changed ${ago(task.changed, now)}` : ""}`))
+      .child(div().pt(8).child(task.body ? this.markdown(task) : div().text_color(t.muted).child("No text yet.")));
   }
 
   sheet(t) {
@@ -1009,7 +1039,7 @@ export default class Herdbook extends View {
     const { at, id, moving } = this.drag;
     if (!at) return null;
     const room = Math.max(120, Math.min(280, at.width * 0.8));
-    return h_flex().absolute().left(Math.max(6, Math.min(at.x + 14, at.width - room - 6))).top(Math.min(at.y + 14, at.height - 34)).max_w(room).h(30).px(10).gap(8).items_center().rounded(8).border_1().border_color(t.input).bg(fade(t.popover, "d0")).shadow_lg()
+    return h_flex().absolute().left(Math.max(6, Math.min(at.x + 14, at.width - room - 6))).top(Math.min(at.y + 14, at.height - 34)).max_w(room).h(30).px(10).gap(8).items_center().rounded(8).border_1().border_color(t.input).bg(t.background).shadow_lg()
       .child(div().min_w(0).truncate().child(this.get(id).task.title)).when(moving.size > 1, (el) => el.child(this.pill(moving.size, t)));
   }
 
@@ -1026,7 +1056,9 @@ export default class Herdbook extends View {
     if (target >= 0) {
       if (target < range.from || target >= range.to) {
         const top = range.heights.slice(0, target).reduce((a, b) => a + b, 0);
-        range = this.view(rows, 300, Math.max(0, top - 200));
+        // It lands at the bottom when it is further down, and else at the top.
+        const height = this.scroll.viewport_size().height || 600;
+        range = this.view(rows, 120, Math.max(0, target >= range.to ? top + range.heights[target] - height : top));
       }
       this.scroll.scroll_to_item(target - range.from + 1);
     }
@@ -1065,7 +1097,9 @@ export default class Herdbook extends View {
       .child(this.tabs(t))
       .when(this.finding, (el) => el.child(h_flex().h(34).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).child(icon("search", 13, t.muted)).child(Input.new(this.query).flex_1().text_size(13))))
       .child(div().id("body").relative().flex().flex_col().flex_1().min_h(0)
-        .when(Boolean(this.drag), (el) => el.on_window_mouse_move((e, cx) => this.dragTo(e, cx)).on_window_mouse_up("left", (_e, cx) => this.drop(cx)))
+        // Dragging the scrollbar sends no event of its own.
+        .on_window_mouse_move((e, cx) => { if (this.drag) this.dragTo(e, cx); else if (e.pressed_button === "left") this.scrolled(cx); })
+        .on_window_mouse_up("left", (_e, cx) => { if (this.drag) this.drop(cx); else this.scrolled(cx); })
         .child(this.body(t))
         .when(Boolean(this.drag?.on && this.drag.at), (el) => el.child(this.ghost(t)))
         .when(Boolean(this.menu), (el) => el.child(this.sheet(t))))

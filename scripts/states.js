@@ -56,7 +56,7 @@ export const states = {
   "nothing found": (v) => { v.finding = true; v.query.set_value("zebra"); },
   "a new task": (v) => { v.edit = { draft: { space: "auth", parent: first.id, after: null } }; },
   "saving a new task": (v) => { v.edit = { draft: { space: "auth", parent: null, after: decision.id } }; v.slow = true; v.acting = new Set([decision.id]); },
-  "editing a title": (v) => { v.edit = { id: long.id }; },
+  "editing a title": (v) => { v.place.task = long.id; v.edit = { id: long.id }; v.field.set_value(long.title); },
   "finishing, slowly": (v) => { v.slow = true; v.acting = new Set([long.id]); },
   "a line to drop on": (v) => dragging(v, (rows) => ({ mode: "line", space: "auth", parent: first.id, before: null, depth: 1, after: rows.findIndex((r) => r.id === decision.id) - 1 })),
   "a task to drop into": (v) => dragging(v, (rows) => ({ mode: "into", space: "auth", parent: decision.id, before: null, row: rows.findIndex((r) => r.id === decision.id) })),

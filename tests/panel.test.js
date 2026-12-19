@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, closedSpaces, firstLine, find, guess, herdrSpaces, inView, keyMove, landing, left, moveArgs, nearest, nestDraft, ago, past, progress, project, rowsOf, travel, visit, withDraft } from "../mods/herdbook/lib.js";
+import { addArgs, closedSpaces, firstLine, find, guess, herdrSpaces, inView, keyMove, landing, left, moveArgs, nearest, nestDraft, ago, past, progress, project, rowsOf, travel, visit, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -28,7 +28,7 @@ function apply(spaces, args) {
 test("Herdr's spaces, with parents per machine and no loops", () => {
   const live = [{ id: "h1", name: "tide", machine: null }, { id: "h2", name: "auth", machine: null }, { id: "m/h1", name: "far", machine: "m" }, { id: "m/h2", name: "near", machine: "m" }];
   const parents = { "": { parents: { h2: "h1", h1: "gone" } }, m: { parents: { h1: "h2", h2: "h1" } } };
-  assert.deepEqual(herdrSpaces(live, parents).map((s) => s.parent), ["", "h1", "", ""]);
+  assert.deepEqual(herdrSpaces(live, parents).map((s) => s.parent), ["gone", "h1", "", ""]);
   assert.deepEqual(herdrSpaces(live, null).map((s) => s.parent), ["", "", "", ""]);
 });
 
@@ -203,4 +203,11 @@ test("words", () => {
   assert.equal(firstLine("\n## **Why** it fails\n\nmore"), "Why it fails");
   assert.equal(firstLine(null), "");
   assert.equal(past("Finish “Make it”"), "Finished “Make it”");
+});
+
+test("a text loads nothing from the web", () => {
+  const out = (s) => withoutImages(s);
+  assert.equal(out("See ![a [b] c](https://x.y/z.png) and ![d](<//x.y>)"), "See [a [b] c](https://x.y/z.png) and [d](<//x.y>)");
+  assert.equal(out("![a][b]\n\n[b]: HTTP://x.y/z.png"), "[a][b]\n\n[b]: HTTP://x.y/z.png");
+  assert.equal(out("![a](notes/a.png) `vec![1, 2]` [link](https://x.y)"), "![a](notes/a.png) `vec![1, 2]` [link](https://x.y)");
 });

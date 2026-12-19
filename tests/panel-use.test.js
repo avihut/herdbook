@@ -41,8 +41,9 @@ const drawn = (id) => {
   let found = null;
   const walk = (el) => { if (typeof el !== "object") return; if (el.id_ === id) found ??= el; el.kids.forEach(walk); };
   walk(panel.render(cx));
-  return found;
+  return (last = found);
 };
+let last; // what was drawn last, without drawing again
 async function click(id, event = {}) {
   const el = drawn(id);
   assert.ok(el?.on.on_click, `${id} can be clicked`);
@@ -305,6 +306,60 @@ test("a closed space stays, and takes nothing new", async () => {
   await press("space");
   assert.equal(picture("docs"), "xLeft over*");
   host.spaces = all;
+});
+
+test("a project keeps the tasks of its closed top space", async () => {
+  cli("--space", "s1", "add", "From the top");
+  cli("--space", "s2", "add", "Here");
+  const all = host.spaces;
+  host.spaces = all.filter((s) => s.id !== "s1");
+  await reread();
+  assert.match(words(), /^tide \/ auth This space 1 Project 2/);
+  await press(".");
+  assert.ok(id("From the top"));
+  host.spaces = all;
+});
+
+test("the key that hides the panel knows where the keyboard is and was", async () => {
+  await settle();
+  assert.equal(host.shared["herdbook.keyboard"], true);
+  assert.equal(host.shared["herdbook.terminal"], "t7");
+  await press("/");
+  assert.equal(host.shared["herdbook.keyboard"], true, "in a text field too");
+  handle().focus(); // somewhere else in the app
+  await settle();
+  assert.equal(host.shared["herdbook.keyboard"], false);
+});
+
+test("a long list draws again when its scrollbar is dragged", async () => {
+  for (let i = 0; i < 60; i++) panel.spaces.find((s) => s.herdr === "s2").tasks.push({ id: `n${i}`, title: `N ${i}`, body: null, status: "todo", assignee: null, importance: "normal", kids: [] });
+  panel.spaces = [...panel.spaces];
+  let drawn_ = 0;
+  const before = cx.notify;
+  cx.notify = () => drawn_++;
+  const move = (pressed_button) => drawn("body").on.on_window_mouse_move({ pressed_button, position: { x: 1, y: 1 }, bounds: { x: 0, y: 0, width: 360, height: 600 } }, cx);
+  move("left");
+  assert.equal(drawn_, 0, "nothing new in view");
+  drawn("body");
+  panel.scroll.offset = () => ({ x: 0, y: 1200 });
+  const { on } = last;
+  on.on_window_mouse_move({ pressed_button: undefined, position: { x: 1, y: 1 }, bounds: {} }, cx);
+  assert.equal(drawn_, 0, "a pointer passing by");
+  on.on_window_mouse_move({ pressed_button: "left", position: { x: 1, y: 1 }, bounds: {} }, cx);
+  assert.equal(drawn_, 1);
+  cx.notify = before;
+  // Jumping draws the view the row lands in, and little more.
+  const jump = (to, offset) => {
+    panel.scroll.offset = () => ({ x: 0, y: offset });
+    panel.heights.clear();
+    panel.select(to);
+    panel.render(cx);
+    return [panel.range.from, panel.range.to];
+  };
+  const [from, to] = jump("n55", 0);
+  assert.ok(from <= 56 - 20 && to > 55 && to - from < 34, `${from}–${to}`);
+  const [start, end] = jump("n5", 1200);
+  assert.ok(start <= 5 && end >= 5 + 20 && end - start < 34, `${start}–${end}`);
 });
 
 test("no command, then there is one", async () => {
