@@ -1,6 +1,6 @@
 // Stands in for the `herdr` module. Programs really run.
 import { execFile } from "node:child_process";
-export const host = { spaces: [], shared: {}, ran: [], calls: [], watchers: [], panes: [], waiting: [], slow: 0, missing: false };
+export const host = { spaces: [], shared: {}, ran: [], calls: [], watchers: [], panes: [], waiting: [], slow: 0, missing: false, full: false };
 const colors = new Proxy({}, { get: () => "#112233" });
 export const spaces = () => host.spaces;
 export const machines = () => [{ name: null, layout: "ready" }];
@@ -15,7 +15,7 @@ export const setShared = (key, value) => { host.shared[key] = value; };
 export const appHome = () => "/nowhere";
 export const checking = () => false;
 export const nextCommand = () => new Promise((go) => host.waiting.push(go));
-export const watchFolder = () => new Promise((go) => host.watchers.push(go));
+export const watchFolder = () => (host.full ? Promise.reject(new Error("too many watched folders")) : new Promise((go) => host.watchers.push(go)));
 export const run = (...args) => { host.ran.push(args); };
 export async function exec(command, args) {
   if (host.missing) throw new Error("No such file or directory (os error 2)");

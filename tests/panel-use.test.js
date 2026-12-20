@@ -1,6 +1,6 @@
 // Uses the panel as a person would, with the real command behind it and
 // stand-ins for Herdr. Needs a development build: mise run build.
-import { test, before, beforeEach } from "node:test";
+import { test, before, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { BIN, DIR } from "./host/use.js";
@@ -8,15 +8,37 @@ const { focus, handle } = await import("./host/gpui.js");
 const { host } = await import("./host/herdr.js");
 const { default: Panel } = await import("../mods/herdbook/main.js");
 
-const cx = {
-  notify() {}, stop_propagation() {}, focus_handle: handle,
-  spawn: (f) => { const p = Promise.resolve(f(cx)); p.catch((e) => { failed ??= e; }); return p; },
-  timer: {
-    after: (ms, f) => { const t = setTimeout(() => f(cx), ms); t.unref(); return { cancel: () => clearTimeout(t) }; },
-    every: (ms, f) => { const t = setInterval(() => f(cx), ms); t.unref(); return { cancel: () => clearInterval(t) }; },
-  },
-};
-focus.cx = cx;
+// Like Herdr's, a cx is good for the call it was made for, and a spawned one
+// until its function is through. Kept and used later, it throws.
+const drawing = { notify() {} };
+function context() {
+  let live = true;
+  const use = (f) => (...args) => {
+    if (!live) throw new TypeError("cx is no longer valid: it was captured during an earlier call and used later");
+    return f(...args);
+  };
+  const own = {
+    notify: use(() => drawing.notify()), stop_propagation: use(() => {}), focus_handle: use(handle),
+    spawn: use((f) => {
+      const inner = context();
+      const p = Promise.resolve(f(inner.cx));
+      p.catch((e) => { failed ??= e; }).finally(inner.end);
+      return p;
+    }),
+    timer: {
+      after: use((ms, f) => { const t = setTimeout(() => f(now()), ms); t.unref(); return { cancel: () => clearTimeout(t) }; }),
+      every: use((ms, f) => { const t = setInterval(() => f(now()), ms); t.unref(); return { cancel: () => clearInterval(t) }; }),
+    },
+  };
+  return { cx: own, end: () => { live = false; } };
+}
+// For one call: it ends before anything that call awaits goes on.
+function now() {
+  const { cx, end } = context();
+  queueMicrotask(end);
+  return cx;
+}
+Object.defineProperty(focus, "cx", { get: now });
 let failed;
 let panel;
 const cli = (...args) => execFileSync(BIN, ["--dir", DIR, "--json", "--as", "auth/builder", ...args], { encoding: "utf8" });
@@ -24,7 +46,7 @@ const cli = (...args) => execFileSync(BIN, ["--dir", DIR, "--json", "--as", "aut
 // Draws until nothing is running any more.
 async function settle() {
   for (let i = 0; i < 3; i++) {
-    panel.render(cx);
+    panel.render(now());
     while (panel.busy) await new Promise((go) => setTimeout(go, 2));
     await new Promise((go) => setImmediate(go));
   }
@@ -33,24 +55,24 @@ async function settle() {
 const KEYS = { "?": "shift-/" };
 async function press(...chords) {
   for (const k of chords) {
-    panel.key({ key: k, keystroke: KEYS[k] ?? k, key_char: KEYS[k] ? k : undefined, modifiers: {} }, cx);
+    panel.key({ key: k, keystroke: KEYS[k] ?? k, key_char: KEYS[k] ? k : undefined, modifiers: {} }, now());
     await settle();
   }
 }
 const drawn = (id) => {
   let found = null;
   const walk = (el) => { if (typeof el !== "object") return; if (el.id_ === id) found ??= el; el.kids.forEach(walk); };
-  walk(panel.render(cx));
+  walk(panel.render(now()));
   return (last = found);
 };
 let last; // what was drawn last, without drawing again
 async function click(id, event = {}) {
   const el = drawn(id);
   assert.ok(el?.on.on_click, `${id} can be clicked`);
-  el.on.on_click({ click_count: 1, modifiers: {}, ...event }, cx);
+  el.on.on_click({ click_count: 1, modifiers: {}, ...event }, now());
   await settle();
 }
-const words = () => { let out = ""; const walk = (el) => (typeof el === "object" ? el.kids.forEach(walk) : (out += `${el} `)); walk(panel.render(cx)); return out; };
+const words = () => { let out = ""; const walk = (el) => (typeof el === "object" ? el.kids.forEach(walk) : (out += `${el} `)); walk(panel.render(now())); return out; };
 // The list as text: "a (b (c)) d*" where * is the selected one.
 const picture = (scope = "auth") => {
   const draw = (tasks) => tasks.map((t) => `${t.status === "done" ? "x" : t.status === "doing" ? "/" : ""}${t.title}${t.id === panel.place.task ? "*" : ""}${t.kids.length ? ` (${draw(t.kids)})` : ""}`).join(" ");
@@ -65,10 +87,10 @@ before(() => {
 beforeEach(async () => {
   for (const s of fresh()) for (const t of s.tasks) cli("remove", t.id);
   host.spaces.forEach((s) => (s.active = s.id === "s2"));
-  Object.assign(host, { slow: 0, missing: false, calls: [], ran: [], panes: [], waiting: [] });
+  Object.assign(host, { slow: 0, missing: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [] });
   localStorage.setItem("scope", '"space"');
   panel = new Panel();
-  panel.init(null, cx);
+  panel.init(null, now());
   panel.list.focus();
   await settle();
 });
@@ -108,7 +130,7 @@ test("a new task can be worked on before it is saved", async () => {
   host.slow = 100;
   await press("enter");
   panel.field.type("One\nTwo\n");
-  for (const keystroke of ["escape", "tab", "p", "space"]) panel.key({ keystroke, modifiers: {} }, cx);
+  for (const keystroke of ["escape", "tab", "p", "space"]) panel.key({ keystroke, modifiers: {} }, now());
   await settle();
   assert.equal(picture(), "One (xTwo*)");
   assert.equal(panel.at().task.importance, "high");
@@ -176,6 +198,70 @@ test("an agent's change shows up and moves nothing", async () => {
   assert.equal(picture(), "Mine Half a title* From the agent");
 });
 
+// A change while the panel only waits: it is drawn when it asks to be, as in Herdr.
+async function until(text, ms = 2000) {
+  const end = Date.now() + ms;
+  let wanted = true;
+  const before = drawing.notify;
+  drawing.notify = () => { wanted = true; };
+  try {
+    while (Date.now() < end) {
+      if (wanted) { wanted = false; if (text.test(words())) return true; }
+      await new Promise((go) => setTimeout(go, 5));
+    }
+    return false;
+  } finally { drawing.notify = before; }
+}
+const heard = () => host.watchers.splice(0).forEach((go) => go([`${DIR}/herdbook.db`]));
+
+test("what another terminal adds shows up, however often and whenever", async () => {
+  assert.equal(host.watchers.length, 1, "it listens once it has read the list");
+  for (let i = 0; i < 12; i++) { cli("--space", "s2", "add", `From outside ${i}`); if (i % 3 === 0) heard(); }
+  heard();
+  assert.ok(await until(/From outside 11/));
+  assert.equal(panel.rows().length, 12);
+  cli("--space", "s2", "add", "Later");
+  heard();
+  assert.ok(await until(/Later/), "and it goes on listening");
+});
+
+test("what is written while the panel starts to listen isn't missed", async () => {
+  panel = new Panel();
+  panel.init(null, now());
+  const listen = host.watchers.push;
+  host.watchers.length = 0;
+  host.watchers.push = (go) => { host.watchers.push = listen; cli("--space", "s2", "add", "In between"); return host.watchers.push(go); };
+  assert.ok(await until(/In between/));
+});
+
+test("a watch that ends or is refused loses nothing", async () => {
+  cli("--space", "s2", "add", "While it ended");
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_000 }); // it had been listening for a minute
+  host.watchers.splice(0).forEach((go) => go([]));
+  await new Promise((go) => setImmediate(go));
+  mock.timers.reset();
+  assert.ok(await until(/While it ended/, 1000), "read again at once");
+
+  host.full = true;
+  heard();
+  await new Promise((go) => setTimeout(go, 50));
+  cli("--space", "s2", "add", "While there was no room");
+  assert.ok(await until(/While there was no room/, 4000), "and every few seconds while there is no room");
+});
+
+test("a list that can't be read any more says so, and is tried again", async () => {
+  cli("--space", "s2", "add", "Before");
+  heard();
+  assert.ok(await until(/Before/));
+  host.missing = true;
+  heard();
+  assert.ok(await until(/can't be read/), "the old list doesn't pass for a current one");
+  assert.match(words(), /Before/, "and stays");
+  host.missing = false;
+  cli("--space", "s2", "add", "After");
+  assert.ok(await until(/After/, 5000));
+});
+
 test("scopes, following the space, and back and forward", async () => {
   cli("--space", "s1", "add", "Top");
   cli("--space", "s2", "add", "Here");
@@ -223,14 +309,14 @@ test("dragging", async () => {
   await reread();
   const bounds = { x: 100, y: 50, width: 360, height: 600 };
   const drag = async (what, over, part, x) => {
-    drawn(`task-${id(what)}`).on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, cx);
-    const move = () => drawn("body").on.on_window_mouse_move({ pressed_button: "left", position: { x: 100 + x, y: 90 }, bounds }, cx);
+    drawn(`task-${id(what)}`).on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, now());
+    const move = () => drawn("body").on.on_window_mouse_move({ pressed_button: "left", position: { x: 100 + x, y: 90 }, bounds }, now());
     move();
     const row = drawn(`task-${id(over)}`) ?? drawn(`space-${id(over)}`);
-    row.on.on_mouse_move({ local_position: { x, y: 30 * part }, bounds: { ...bounds, height: 30 } }, cx);
+    row.on.on_mouse_move({ local_position: { x, y: 30 * part }, bounds: { ...bounds, height: 30 } }, now());
     move();
     assert.ok(drawn("body"), "drawn while dragging");
-    drawn("body").on["on_window_mouse_up:left"]({}, cx);
+    drawn("body").on["on_window_mouse_up:left"]({}, now());
     await settle();
   };
   await drag("C", "A", 0.5, 50);
@@ -245,8 +331,8 @@ test("dragging", async () => {
   await drag("A", "docs", 0.9, 50);
   assert.equal(picture("docs"), "A* (C (B)) D");
   // A click without moving drags nothing.
-  drawn(`task-${id("A")}`).on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, cx);
-  drawn("body").on["on_window_mouse_up:left"]({}, cx);
+  drawn(`task-${id("A")}`).on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, now());
+  drawn("body").on["on_window_mouse_up:left"]({}, now());
   assert.equal(panel.drag, null);
 });
 
@@ -357,25 +443,25 @@ test("a long list draws again when its scrollbar is dragged", async () => {
   for (let i = 0; i < 60; i++) panel.spaces.find((s) => s.herdr === "s2").tasks.push({ id: `n${i}`, title: `N ${i}`, body: null, status: "todo", assignee: null, importance: "normal", kids: [] });
   panel.spaces = [...panel.spaces];
   let drawn_ = 0;
-  const before = cx.notify;
-  cx.notify = () => drawn_++;
-  const move = (pressed_button) => drawn("body").on.on_window_mouse_move({ pressed_button, position: { x: 1, y: 1 }, bounds: { x: 0, y: 0, width: 360, height: 600 } }, cx);
+  const before = drawing.notify;
+  drawing.notify = () => drawn_++;
+  const move = (pressed_button) => drawn("body").on.on_window_mouse_move({ pressed_button, position: { x: 1, y: 1 }, bounds: { x: 0, y: 0, width: 360, height: 600 } }, now());
   move("left");
   assert.equal(drawn_, 0, "nothing new in view");
   drawn("body");
   panel.scroll.offset = () => ({ x: 0, y: 1200 });
   const { on } = last;
-  on.on_window_mouse_move({ pressed_button: undefined, position: { x: 1, y: 1 }, bounds: {} }, cx);
+  on.on_window_mouse_move({ pressed_button: undefined, position: { x: 1, y: 1 }, bounds: {} }, now());
   assert.equal(drawn_, 0, "a pointer passing by");
-  on.on_window_mouse_move({ pressed_button: "left", position: { x: 1, y: 1 }, bounds: {} }, cx);
+  on.on_window_mouse_move({ pressed_button: "left", position: { x: 1, y: 1 }, bounds: {} }, now());
   assert.equal(drawn_, 1);
-  cx.notify = before;
+  drawing.notify = before;
   // Jumping draws the view the row lands in, and little more.
   const jump = (to, offset) => {
     panel.scroll.offset = () => ({ x: 0, y: offset });
     panel.heights.clear();
     panel.select(to);
-    panel.render(cx);
+    panel.render(now());
     return [panel.range.from, panel.range.to];
   };
   const [from, to] = jump("n55", 0);
@@ -387,7 +473,7 @@ test("a long list draws again when its scrollbar is dragged", async () => {
 test("no command, then there is one", async () => {
   host.missing = true;
   panel = new Panel();
-  panel.init(null, cx);
+  panel.init(null, now());
   await settle();
   assert.match(words(), /isn't installed/);
   host.missing = false;

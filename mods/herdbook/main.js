@@ -13,6 +13,7 @@ const STEP = 22; // how far each level moves in
 const LEAD = 20; // room for the arrow of the first level
 const WIDTH = 368; // what a pane of its own needs
 const SLOW = 200; // ms: what takes longer shows that it is going on
+const RETRY = 3000; // ms: until what failed is tried again
 const RUN = 10_000; // ms: changes with shorter pauses than this are undone together
 const gutter = (depth) => LEAD + depth * STEP; // where a row's own surface starts
 const center = (depth) => gutter(depth) + 10; // the middle of its checkbox
@@ -140,7 +141,7 @@ export default class Herdbook extends View {
   read(cx, sync) {
     if (sync) this.synced = sync;
     this.stale = false;
-    this.queue(cx, async () => {
+    this.queue(cx, async (cx) => {
       try {
         if (sync) await this.call(["spaces", "--sync", sync]);
         this.take((await this.call(["list", "--all"])).spaces);
@@ -148,21 +149,37 @@ export default class Herdbook extends View {
         this.watch(cx);
       } catch (e) {
         this.error = e;
+        if (!this.spaces) return; // the panel shows what went wrong, and "Try again"
+        // An old list that looks like a current one is worse than a message.
+        this.tell(cx, `The list can't be read: ${e.message}`, { bad: true });
+        cx.timer.after(RETRY, (cx) => {
+          if (this.error !== e) return;
+          this.error = this.synced = null;
+          this.stale = true;
+          cx.notify();
+        });
       }
     });
   }
 
+  // Hears of what other programs change. The list is read after each change, and
+  // whenever one could have been missed: at the start, and when a watch was
+  // refused (Herdr allows 64 folders at once) or ended without one.
   watch(cx) {
     if (this.watching) return;
     this.watching = true;
     const folder = DIR ?? `${appHome()}/memory`;
     cx.spawn(async (cx) => {
-      for (;;) {
-        const paths = await watchFolder(folder).catch(() => []);
-        if (paths.some((p) => p === folder || /\/herdbook\.db/.test(p))) {
+      for (let read = true; ; ) {
+        const since = Date.now();
+        const heard = watchFolder(folder).catch(() => []); // first, so nothing falls between this and reading
+        if (read) {
           this.stale = true;
           cx.notify();
-        } else if (!paths.length) await new Promise((go) => cx.timer.after(5000, go));
+        }
+        const paths = await heard;
+        read = !paths.length || paths.some((p) => p === folder || /\/herdbook\.db/.test(p));
+        if (!paths.length && Date.now() - since < RETRY) await new Promise((go) => cx.timer.after(RETRY, go));
       }
     });
   }

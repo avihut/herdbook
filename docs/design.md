@@ -35,7 +35,7 @@ The database must not sit in a synced folder such as iCloud.
 
 These are the middle of 25 runs, measured while the machine was busy with other builds. They are on the high side and due to be repeated. The command loads every task for each action, which is simple and fast enough up to some 5,000. Beyond that, it should load only the project in use.
 
-Called by a mod inside Herdr, an action on a short list takes 20 ms, and the panel hears of another program's change after about 100 ms.
+Called by a mod inside Herdr, an action on a short list takes 20 ms, and the panel shows another program's change after 0.1 to 0.2 seconds. It listens to the list's folder and reads the list again whenever it could have missed something: when it starts to listen, and when Herdr ends or refuses the watch (it allows 64 folders at once). While there is no room it reads every three seconds.
 
 ## Tasks
 
