@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Herdbook mock</title>
-<meta name="claude:search" content="A clickable mock of a nested task list inside a terminal workspace app. Switch between three forms (side panel, overlay, in the sidebar), drag tasks to reorder or nest them, and drive everything from the keyboard. Dark, dense desktop look; works like an outliner.">
+<meta name="claude:search" content="A clickable mock of a nested task list inside a terminal workspace app. Switch between three forms (side panel, overlay, in the sidebar), drag tasks to reorder or nest them, and drive everything from the keyboard. Also shows a project’s plan as a tab, decisions an agent needs answered, and the whole list as editable text. Dark, dense desktop look; works like an outliner.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap">
@@ -83,9 +83,12 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-
 #grip{position:absolute;left:0;top:0;bottom:0;width:6px;cursor:col-resize;z-index:3}
 .bh{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px 0 14px;border-bottom:1px solid var(--border)}
 .bh h2{font-size:13px;font-weight:600;margin:0;flex:1;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden}
-.scope{display:flex;border:1px solid var(--border2);border-radius:7px;padding:1px;flex:none}
-.scope button{padding:2px 8px;border-radius:5px;color:var(--muted);font-size:12px}
-.scope button[aria-pressed=true]{background:var(--sel);color:var(--fg)}
+.bh.top{height:40px;gap:2px;border-bottom:0}.bh .up{color:var(--muted);font-weight:500;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;border-radius:5px}.bh .up:hover{color:var(--fg)}.top .pill-new{padding:0 6px}.top .pill-new span{display:none}.bh .up{flex-shrink:3!important}.bh .sl{font-style:normal;font-weight:400;color:var(--dim);margin:0 -2px}.ttl{overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
+.ib:disabled{opacity:.35;pointer-events:none}
+.scope{display:flex;gap:2px;align-items:center;height:34px;flex:none;padding:0 8px 4px;border-bottom:1px solid var(--border);overflow:hidden}
+.scope button{display:flex;align-items:center;gap:6px;height:26px;padding:0 6px 0 9px;border-radius:6px;color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap;flex:none}.scope button:hover{background:var(--hover)}
+.scope .nw{display:none}.scope small{min-width:17px;padding:0 5px;border-radius:8px;background:var(--sel);font-size:10.5px;line-height:16px;text-align:center;font-variant-numeric:tabular-nums}
+.scope button[aria-pressed=true]{background:var(--sel);color:var(--fg)}.scope button[aria-pressed=true] small{background:var(--border2)}
 .ib{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--muted);flex:none}
 .ib:hover{background:var(--hover);color:var(--fg)}.ib[aria-pressed=true]{background:var(--sel);color:var(--fg)}
 .find{display:flex;align-items:center;gap:8px;padding:0 14px;height:34px;border-bottom:1px solid var(--border);color:var(--muted);flex:none}
@@ -204,7 +207,7 @@ body.dragging .row:not(.cur,.into,.here):hover .pill{background:none}
 .opts{display:grid;gap:8px;margin:18px 0 14px}.doc .opts.pics{max-width:none;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
 .opt{border:1px solid var(--border2);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}.opt.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--bg))}
 .opt button{display:block}.opt .pick{display:flex;gap:10px;padding:10px 12px;flex:1;align-items:flex-start;width:100%}.opt .pick:hover:not(:disabled){background:var(--hover)}.opt.on .pick:hover{background:none}
-.pick kbd,.cmp kbd{width:18px;height:18px;border-radius:5px;background:var(--sel);color:var(--muted);display:inline-grid;place-items:center;font-size:11px;line-height:1;flex:none;margin-top:1px}.on kbd{background:var(--accent)!important;color:#fff!important}
+.pick kbd,.cmp kbd{width:18px;height:18px;border-radius:5px;background:var(--sel);color:var(--muted);display:inline-grid;place-items:center;font-size:11px;line-height:1;flex:none;margin-top:1px}.pick.on kbd{background:var(--accent)!important;color:#fff!important}
 .pick b{font-weight:600}.pick em{font-style:normal;font-size:11.5px;color:var(--accent-ink);margin-left:8px;white-space:nowrap}.pick small{display:block;font-size:12.5px;line-height:1.45;color:var(--muted)}
 .shot{width:100%;height:auto;stroke:none}.zoom{cursor:zoom-in}
 .note span{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}.note input{width:100%;height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--border2);background:var(--bg);color:var(--fg);font:inherit}
@@ -220,7 +223,7 @@ body.dragging .row:not(.cur,.into,.here):hover .pill{background:none}
 .pri{flex:none}.pri.hi{color:var(--hi)}.pri.lo{color:var(--dim)}.pri.from{opacity:.5}
 .doing .box{border-color:var(--working);background:linear-gradient(to top,var(--working) 46%,transparent 46%)}.doing .box:hover{border-color:var(--fg)}
 .grp svg{color:var(--dim);align-self:center}button.grp{width:100%}button.grp:hover svg{color:var(--fg)}
-.grp{display:flex;align-items:baseline;gap:8px;padding:12px 10px 6px 11px}.gbox:first-of-type .grp{padding-top:6px}.grp b{font-weight:600}.grp small{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.grp{display:flex;align-items:baseline;gap:8px;padding:12px 10px 6px 11px}.gbox:first-of-type .grp,.col.gbox .grp{padding-top:6px}.grp b{font-weight:600}.grp small{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
 .sortby{display:block;padding:3px 11px 2px;color:var(--muted);font-size:11.5px;border-radius:6px}.sortby:hover{color:var(--fg)}
 .flat .tt{padding:6px 0 7px}.done.flat .tt{text-decoration:none}.done.flat .q{text-decoration:line-through;text-decoration-thickness:1px}
 .flat time{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums;min-width:22px;text-align:right}
@@ -228,8 +231,34 @@ body.dragging .row:not(.cur,.into,.here):hover .pill{background:none}
 .col.gbox.to{border-radius:0}
 .sel{width:12px;display:inline-block;flex:none}
 .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 16px;font-size:12px;color:var(--muted)}.meta button{display:flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:1px solid var(--border2);border-radius:7px;color:var(--fg)}.meta button:hover{background:var(--hover)}
-#panel{container-type:inline-size}@container (max-width:335px){.pill-new span,.ttl:has(+.pill-new){display:none}.pill-new{padding:0 6px}.scope button{padding:2px 5px}.bh{gap:2px!important;padding:0 4px 0 12px!important}}
+#panel{container-type:inline-size}@container (max-width:335px){.pill-new span,.bh .up,.bh .sl{display:none}.pill-new{padding:0 6px}.scope{padding:0 4px 4px;gap:0}.scope button{padding:0 4px 0 6px;gap:3px}.scope small{padding:0 4px;min-width:15px}.scope .lw{display:none}.scope .nw{display:inline}.bh{gap:0!important;padding:0 4px 0 12px!important}}
 @container (min-width:440px){.doc .opts.pics{grid-template-columns:repeat(var(--n),minmax(0,1fr))}.pics .pick{flex-direction:column;gap:7px}.pics .pick em{margin-left:0;display:block}}
+
+/* Labels, numbers, IDs and what a task waits for share the line under its title, which is cut and never wraps */
+.num{font-weight:500;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--muted);flex:none}.bh .num{margin-left:-3px}
+.tag{font-style:normal;flex:none;max-width:90px;overflow:hidden;text-overflow:ellipsis;font-size:11px;line-height:15px;padding:0 6px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--border2);color:var(--muted);white-space:nowrap}.tag[data-tag]:hover{color:var(--fg);background:var(--border2)}
+.sub>span{flex:0 1000 auto}.sub .on{display:flex;align-items:center;gap:4px;flex:0 1 auto}.sub .on:not(:last-child){flex-shrink:0;max-width:60%}.on span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.held:not(.done) .box{border-style:dashed}.hold:not(.done) .box{border-color:var(--ask);color:var(--ask)}.hold:not(.done) .box svg{opacity:1;fill:currentColor;width:9px;height:9px}
+.rev .box{border:1.5px dashed var(--ask);color:var(--ask)}.rev .box svg{opacity:.75}
+.land .box{border-color:var(--ok);color:var(--ok)}.land .box svg{opacity:1}
+.park .box{color:var(--dim)}.park .box svg{opacity:1;width:9px;height:9px}.park .q{color:var(--muted)}
+.drop .box{background:none}.drop .box svg{width:9px;height:9px}
+#ask1{position:fixed;z-index:30;background:var(--pop);border:1px solid var(--border2);border-radius:9px;padding:9px 10px 10px;box-shadow:0 12px 34px rgb(0 0 0/.4);width:250px;font-size:12px;color:var(--muted)}#ask1 input{display:block;width:100%;height:30px;margin-top:6px;padding:0 9px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);color:var(--fg);font:13px Geist,system-ui,sans-serif}
+.meta em{font-style:normal;color:var(--dim)}.meta svg{color:var(--muted)}.meta .one{max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta .fix{display:flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:7px;background:var(--sel);color:var(--fg)}
+.asm{display:flex;gap:9px;padding:10px 12px;border-radius:9px;border:1px dashed color-mix(in srgb,var(--ask) 60%,var(--bg));margin:16px 0 -6px!important}.asm svg{color:var(--ask);margin-top:3px}.asm b{font-weight:600}.go i{font-style:normal}.go:disabled{opacity:.4}
+.doc a{color:var(--accent-ink);text-decoration:none}.doc a:hover{text-decoration:underline}.doc a svg{display:inline;margin-left:2px;vertical-align:-1px}
+.doc figure{margin:4px 0 14px;max-width:380px}.doc figure .shot{display:block;border-radius:8px;border:1px solid var(--border2)}.doc figcaption{font-size:12px;color:var(--muted);margin-top:5px}
+/* The plan. A round mark, not a checkbox: there is nothing to tick here */
+.src{display:flex;align-items:center;gap:6px;width:100%;padding:2px 10px 4px;font-size:11.5px;color:var(--muted);border-radius:6px}.src:hover{color:var(--fg)}.src span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.src em{font-style:normal;color:var(--dim)}
+.phead{margin-top:4px}.phead .tt{padding-left:29px;font-weight:600}.phead .chev{font-style:normal}.prow+.phead{margin-top:10px}
+.pdot{position:absolute;top:10px;width:10px;height:10px;border-radius:50%;border:1.5px solid var(--dim);z-index:1}.doing .pdot{border-color:var(--working);background:linear-gradient(to top,var(--working) 48%,transparent 48%)}.done .pdot{border:0;color:var(--muted);top:9px}.prow.done .tt{text-decoration:none}
+.mine{display:grid;place-items:center;width:22px;height:22px;border-radius:6px}.mine .av{position:static;line-height:1;width:16px;height:16px;border-radius:5px;font-size:9.5px}.mine:hover{background:var(--border2)}.end>.mine+.cnt{display:none}
+.skel{padding:8px 10px}.skel i{display:block;height:9px;border-radius:5px;background:var(--sel);margin:0 0 17px;animation:pulse 1.1s ease-in-out infinite alternate}@keyframes pulse{to{opacity:.45}}
+.from{margin:14px 0 4px;border:1px solid var(--border2);border-radius:10px;overflow:hidden}.from>div:first-child{display:flex;align-items:center;gap:8px;padding:4px 5px 4px 12px;background:var(--sel);font-size:12px;min-height:34px}.from>div b{display:flex;align-items:center;gap:6px;font-weight:500;flex:1}.from em{font-style:normal;color:var(--muted)}.from .prose2{padding:10px 12px 2px}
+/* The list as text */
+.doc.bulk{padding:14px 16px}.doc.bulk>*{max-width:none}.doc .write #bulk{font-size:12.5px}.bulk .write pre{min-height:260px}
+.prev{flex:none;max-height:180px;overflow:auto;border-top:1px solid var(--border);padding:8px 16px;font-size:12.5px;line-height:21px}.prev:empty{display:none}.prev div{display:flex;gap:8px}.prev b{width:12px;text-align:center;flex:none;font-weight:600;color:var(--dim)}.prev span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.prev .add b{color:var(--ok)}.prev .del b,.prev .del span{color:var(--hi)}.prev .set b,.prev .mv b{color:var(--accent-ink)}.prev .add{position:static;width:auto;height:auto;visibility:visible;background:none;place-items:normal;color:inherit}
+.send em{font-style:normal;color:var(--ask)}.hrow.bk svg{color:var(--dim);margin:0 1px}.hrow.bk>span{color:var(--muted)}
 
 /* Overlay, menu, keys */
 #scrim{position:absolute;inset:0;background:rgb(0 0 0/.5);z-index:10;display:grid;place-items:center}
@@ -258,7 +287,7 @@ body.dragging .row:not(.cur,.into,.here):hover .pill{background:none}
  #status span:last-child{display:none}.col{flex-basis:80%}#keys dl{columns:1}
  #bar p{flex-basis:100%;order:9}#win{margin:0 8px 8px}.pbtn.alt,#bfile{display:none}
 }
-@media(prefers-reduced-motion:reduce){.mark.working{animation:none}.row.flash .pill,.tick .box svg{animation:none}.box:active,button:active{transform:none!important}}
+@media(prefers-reduced-motion:reduce){.mark.working,.skel i{animation:none}.row.flash .pill,.tick .box svg{animation:none}.box:active,button:active{transform:none!important}}
 </style>
 </head>
 <body>
@@ -299,7 +328,7 @@ const I={right:'<path d="m9 18 6-6-6-6"/>',down:'<path d="m6 9 6 6 6-6"/>',check
  file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',changes:'<circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v7a2 2 0 0 0 2 2h5"/>',
  phone:'<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/>',tasks:'<rect x="3" y="4" width="7" height="7" rx="1.5"/><path d="M14 6h7M8 18h13M4 15v3h3"/>',
  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
- off:'<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 3.7M6.5 6.6A17 17 0 0 0 2 12s3.500 7 10 7a10 10 0 0 0 5.300-1.500"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>',view:'<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',clock:'<path d="M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7.500V12l3.200 2"/>',pen:'<path d="M4 20h4L19 9l-4-4L4 16zM13.500 6.500l4 4"/>',monitor:'<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>'};
+ off:'<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 3.7M6.5 6.6A17 17 0 0 0 2 12s3.500 7 10 7a10 10 0 0 0 5.300-1.500"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>',view:'<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',clock:'<path d="M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7.500V12l3.200 2"/>',pen:'<path d="M4 20h4L19 9l-4-4L4 16zM13.500 6.500l4 4"/>',back:'<path d="M19 12H5M11 6l-6 6 6 6"/>',fwd:'<path d="M5 12h14M13 6l6 6-6 6"/>',pause:'<path d="M9 6v12M15 6v12"/>',wait:'<path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9s10 4 10 9"/>',tag:'<path d="M3 3h8l10 10-8 8L3 11z"/><path d="M7.500 7.500h.01"/>',dot:'<circle cx="12" cy="12" r="4"/>',out:'<path d="M8 6h10v10M18 6 6 18"/>',copy:'<path d="M4 7c0-5 16-5 16 0v10c0 5-16 5-16 0zM4 7c0 5 16 5 16 0M4 12c0 5 16 5 16 0"/>',monitor:'<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>'};
 const ic=(n,s=14)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 
 /* Sample content: invented */
@@ -311,6 +340,7 @@ const SP=[
  {id:'cms',name:'Pocket CMS',c:'#8b7cf6',up:null,st:'idle'},
  {id:'img',name:'image-pipeline',c:'#d9649a',up:'cms',st:'working'},
  {id:'home',name:'Homelab',c:'#3fae6a',up:null,st:'idle',on:'basement'}];
+const PLAIN=location.search==='?plain'; // the older sample, for the older checks
 const sp=id=>SP.find(s=>s.id===id),proj=id=>sp(id).up||id;
 /* A closed space keeps its tasks: its heading comes after the open ones, dimmed, for as long as it has any to show */
 const live=s=>!S.closed[s.id],members=id=>SP.filter(s=>(s.id===proj(id)||s.up===proj(id))&&(live(s)||S.lists[s.id].length)).sort((a,b)=>live(b)-live(a)),family=id=>members(id).filter(s=>live(s)||S.lists[s.id].some(keep));
@@ -319,20 +349,32 @@ const T=(t,kids=[],o={})=>({id:'t'+(++seq),t,done:!!o.d,open:!o.f,kids,...(o.doc
 const d={d:1};
 const ASK1=()=>T('Choose what people see when their session ends',[],{doc:'expired'}),ASK2=()=>T('Decide what to do about the export test',[],{doc:'export'});
 const SPIKE=()=>[T('Import a year of old data'),T('Ask what to do with duplicate rows',[T('Count them first',[],d),T('Keep the newest of each')])];
-const sample=()=>{seq=0;return{
+const sample=()=>{seq=0;return enrich({
  tide:[T('Cut the 2.0 release',[T('Freeze the sync protocol',[],d),T('Write the migration guide',[T('Cover the token change'),T('Add a section on rolling back')],{doc:'guide'}),T('Tag and publish')]),T('Decide what happens to the old CLI'),T('Reply to the storage vendor')],
  auth:[T('Replace session cookies with tokens',[T('Issue tokens on sign-in',[],d),T('Rotate tokens on refresh',[T('Keep the old token valid for 30 seconds',[T('Make the grace period a setting',[T('Pick a name for the setting'),T('Cap it at five minutes')])]),T('Log every rejected rotation')]),T('Drop the cookie middleware')]),T('Rate-limit the sign-in route',[T('Per address'),T('Per account')],{f:1}),ASK1(),T('Ask for a review of the threat model')],
  flaky:[T('Find out why the upload test times out',[T('Reproduce it with a slow disk',[],d),T('Stop sharing the temp folder between workers')]),ASK2(),T('Quarantine the three worst tests')],
  cms:[T('Autosave drafts'),T('Let editors reorder blocks',[T('Keyboard support first')])],
  img:[T('Resize on upload instead of on request',[T('Backfill the existing images')]),T('Drop the old thumbnail sizes')],
  home:[T('Replace the failing backup drive'),T('Move DNS off the old box')],
- spike:SPIKE()}};
+ spike:SPIKE()})};
+/* The newer fields in use. A list saved before they existed gets them once, too */
+const EXTRA={'Choose what people see when their session ends':{num:12,tags:'design'},'Decide what to do about the export test':{num:9,tags:'test'},'Decide how long a session lasts':{num:11,as:0,tags:'security'},
+ 'Replace session cookies with tokens':{tags:'security'},'Rotate tokens on refresh':{plan:'S1.3',ref:'S1.3'},'Rate-limit the sign-in route':{plan:'S1.4',ref:'S1.4',body:'After ten wrong passwords in a minute, the page asks them to wait:\n\n![The sign-in page after ten wrong passwords](refused.png)\n\nThe count is kept per address and per account, so one person can’t lock out a whole office.'},
+ 'Ask for a review of the threat model':{tags:'security',wait:'Replace session cookies with tokens'},'Send refused rotations to the log viewer':{tags:'ops',ref:'PR 214'},'Tag and publish':{who:'tide:lead',st:'you'},'Decide what happens to the old CLI':{st:'park'},'Keep reading 1.x settings files':{end:'drop'},
+ 'Write the migration guide':{tags:'docs'},'Let editors reorder blocks':{tags:'design'},'Quarantine the three worst tests':{tags:'test',wait:'Decide what to do about the export test'}};
+const NEWER=[['auth',3,'Decide how long a session lasts',{doc:'life'}],['auth',9,'Send refused rotations to the log viewer',{}],['tide',9,'Keep reading 1.x settings files',{d:1}]];
+function enrich(L){if(PLAIN)return L;const by=new Map();(function f(a){for(const n of a){by.has(n.t)||by.set(n.t,n);f(n.kids)}})(Object.values(L).flat());
+ for(const[s,i,t,o]of NEWER)if(!by.has(t)){const n=T(t,[],o);L[s].splice(i,0,n);by.set(t,n)}
+ for(const t in EXTRA){const n=by.get(t);if(!n||n.done&&!EXTRA[t].end)continue;const x=EXTRA[t];for(const k in x)if(n[k]==null)n[k]=k==='wait'?by.get(x[k])?.id:x[k]}
+ return L}
 const TERM={
  spike:'<s>~/tidewater/import-spike  import-spike</s>\n\nOpened again. The tasks from last time are still here.\n\n',
  tide:'<s>~/tidewater  main</s>\n\n<b>The 2.0 branch is green.</b> What still blocks the release:\n\n  - the migration guide has no section on rolling back\n  - the token change is described only in the pull request\n\n<u>herdbook listen</u>\n<s>You will hear about tasks assigned to you.</s>\n\n<s>Finished 4 minutes ago</s>\n\n',
  auth:'<s>~/tidewater/auth-rewrite  auth-rewrite</s>\n\nReading <u>src/session/rotate.ts</u>\n\n<b>Rotation works on the happy path.</b> Two requests that refresh\nat the same moment still race: the second one presents a token\nthat was retired a few milliseconds earlier, and signs the\nperson out.\n\nKeeping the old token valid for a short time fixes it. I am\nadding that now, with a test that fires both requests together.\n\n<u>herdbook ask "Choose what people see when their session ends"</u>\n<s>Waiting for your answer. Carrying on with the rest.</s>\n\n',
  flaky:'<s>~/tidewater/flaky-tests  flaky-tests</s>\n\nRan the upload suite 50 times: <b>3 failures</b>, all in the same test.\nEach one had another worker writing to the same temp folder.\n\n',
  cms:'<s>~/pocket-cms  main</s>\n\nNothing running here.\n\n',img:'<s>~/pocket-cms/image-pipeline  image-pipeline</s>\n\nConverting 1,204 images. <b>611 done.</b>\n\n<s>Working, 9 minutes</s>\n\n',home:'<s>basement  ~</s>\n\nsmartctl: <b>2 reallocated sectors</b> on the backup drive.\n\n'};
+if(!PLAIN){TERM.auth+='<u>herdbook ask "Decide how long a session lasts" --file life.md --assume 1</u>\n<s>Number 11. Carrying on with “30 days” unless you change it.</s>\n\n';
+ TERM.cms='<s>~/pocket-cms  main</s>\n\n<u>herdbook --json list --tag design</u>\n[{"id":"w4x","title":"Let editors reorder blocks",\n  "status":"todo","tags":["design"],"waits_for":[],\n  "subtasks":1}]\n\n'}
 const WHAT={panel:'Docked beside Files and Changes. It follows whichever space you are in, and zooms out to the whole project.',
  overlay:'Summoned over your work, with the project’s spaces side by side. Room to plan; nothing to see while it is closed.',
  sidebar:'Tasks hang off their space in the tree you already have. Always visible, every project at once, and tight on width.'};
@@ -343,6 +385,8 @@ const DOCS={
   opts:[{t:'Sheet over the page',d:'The draft stays in view behind it.',pic:'sheet'},{t:'Full page',d:'Simplest to build. The draft is saved, but out of sight.',pic:'page'},{t:'Banner',d:'Never interrupts, and is easy to miss.',pic:'bar'}]},
  export:{by:'lead',ago:'1 hour ago',rec:1,src:'The export test is the last one failing at random. I ran it 200 times on each setup:\n\n| Setup | Failed | Time |\n| Shared temp folder | 11 | 42 s |\n| Own temp folder | 0 | 44 s |\n| Export stubbed out | 0 | 6 s |\n\nGiving it its own folder fixes it. The question is whether the slow version is worth keeping.',
   opts:[{t:'Quarantine it',d:'Unblocks the release today. Nobody will look at it again.'},{t:'Give it its own folder',d:'Two seconds slower, and it still tests the real export.'},{t:'Stub the export',d:'Fast, but it no longer tests what breaks.'}]},
+ life:{by:'builder',ago:'2 hours ago',rec:0,src:'When a session runs out, people have to sign in again. Nothing in the old code says how long one should last, so I had to pick something to keep going.\n\n- Their writing is saved either way.\n- A stolen laptop stays signed in for as long as this lasts.\n\nHow the tokens work is in [the design note](https://example.com/token-design). This is the line to change:\n\n```\nsession:\n  lasts: 30d\n```',
+  opts:[{t:'30 days',d:'Most people never have to sign in twice in a month.'},{t:'7 days',d:'Safer when a laptop is lost, and a nuisance every week.'},{t:'Until they sign out',d:'The simplest, and the riskiest.'}]},
  setting:{by:'builder',ago:'just now',rec:0,src:'It ends up in people’s config files, so it is hard to rename later.\n\n```\nsession:\n  refresh_grace: 30s\n```',
   opts:[{t:'refresh_grace',d:'Says when it applies.'},{t:'token_overlap',d:'Says what it does.'}]},
  phone:{by:'builder',ago:'just now',rec:1,src:'Phones get the same picture as laptops today. I can make smaller ones while the conversion runs.\n\n| Width | Average size | Looks soft on |\n| 480 px | 38 KB | most phones from the last three years |\n| 750 px | 71 KB | nothing I tested |',
@@ -354,8 +398,9 @@ const SHOT={
  sheet:()=>SHOT.base+'<rect width="320" height="200" fill="#0f1a22" opacity=".42"/>'+SHOT.card(86,56),
  page:()=>'<rect width="320" height="200" fill="#e6ebef"/>'+SHOT.card(86,52),
  bar:()=>SHOT.base+'<rect y="22" width="320" height="22" fill="#ffe3a6"/><rect x="34" y="30" width="138" height="6" rx="3" fill="#7a5a12"/><rect x="236" y="26" width="50" height="14" rx="4" fill="#7a5a12"/>'};
+SHOT.refused=()=>SHOT.page()+'<rect x="86" y="154" width="148" height="20" rx="5" fill="#fbe3e0"/><rect x="98" y="161" width="112" height="6" rx="3" fill="#b3372f"/>';
 const shot=o=>`<svg class="shot" viewBox="0 0 320 200" role="img" aria-label="Screenshot: ${esc(o.t)}">${SHOT[o.pic]()}</svg>`;
-const inl=t=>esc(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g,'$1<i>$2</i>').replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<u title="$2">$1</u>');
+const inl=t=>esc(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g,'$1<i>$2</i>').replace(/\[([^\]]+)\]\(([^)]+)\)/g,(_,t,u)=>/^https?:/.test(u)?`<a href="${u}" title="${u}" target="_blank" rel="noopener">${t}${ic('out',11)}</a>`:`<u title="${u}">${t}</u>`);
 function mini(src){const L=src.split('\n'),cells=l=>l.split('|').slice(1,-1).map(c=>inl(c.trim())),out=[];let i=0;
  const take=re=>{const a=[];while(i<L.length&&re.test(L[i]))a.push(L[i++]);return a};
  while(i<L.length){const l=L[i];let m;
@@ -363,6 +408,7 @@ function mini(src){const L=src.split('\n'),cells=l=>l.split('|').slice(1,-1).map
   if(l.startsWith('```')){i++;const a=[];while(i<L.length&&!L[i].startsWith('```'))a.push(L[i++]);i++;out.push(`<pre>${esc(a.join('\n'))}</pre>`)}
   else if(m=l.match(/^#{1,6} (.*)/)){i++;out.push(`<h4>${inl(m[1])}</h4>`)}
   else if(/^\s*\|/.test(l)){const t=take(/^\s*\|/).filter(x=>!/^[\s|:-]+$/.test(x)).map(x=>x.trim());out.push(`<div class="tbl"><table><tr>${cells(t[0]).map(c=>`<th>${c}</th>`).join('')}</tr>${t.slice(1).map(l=>`<tr>${cells(l).map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`)}
+  else if(m=l.match(/^\s*!\[([^\]]*)\]\(([\w-]+)\.\w+\)\s*$/)){i++;const k=m[2];out.push(`<figure>${['sheet','page','bar','refused'].includes(k)?shot({pic:k,t:m[1]}):''}<figcaption>${esc(m[1])}</figcaption></figure>`)}
   else if(/^\s*[-*] /.test(l))out.push(`<ul>${take(/^\s*[-*] /).map(x=>{const c=x.match(/^(\s*)[-*] (?:\[([ x])\] )?(.*)/);return`<li style="margin-left:${c[1].length*8}px"${c[2]?' class="ck"':''}>${c[2]?`<i class="tk">${c[2]==='x'?ic('check',10):''}</i>`:''}${inl(c[3])}</li>`}).join('')}</ul>`);
   else if(/^\s*\d+[.)] /.test(l))out.push(`<ol>${take(/^\s*\d+[.)] /).map(x=>`<li>${inl(x.replace(/^\s*\d+[.)] /,''))}</li>`).join('')}</ol>`);
   else if(l.startsWith('>'))out.push(`<blockquote>${take(/^>/).map(x=>inl(x.replace(/^> ?/,''))).join('<br>')}</blockquote>`);
@@ -370,9 +416,81 @@ function mini(src){const L=src.split('\n'),cells=l=>l.split('|').slice(1,-1).map
  return out.join('')}
 /* A body is the task's own text, or the sample note it came with */
 const bodyOf=n=>n?.body??DOCS[n?.doc]?.src??'',hasBody=n=>!!bodyOf(n).trim();
-const firstLine=n=>{let head='',code=false;for(const l of bodyOf(n).split('\n')){if(l.startsWith('```')){code=!code;continue}const t=l.replace(/^\s*(#{1,6}|[-*]|\d+[.)]|>)\s+/,'').replace(/^\[[ x]\] /,'').replace(/[*`|]/g,'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').trim();if(!t||/^[-: ]+$/.test(t))continue;if(!code&&!/^#{1,6} /.test(l))return t;head||=t}return head};
-const gist=n=>{const D=DOCS[n.doc];return n.ans?n.ans:asks(n)?`${D.by} asks, ${D.opts.length} options`:firstLine(n)};
-const asks=n=>!!DOCS[n?.doc]?.opts&&!n.done;
+const firstLine=n=>{let head='',code=false;for(const l of bodyOf(n).split('\n')){if(l.startsWith('```')){code=!code;continue}if(/^\s*!\[/.test(l))continue;const t=l.replace(/^\s*(#{1,6}|[-*]|\d+[.)]|>)\s+/,'').replace(/^\[[ x]\] /,'').replace(/[*`|]/g,'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').trim();if(!t||/^[-: ]+$/.test(t))continue;if(!code&&!/^#{1,6} /.test(l))return t;head||=t}return head};
+const gist=n=>{const D=DOCS[n.doc];return n.row?n.t.endsWith('…')?'':firstLine(n).replace(/\s*\bNeeds (?:[A-Z]{1,6}\d+(?:[.-]\w+)+(?:, | and )?)+\.?/,''):n.ans?n.ans:asks(n)?`${D.by} asks, ${D.opts.length} options`:assumed(n)?`${D.by} went with “${D.opts[n.as].t}”`:firstLine(n)};
+const optsOf=n=>DOCS[n?.doc]?.opts,asks=n=>!!optsOf(n)&&!n.done&&n.as==null;
+/* Assumed: the agent went ahead with its recommended option, and you still get to look at it */
+const assumed=n=>!!optsOf(n)&&!n.done&&n.as!=null,due2=n=>asks(n)||assumed(n);
+/* Labels and what a task waits for are kept as short strings, so History compares them like any other field */
+const list=v=>v?v.split(',').filter(Boolean):[],tagsOf=n=>list(n?.tags),waitsOn=n=>n?.done?[]:list(n?.wait).filter(w=>find(w)&&!find(w).n.done);
+const waitName=w=>'“'+(find(w)?.n.ref||find(w)?.n.t||'')+'”',onYou=n=>!n.done&&(asks(n)||n.st==='you');
+const hay=n=>[n.t,n.tags,n.ref,n.num&&'#'+n.num,n.sec].filter(Boolean).join(' ').toLowerCase(),hits=n=>{const q=query.trim().toLowerCase();return hay(n).includes(q)||q[0]==='#'&&hay({tags:n.tags}).includes(q.slice(1))};
+
+/* The plan. A project's own Markdown checklist, read from git and shown as it is: a heading is a group, a checkbox is a row */
+const PLANS={tide:{file:'docs/plan.md',on:'main',by:'builder',text:`# Tidewater 2.0
+
+One release in three parts. A row is ticked once it is merged.
+
+## S1 Sign in without cookies
+
+People stay signed in, and nobody loses what they were writing.
+
+- [x] S1.1 Issue tokens on sign-in
+- [x] S1.2 Keep old cookies working for 30 days
+- [ ] S1.3 **Rotate tokens on refresh.** A token is replaced every time it is used. The old one stays valid for 30 seconds, because two tabs can refresh at the same moment.
+
+  Done when two requests at once both succeed, and a token that was retired twice is refused.
+  - [ ] Log every refused rotation
+  - [x] Keep the old token valid for 30 seconds
+- [ ] S1.4 **Rate-limit the sign-in route.** Per address and per account.
+- [ ] S1.5 Drop the cookie middleware. Needs S1.3.
+
+## S2 Sync on a bad connection
+
+- [x] S2.1 Freeze the sync protocol
+- [ ] S2.2 **Resume an upload where it stopped.** Today a lost connection starts the file again from zero. Keep what arrived for a day, and ask the server how far it got.
+- [ ] S2.3 Show what hasn’t been sent yet. A small count beside the document’s name is enough. Needs S2.2.
+
+## S3 Release
+
+- [ ] S3.1 **Write the migration guide.** One page, for people coming from 1.x.
+- [ ] S3.2 Tag and publish. Needs S1.5 and S3.1.
+
+## Found while building
+
+- [ ] (P2, test) **The upload test shares a temp folder.** Another worker can delete the file it is about to read.
+- [ ] (P3, docs) **The settings page still says “cookie”.**
+- [ ] (P1, sync) When a laptop wakes up after a night asleep the app sends every change it has queued in a single request and the server turns it away because it is over the size limit, so the app waits a minute and sends exactly the same request again, and nothing that person wrote reaches anyone else until they restart the app. Splitting the queue into pieces of a few hundred changes fixes it. The server already takes pieces in any order.
+- [x] (P2) **The sign-in page flashed white in dark mode.**
+`}};
+const slug=t=>t.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,40),bare=t=>t.replace(/[*`]/g,'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').trim();
+/* One row of any plan: an ID if it starts with one, short words in brackets as labels, then the bold text or the first sentence as its title */
+function splitRow(x){const o={t:'',body:'',ref:'',tags:'',needs:[]};for(const m of x.matchAll(/\bNeeds ((?:[A-Z]{1,6}\d+(?:[.-]\w+)+(?:, | and )?)+)/g))o.needs.push(...m[1].split(/, | and /).filter(Boolean));
+ let m=x.match(/^([A-Z]{1,6}\d+(?:[.-]\w+)+)[:.]?\s+/);if(m){o.ref=m[1];x=x.slice(m[0].length)}
+ m=x.match(/^\(([^)]*)\)\s*/);if(m){const a=m[1].split(/[,;]/).map(t=>t.trim()).filter(Boolean);if(a.length&&a.every(t=>/^[\w-]{1,14}$/.test(t))){o.tags=a.join(',');x=x.slice(m[0].length)}}
+ const p=bare(x.split('\n\n')[0]);
+ if(m=x.match(/^\*\*(.+?)\*\*[.:]?\s*/)){o.t=bare(m[1]).replace(/[.:]$/,'');o.body=x.slice(m[0].length)}
+ else if(m=p.match(/^(.{8,110}?)[.!?](?=\s|$)/)){o.t=m[1];o.body=x.slice(x.search(/[.!?](?=\s|$)/)+1).trim()}
+ else if(p.length<=110&&x.length<=p.length+8)o.t=p;
+ else{o.t=p.slice(0,96).replace(/\s+\S*$/,'')+'…';o.body=x}
+ return o}
+function parsePlan(text){const groups=[],all=[],ids=new Set();let g=null,stack=[],last=null;
+ const make=(x,done,line)=>({...splitRow(x),src:x,done,line,kids:[],row:true});
+ text.split('\n').forEach((l,i)=>{let m;
+  if(m=l.match(/^(#{1,6}) (.*)/)){last=null;stack=[];if(m[1].length>1||!/^# /.test(l)){g={id:'h:'+slug(m[2]),t:m[2],body:'',rows:[],kids:[],row:true,head:true};groups.push(g)}return}
+  if(m=l.match(/^(\s*)[-*] \[([ xX])\] (.*)/)){const n=make(m[3],m[2]!==' ',i),w=m[1].length;if(!g){g={id:'h:plan',t:'Plan',body:'',rows:[],kids:[],row:true,head:true};groups.push(g)}
+   while(stack.length&&stack.at(-1).w>=w)stack.pop();(stack.length?stack.at(-1).n.kids:g.rows).push(n);stack.push({w,n});n.sec=g.t;last=n;all.push(n);return}
+  if(last&&(/^\s+\S/.test(l)||!l.trim())){last.src+='\n'+l.trim();return}
+  if(l.trim()&&g){last=null;g.body+=l+'\n\n'}});
+ for(const n of all){Object.assign(n,splitRow(n.src.trim()));let k=n.ref||slug(n.t);while(ids.has(k))k+='-2';ids.add(k);n.key=k;n.id='p:'+k}
+ return{groups,all}}
+let planMemo={};
+const hasPlan=s=>!PLAIN&&!!PLANS[proj(s)],planText=s=>S.plans?.[proj(s)]??PLANS[proj(s)].text;
+function planOf(s){if(!hasPlan(s))return null;const text=planText(s);if(planMemo.text!==text)planMemo={text,...PLANS[proj(s)],...parsePlan(text),text};return planMemo}
+const planRow=(s,k)=>planOf(s)?.all.find(r=>r.key===k),planNode=id=>{const P=planOf(S.space);return(id[0]==='h'?P?.groups:P?.all)?.find(r=>r.id===id)??null};
+const isPlan=id=>/^[ph]:/.test(id||''),needsOf=n=>(n.needs||[]).filter(k=>{const r=planRow(S.space,k);return r&&!r.done});
+/* The task somebody made from a row */
+const planTask=k=>{let r=null;for(const x of members(S.space))each(S.lists[x.id],n=>{if(n.plan===k&&n.end!=='drop')r??={n,space:x.id}});return r};
 
 /* Who, when, how important, how far. Status is the checkbox: empty, half, ? or ticked */
 const AG=[['auth','builder','working'],['img','builder','working'],['tide','lead','done'],['flaky','lead','idle']];
@@ -380,24 +498,32 @@ const MIN=6e4,HR=36e5,DAY=864e5;
 const META={'Cut the 2.0 release':{pri:1,c:9*DAY,m:DAY},'Freeze the sync protocol':{c:9*DAY,f:2*DAY,by:'tide:lead'},'Write the migration guide':{st:'doing',who:'tide:lead',c:8*DAY,m:DAY},'Cover the token change':{who:'tide:lead',c:8*DAY},'Add a section on rolling back':{pri:1,c:4*HR},'Tag and publish':{c:9*DAY},
  'Decide what happens to the old CLI':{pri:-1,who:'you',c:12*DAY},'Reply to the storage vendor':{pri:1,who:'you',c:DAY,m:3*HR},'Replace session cookies with tokens':{st:'doing',who:'auth:builder',pri:1,c:3*DAY,m:2*MIN},'Issue tokens on sign-in':{c:3*DAY,f:20*HR,by:'auth:builder'},'Rotate tokens on refresh':{st:'doing',who:'auth:builder',c:3*DAY,m:2*MIN},
  'Keep the old token valid for 30 seconds':{st:'doing',who:'auth:builder',pri:1,c:5*HR,m:2*MIN},'Make the grace period a setting':{c:42*MIN,cb:'auth:builder'},'Pick a name for the setting':{pri:-1,c:41*MIN,cb:'auth:builder'},'Cap it at five minutes':{c:40*MIN,cb:'auth:builder'},'Log every rejected rotation':{who:'auth:builder',c:3*DAY},'Drop the cookie middleware':{c:3*DAY},'Rate-limit the sign-in route':{pri:1,c:2*DAY},
- 'Choose what people see when their session ends':{who:'you',pri:1,c:4*MIN},'Decide what to do about the export test':{who:'you',c:HR},'Ask for a review of the threat model':{who:'tide:lead',c:2*DAY},'Find out why the upload test times out':{st:'doing',who:'flaky:lead',c:4*DAY,m:HR},'Reproduce it with a slow disk':{c:4*DAY,f:3*HR,by:'flaky:lead'},'Stop sharing the temp folder between workers':{st:'doing',who:'flaky:lead',c:3*HR,m:HR},'Quarantine the three worst tests':{c:4*DAY},'Count them first':{c:20*DAY,f:16*DAY,by:'tide:lead'}};
+ 'Choose what people see when their session ends':{who:'you',pri:1,c:4*MIN},'Decide how long a session lasts':{who:'you',c:2*HR},'Send refused rotations to the log viewer':{st:'land',who:'auth:builder',c:2*DAY,m:5*HR},'Keep reading 1.x settings files':{c:11*DAY,f:6*DAY,by:'you'},'Decide what to do about the export test':{who:'you',c:HR},'Ask for a review of the threat model':{who:'tide:lead',c:2*DAY},'Find out why the upload test times out':{st:'doing',who:'flaky:lead',c:4*DAY,m:HR},'Reproduce it with a slow disk':{c:4*DAY,f:3*HR,by:'flaky:lead'},'Stop sharing the temp folder between workers':{st:'doing',who:'flaky:lead',c:3*HR,m:HR},'Quarantine the three worst tests':{c:4*DAY},'Count them first':{c:20*DAY,f:16*DAY,by:'tide:lead'}};
 const stamp=lists=>{const now=Date.now();for(const k in lists)each(lists[k],n=>{const d=META[n.t]||{c:2*DAY};n.cb??=d.cb??(DOCS[n.doc]?k+':'+DOCS[n.doc].by:'you');if(n.c)return;for(const f of['st','who','pri','by'])if(d[f])n[f]=d[f];n.c=now-d.c;n.m=now-(d.f??d.m??d.c);if(n.done)n.f=now-(d.f??d.c);if(n.done)delete n.st});return lists};
-const statusOf=n=>n.done?'done':asks(n)?'ask':n.st==='doing'?'doing':'todo';
-const GR=[['ask','Needs you'],['doing','In progress'],['todo','To do'],['done','Done']];
+const own=n=>n.end==='drop'?'drop':n.done?'done':n.st||'todo';
+const statusOf=n=>{if(n.done)return'done';if(onYou(n))return'ask';if(assumed(n))return'rev';if(n.st==='park'||n.st==='land')return n.st;return waitsOn(n).length?'wait':n.st==='doing'?'doing':'todo'};
+const GR=[['ask','Waiting on you'],['rev','Assumed, for your review'],['doing','In progress'],['todo','To do'],['wait','Waiting on another task'],['land','Landed'],['park','Parked'],['done','Done']],RARE=['ask','rev','wait','land','park'];
+/* What you can set. Waiting on another task isn't in it: that follows from the other task */
+const ST=[['doing','In progress'],['todo','To do'],['done','Done'],['you','Waiting on you','an answer or a go-ahead'],['land','Landed','merged, not out yet'],['park','Parked','kept, not now'],['drop','Dropped','decided against']];
+const look2=n=>n.end==='drop'?'done drop':n.done?'done':asks(n)?'ask':assumed(n)?'rev':n.st==='land'?'land':n.st==='park'?'park':[waitsOn(n).length&&'held',n.st==='you'?'hold':n.st==='doing'&&'doing'].filter(Boolean).join(' ');
+const boxIcon=n=>asks(n)?'?':ic(n.end==='drop'?'x':n.done?'check':n.st==='park'?'pause':n.st==='you'?'dot':'check');
 const PRI={1:'High',0:'Normal','-1':'Low'},SORT={pri:'importance',m:'last changed',c:'created'};
 const whoName=w=>!w?'Nobody':w==='you'?'You':w.split(':')[1],whoFull=w=>w&&w!=='you'?`${whoName(w)} in ${sp(w.split(':')[0]).name}`:whoName(w);
 const ago=t=>{const d=Math.max(0,Date.now()-t);return d<MIN?'now':d<HR?Math.floor(d/MIN)+'m':d<DAY?Math.floor(d/HR)+'h':Math.floor(d/DAY)+'d'},agoLong=t=>ago(t)==='now'?'just now':ago(t)+' ago';
 const chip=w=>w?`<i class="who" style="border-color:${w==='you'?'var(--muted)':sp(w.split(':')[0]).c}" title="${esc(whoFull(w))}">${whoName(w)[0].toUpperCase()}</i>`:'';
 const priIcon=(n,from='')=>n.pri?`<svg class="pri ${n.pri>0?'hi':'lo'}${from}" width="12" height="12" viewBox="0 0 24 24" role="img" aria-label="${PRI[n.pri]} importance${from&&', from its parent'}"><path d="${n.pri>0?'m6 12 6-6 6 6M6 19l6-6 6 6':'M12 5v14M6 13l6 6 6-6'}"/></svg>`:'';
-const flat=()=>S.view==='status'&&S.form!=='sidebar';
+const flat=()=>S.view==='status'&&S.form!=='sidebar'&&!inPlan();
+const solo=()=>!SP.some(s=>s.up===proj(S.space)&&(live(s)||S.lists[s.id].length));
+const scope=()=>{let c=S.scope;if(c==='plan'&&!hasPlan(S.space))c='project';return c==='project'&&solo()?'space':c},inPlan=()=>S.form==='panel'&&scope()==='plan';
+const TABS=()=>[['space','<span class="lw">This space</span><span class="nw">Space</span>'],...(solo()?[]:[['project','Project']]),...(hasPlan(S.space)?[['plan','Plan']]:[]),['all','All']];
 
 /* State */
 const KEY='herdbook-mock-1';
-const fresh=()=>({form:'panel',space:'auth',scope:'space',open:true,cur:null,hide:false,w:368,fold:{},closed:{spike:true},reading:false,docs:true,unseen:{},saw:{},told:null,listen:{'tide:lead':1},view:'outline',sort:'pri',allDone:false,gfold:{},lists:sample(),seq});
+const fresh=()=>({form:'panel',space:'auth',scope:'space',open:true,cur:null,hide:false,w:368,fold:{},closed:{spike:true},reading:false,docs:true,unseen:{},saw:{},told:null,listen:{'tide:lead':1},view:'outline',sort:'pri',allDone:false,gfold:{},pfold:{},pdone:false,plans:{},nums:{},v2:!PLAIN,lists:sample(),seq});
 let S=fresh();
-try{const v=JSON.parse(localStorage.getItem(KEY));if(v&&v.lists&&v.lists.auth){S={...S,...v};seq=S.seq;S.lists.spike??=SPIKE();if(!v.docs){S.lists.auth.push(ASK1());S.lists.flaky.push(ASK2());const g=function f(a){for(const n of a){if(n.t==='Write the migration guide')return n;const r=f(n.kids);if(r)return r}}(Object.values(S.lists).flat());if(g)g.doc='guide'}}}catch{}
+try{const v=JSON.parse(localStorage.getItem(KEY));if(v&&v.lists&&v.lists.auth){S={...S,v2:false,...v};seq=S.seq;S.lists.spike??=SPIKE();if(!v.docs){S.lists.auth.push(ASK1());S.lists.flaky.push(ASK2());const g=function f(a){for(const n of a){if(n.t==='Write the migration guide')return n;const r=f(n.kids);if(r)return r}}(Object.values(S.lists).flat());if(g)g.doc='guide'}if(!PLAIN&&!S.v2){enrich(S.lists);S.v2=true}}}catch{}
 const save=()=>{S.seq=seq;try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
-let edit=null,query=null,writing=null,hist=false,toast=null,toastT=0,flash=null,tick=null,drag=null,file=false,shownTerm='';const log={};
+let edit=null,query=null,writing=null,hist=false,texting=null,planReady=false,planCur=null,taskCur=null,toast=null,toastT=0,flash=null,tick=null,drag=null,file=false,shownTerm='';const log={};
 
 /* Model */
 function find(id,nodes,space,parent=null,depth=0){
@@ -407,10 +533,12 @@ function find(id,nodes,space,parent=null,depth=0){
 const each=(nodes,f)=>nodes.forEach(n=>{f(n);each(n.kids,f)});
 const total=n=>{let a=0;each(n.kids,()=>a++);return a};
 const openCount=sid=>{let a=0;each(S.lists[sid],n=>{if(!n.done)a++});return a};
+/* Decisions are numbered per project, once: a number is never used again, so “number 12” means the same for good */
+function nextNum(s){const p=proj(s),N=S.nums??={};let m=N[p]||0;for(const x of SP)if(proj(x.id)===p)each(S.lists[x.id],n=>{if(n.num>m)m=n.num});return N[p]=m+1}
 
 /* History. Every change is kept as what it did to each task, never as a copy of the list, so taking one back
    leaves everything else alone, such as what an agent did in the meantime. Saved apart from the list. */
-const HKEY=KEY+'-history',CAP=400,GAP=1e4,F=['t','done','st','who','pri','ans','body','f','by','m'];
+const HKEY=KEY+'-history',CAP=400,GAP=1e4,F=['t','done','st','who','pri','ans','body','f','by','m','end','tags','wait','ref','as'];
 let H={log:[],undo:[],redo:[],n:0};
 try{const v=JSON.parse(localStorage.getItem(HKEY));if(v?.log)H=v}catch{}
 function saveH(){while(H.log.length>CAP){const e=H.log.shift();for(const k of['undo','redo'])H[k]=H[k].filter(i=>i!==e.id)}
@@ -438,7 +566,7 @@ function apply(d,back){let did=0,kept=0;const come=back?d.del:d.add,go=back?d.ad
  for(const x of d.set){const n=find(x.id)?.n;if(!n){kept++;continue}for(const k in x.f){const[a,b]=back?[x.f[k][1],x.f[k][0]]:x.f[k];if(eq(n[k],a)){b==null?delete n[k]:n[k]=b;did++}else if(k!=='m')kept++}}
  for(const x of[...go].reverse()){const r=find(x.id);if(!r)continue;r.sibs.splice(r.i,1,...r.n.kids);delete S.unseen[x.id];did++}
  return{did,kept}}
-const sig=x=>[x.r.t,x.r.done,x.r.st,x.r.who,x.r.pri,x.r.ans,x.r.body,x.p??x.s].join('|');
+const sig=x=>[x.r.t,x.r.done,x.r.st,x.r.who,x.r.pri,x.r.ans,x.r.body,x.r.end,x.r.tags,x.r.wait,x.r.ref,x.r.as,x.p??x.s].join('|');
 let runUi=null,lastKey=0;
 const uiNow=()=>({view:S.view,sort:S.sort,hide:S.hide,scope:S.scope});
 /* Seen, and when: undoing a run brings back the dots that went out around it */
@@ -446,7 +574,7 @@ function saw(id){if(!S.unseen[id])return;delete S.unseen[id];S.saw[id]=Date.now(
 function unsee(ids){for(const id of ids){delete S.saw[id];if(find(id))S.unseen[id]=1}look=null}
 function change(label,f,by='you',o={}){const A=pic(),cur=S.cur,ui=runUi&&Date.now()-lastKey<GAP?runUi:uiNow();f();const now=o.at??Date.now();
  for(const[id,b]of pic()){const a=A.get(id);if(a&&sig(a)===sig(b))continue;const n=b.n;n.m=now;
-  if(!a&&!n.c){n.c=now;n.cb=by;if(by!=='you')S.unseen[id]=1}else if(by==='you')saw(id);
+  if(!a&&!n.c){n.c=now;n.cb=by;if(optsOf(n))n.num??=nextNum(b.s);if(by!=='you')S.unseen[id]=1}else if(by==='you')saw(id);
   if(n.done&&!n.f){n.f=now;n.by=by;delete n.st}else if(!n.done){delete n.f;delete n.by}}
  const d=diff(A,pic());if(!d)return null;
  const e={id:++H.n,at:now,by,label,d,cur,ui,...(o.hit?{hit:o.hit,on:o.on}:{})};H.log.push(e);toast=null;
@@ -477,12 +605,13 @@ const undoRun=()=>{const n=run().length;step(true,Math.max(n,1),true)};
 const due=new Map();
 function wants(){const w=new Map();for(const s of SP)each(S.lists[s.id],n=>{
   if(DOCS[n.doc]?.opts)w.set('q:'+n.id,{to:n.cb.split(':')[0],t:n.t,v:n.done?'='+(n.ans??''):'',n});
+
   if(S.listen[n.who])w.set('a:'+n.id+':'+n.who,{to:n.who.split(':')[0],t:n.t,v:'yes'})});
  for(const k in S.told)if(!w.has(k))w.set(k,{...S.told[k],v:k[0]==='q'?'gone':''});return w}
 const heard=()=>{S.told={};for(const[k,{to,t,v}]of wants())S.told[k]={to,t,v}};
 function post(){for(const[k,x]of wants()){const old=(S.told[k]??={to:x.to,t:x.t,v:''}).v,p=due.get(k);if(old===x.v){clearTimeout(p?.timer);due.delete(k);if(!x.v&&k[0]==='a')delete S.told[k];continue}
   if(p?.v===x.v)continue;clearTimeout(p?.timer);due.set(k,{v:x.v,timer:setTimeout(()=>{due.delete(k);const n=x.n;S.told[k]={to:x.to,t:x.t,v:x.v};
-   log[x.to]=(log[x.to]||'')+(k[0]==='a'?`<s>${x.v?'Assigned to you':'No longer yours'}:</s> ${esc(x.t)}\n\n`:x.v==='gone'||x.v==='='?`<s>Closed without an answer:</s> ${esc(x.t)}\n\n`:!x.v?`<s>The answer to “${esc(x.t)}” was taken back. Wait for a new one.</s>\n\n`:`<s>Answer to “${esc(x.t)}”:</s>\n<b>${esc(x.v.slice(1))}</b>${n.say?.trim()&&n.say.trim()!==n.ans?`\n<s>Note: ${esc(n.say.trim())}</s>`:''}\n\n`);
+   log[x.to]=(log[x.to]||'')+(k[0]==='a'?`<s>${x.v?'Assigned to you':'No longer yours'}:</s> ${esc(x.t)}\n\n`:x.v==='gone'||x.v==='='?`<s>Closed without an answer:</s> ${esc(x.t)}\n\n`:!x.v?`<s>The answer to “${esc(x.t)}” was taken back. Wait for a new one.</s>\n\n`:`${n.as==null?`<s>Answer to “${esc(x.t)}”:</s>\n<b>${esc(x.v.slice(1))}</b>`:optsOf(n)[n.as].t===x.v.slice(1)?`<s>Your choice stands for “${esc(x.t)}”:</s>\n<b>${esc(x.v.slice(1))}</b>`:`<s>Changed, “${esc(x.t)}”:</s>\n<b>${esc(x.v.slice(1))}</b> <s>and not ${esc(optsOf(n)[n.as].t)}</s>`}${n.say?.trim()&&n.say.trim()!==n.ans?`\n<s>Note: ${esc(n.say.trim())}</s>`:''}\n\n`);
    drawTerm();drawRead();save()},6000)})}}
 const tookBack=()=>{for(const[k,p]of due)if(k[0]==='q'&&!p.v&&S.told[k].v)return whoName(find(k.slice(2))?.n.cb)||'An agent'};
 /* dest: {space,parent:id|null,before:id|null} */
@@ -493,12 +622,12 @@ function place(id,to){const a=find(id);if(!a)return;
  list.splice(at<0?list.length:at,0,a.n);
  if(to.parent)find(to.parent).n.open=true}
 function reveal(id){const r=id&&find(id);if(!r)return;let p=r.parent;while(p){p.open=true;p=find(p.id).parent}S.fold[view()+':'+r.space]=false}
-function setDone(id,v){const r=find(id);r.n.done=v;if(v)each(r.n.kids,k=>{k.done=true});else{delete r.n.ans;let p=r.parent;while(p){p.done=false;p=find(p.id).parent}}}
+function setDone(id,v){const r=find(id);r.n.done=v;if(v)each(r.n.kids,k=>{k.done=true});else{delete r.n.ans;delete r.n.end;let p=r.parent;while(p){p.done=false;delete p.end;p=find(p.id).parent}}}
 
 /* Rows: one flat, depth-first list per view */
 const view=()=>S.form==='sidebar'?'side':S.form==='overlay'?'over':'panel';
 const folded=(v,sid)=>S.fold[v+':'+sid]??(v==='side'&&sid!==S.space);
-const keep=n=>{if(S.hide&&n.done&&n.id!==edit?.id)return false;if(!query)return true;let hit=n.t.toLowerCase().includes(query.toLowerCase());each(n.kids,k=>{hit||=k.t.toLowerCase().includes(query.toLowerCase())});return hit};
+const keep=n=>{if(S.hide&&n.done&&n.id!==edit?.id)return false;if(!query)return true;let hit=hits(n);each(n.kids,k=>{hit||=hits(k)});return hit};
 const STEP={panel:22,over:22,side:18};
 function taskRows(sid,v,base,hang,through,moreBelow){
  const out=[];
@@ -509,10 +638,12 @@ function taskRows(sid,v,base,hang,through,moreBelow){
  walk(S.lists[sid],0,hang,through);return out}
 /* By status: one flat list of what can be acted on. A parent waits until its subtasks are finished, and of
    nested tasks in progress only the deepest shows. Order comes from the sort, so nothing is arranged by hand here */
-function buildFlat(v){const pool={ask:[],doing:[],todo:[],done:[]},busy=n=>n.kids.some(k=>!k.done&&(k.st==='doing'||asks(k)||busy(k)));
- for(const s of (v==='over'||S.scope==='project')?members(S.space):[sp(S.space)])(function f(a,up,path,from){for(const n of a){const g=statusOf(n),own=n.pri??0,got=n.pri==null?from:own;
-  const show=g==='done'?!up?.done:g==='doing'?!busy(n):g==='ask'||!n.kids.some(k=>!k.done);
-  if((show&&(!query||n.t.toLowerCase().includes(query.toLowerCase())))||edit?.id===n.id)pool[g].push({kind:'task',id:n.id,n,space:s.id,depth:0,cx:24,base:24,px:null,last:true,thr:[],kids:0,open:false,grp:g,path,got,rank:own>0?3:got>0?2:got<0?0:1});f(n.kids,n,[...path,n.t],got)}})(S.lists[s.id],null,[],0);
+const STAY=['wait','land','park'];
+const inScope=()=>S.form==='panel'&&scope()==='space'?[sp(S.space)]:S.form==='panel'&&scope()==='all'?SP.filter(s=>!s.up).flatMap(s=>members(s.id)):members(S.space);
+function buildFlat(v){const pool=Object.fromEntries(GR.map(([g])=>[g,[]])),busy=n=>n.kids.some(k=>!k.done&&(k.st==='doing'||onYou(k)||busy(k)));
+ for(const s of inScope())(function f(a,up,path,from,hush){for(const n of a){const g=statusOf(n),own=n.pri??0,got=n.pri==null?from:own;
+  const show=g==='done'?!up?.done:g==='doing'?!busy(n):g==='ask'||g==='rev'||STAY.includes(g)||!n.kids.some(k=>!k.done);
+  if((show&&(query?hits(n):!hush))||edit?.id===n.id)pool[g].push({kind:'task',id:n.id,n,space:s.id,depth:0,cx:24,base:24,px:null,last:true,thr:[],kids:0,open:false,grp:g,path,got,rank:own>0?3:got>0?2:got<0?0:1});f(n.kids,n,[...path,n.t],got,hush||STAY.includes(g))}})(S.lists[s.id],null,[],0);
  const by={pri:(a,b)=>b.rank-a.rank||b.n.m-a.n.m,m:(a,b)=>b.n.m-a.n.m,c:(a,b)=>b.n.c-a.n.c}[S.sort];
  for(const g in pool)pool[g].sort(g==='done'?(a,b)=>b.n.f-a.n.f:by);
  flatCount=Object.fromEntries(Object.entries(pool).map(([g,a])=>[g,a.length]));
@@ -530,27 +661,52 @@ const news=()=>Object.keys(S.unseen).map(id=>find(id)).filter(Boolean).sort((a,b
 let look=null;
 function looked(){if(!look)return false;const had=look.foc&&(look.sure||Date.now()-look.at>=800)&&S.unseen[look.id];if(had)saw(look.id);return had}
 const page=`<svg class="page" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.500h9l5 5v14H5z" fill="currentColor" stroke-linejoin="round"/><path class="cut" d="M8.500 12h7M8.500 16.500h7"/></svg>`;
-const under=(n,t)=>t||hasBody(n)?`<span class="sub${hasBody(n)?' has':''}"${hasBody(n)?' title="Open  o"':''}>${hasBody(n)?page:''}<span>${esc(t)}</span></span>`:'';
-const opened=id=>reading()&&!hist&&S.cur===id;
-function flatHTML(r,v){const n=r.n,q=r.grp==='ask',one=v==='panel'&&S.scope==='space',full=[...(one?[]:[sp(r.space).name]),...r.path],crumb=(full.length>2&&!one?[full[0],full.at(-1)]:full.slice(one?-1:0)).join(' › ');
- const cls=['row','flat',S.cur===n.id&&'cur',drag?.on&&drag.id===n.id&&'lift',lit(n.id)&&'flash',opened(n.id)&&'opened',!live(sp(r.space))&&'gone',n.done&&'done',q&&'ask',r.grp==='doing'&&'doing'].filter(Boolean).join(' ');
+/* The line under a title: everything short about a task, in one fixed order, on one line that is cut and never wraps */
+const extra=n=>{const w=n.row?needsOf(n):waitsOn(n),t=tagsOf(n);return(n.num?`<b class="num">#${n.num}</b>`:'')+(n.ref?`<b class="num" title="${n.plan||n.row?'ID in the plan':'ID'}">${esc(n.ref)}</b>`:'')+t.slice(0,2).map(x=>`<i class="tag" data-tag="${esc(x)}" title="Show only ${esc(x)}">${esc(x)}</i>`).join('')+(t.length>2?`<i class="tag" title="${esc(t.join(', '))}">+${t.length-2}</i>`:'')+(w.length?`<span class="on">${ic('wait',11)}<span>Waits for ${esc(n.row?w.join(', '):waitName(w[0]))}${w.length>1&&!n.row?` and ${w.length-1} more`:''}</span></span>`:'')};
+const under=(n,t)=>{const x=extra(n);return t||x||hasBody(n)?`<span class="sub${hasBody(n)?' has':''}"${hasBody(n)?' title="Open  o"':''}>${hasBody(n)?page:''}${x}${t?`<span>${esc(t)}</span>`:''}</span>`:''};
+const opened=id=>reading()&&!hist&&!texting&&S.cur===id;
+function flatHTML(r,v){const n=r.n,q=due2(n),one=v==='panel'&&scope()==='space',full=[...(one?[]:[sp(r.space).name]),...r.path],crumb=(full.length>2&&!one?[full[0],full.at(-1)]:full.slice(one?-1:0)).join(' › ');
+ const cls=['row','flat',S.cur===n.id&&'cur',drag?.on&&drag.id===n.id&&'lift',lit(n.id)&&'flash',opened(n.id)&&'opened',!live(sp(r.space))&&'gone',look2(n)].filter(Boolean).join(' ');
  const txt=edit?.id===n.id?`<textarea id="edit" rows="1" aria-label="Task" placeholder="What needs doing?" autocomplete="off" spellcheck="false">${esc(n.t)}</textarea>`:`<span class="q">${esc(n.t)}</span>`,subs=(n.ans?`<span class="ans">${esc(n.ans)}</span>`:'')+under(n,crumb);
  const t=n.done?n.f:S.sort==='c'?n.c:n.m;
- return`<div class="${cls}" id="${v}-${n.id}" data-id="${n.id}" role="treeitem" aria-level="2" aria-selected="${S.cur===n.id}" aria-checked="${n.done}" style="padding-left:39px">${dot(n.id)}<span class="pill" style="left:6px"></span><button class="box" tabindex="-1" data-a="${q?'open':'tick'}" aria-label="${q?'Open this decision':n.done?'Reopen':'Finish'}" style="left:17px">${q?'?':ic('check')}</button><span class="tt${edit?.id===n.id?' ed':''}">${txt}${subs}</span><span class="end">${n.pri==null&&r.got?priIcon({pri:r.got},' from'):priIcon(n)}<time title="Created ${agoLong(n.c)}, changed ${agoLong(n.m)}">${ago(t)}</time>${chip(n.done?n.by:n.who)||'<i class="who none"></i>'}</span></div>`}
-const groups=(v,tag)=>GR.filter(([g])=>v==='over'||!(g==='ask'&&!flatCount.ask)&&!(g==='done'&&S.hide)).map(([g,t])=>{const mine=rows.filter(r=>r.grp===g),shut=v!=='over'&&S.gfold[g]&&!query,more=shut?0:flatCount[g]-mine.length;
- return`<div class="${tag} gbox" data-g="${g}" role="group" aria-label="${t}">${v==='over'?`<div class="grp"><b>${t}</b><small>${flatCount[g]}</small></div>`:`<button class="grp" data-a="gfold" data-g="${g}" tabindex="-1" aria-expanded="${!shut}"><b>${t}</b><small>${flatCount[g]}</small>${ic(shut?'right':'down',11)}${shut&&news().some(r=>statusOf(r.n)===g&&(S.scope==='project'?proj(r.space)===proj(S.space):r.space===S.space))?'<i class="new in" title="Something new inside"></i>':''}</button>`}${mine.map(r=>flatHTML(r,v)).join('')}${!flatCount[g]&&!shut?'<div class="none">Nothing here.</div>':''}${g==='done'&&more>0&&!S.hide?`<button class="more" data-a="alldone" tabindex="-1">Show ${more} more</button>`:''}${g==='todo'&&!query&&!shut?`<button class="more" data-a="more" data-sp="${S.space}" tabindex="-1">${ic('plus',13)}Add task</button>`:''}</div>`}).join('');
+ return`<div class="${cls}" id="${v}-${n.id}" data-id="${n.id}" role="treeitem" aria-level="2" aria-selected="${S.cur===n.id}" aria-checked="${n.done}" style="padding-left:39px">${dot(n.id)}<span class="pill" style="left:6px"></span><button class="box" tabindex="-1" data-a="${q?'open':'tick'}" aria-label="${q?assumed(n)?'Review this decision':'Open this decision':n.done?'Reopen':'Finish'}" style="left:17px">${boxIcon(n)}</button><span class="tt${edit?.id===n.id?' ed':''}">${txt}${subs}</span><span class="end">${n.pri==null&&r.got?priIcon({pri:r.got},' from'):priIcon(n)}<time title="Created ${agoLong(n.c)}, changed ${agoLong(n.m)}">${ago(t)}</time>${chip(n.done?n.by:n.who)||'<i class="who none"></i>'}</span></div>`}
+const groups=(v,tag)=>GR.filter(([g])=>!(RARE.includes(g)&&!flatCount[g]&&!(v==='over'&&g==='ask'))&&(v==='over'||!(g==='done'&&S.hide))).map(([g,t])=>{const mine=rows.filter(r=>r.grp===g),shut=v!=='over'&&S.gfold[g]&&!query,more=shut?0:flatCount[g]-mine.length;
+ return`<div class="${tag} gbox" data-g="${g}" role="group" aria-label="${t}">${v==='over'?`<div class="grp"><b>${t}</b><small>${flatCount[g]}</small></div>`:`<button class="grp" data-a="gfold" data-g="${g}" tabindex="-1" aria-expanded="${!shut}"><b>${t}</b><small>${flatCount[g]}</small>${ic(shut?'right':'down',11)}${shut&&news().some(r=>statusOf(r.n)===g&&(scope()==='all'||(scope()==='project'?proj(r.space)===proj(S.space):r.space===S.space)))?'<i class="new in" title="Something new inside"></i>':''}</button>`}${mine.map(r=>flatHTML(r,v)).join('')}${!flatCount[g]&&!shut?'<div class="none">Nothing here.</div>':''}${g==='done'&&more>0&&!S.hide?`<button class="more" data-a="alldone" tabindex="-1">Show ${more} more</button>`:''}${g==='todo'&&!query&&!shut?`<button class="more" data-a="more" data-sp="${S.space}" tabindex="-1">${ic('plus',13)}Add task</button>`:''}</div>`}).join('');
 const byHand=()=>{tell('Sorted by '+SORT[S.sort]+'. Press v for the outline to arrange by hand',false);draw()};
-function setStatus(id,g,by){const n=find(id)?.n;if(!n||g==='ask')return;if(asks(n))return openDoc(id);const w=GR.find(x=>x[0]===g)[1];
- if(change({done:'Finish ',doing:'Start ',todo:n.done?'Reopen ':'Stop '}[g]+name(id),()=>{S.gfold[g]=false;if(g==='done')setDone(id,true);else{if(n.done)setDone(id,false);g==='doing'?n.st='doing':delete n.st}},by)){flash=id;tell(name(id)+': '+w.toLowerCase())}draw()}
+function setStatus(id,g,by){if(g==='ask')g='you';const n=find(id)?.n;if(!n||['rev','wait'].includes(g))return;if(due2(n)&&g!=='drop')return openDoc(id);const w=ST.find(x=>x[0]===g)[1],was=heldNow();
+ if(change({done:'Finish ',doing:'Start ',todo:n.done?'Reopen ':own(n)==='doing'?'Stop ':'Back to do: ',land:'Landed: ',park:'Park ',drop:'Drop ',you:'Waiting on you: '}[g]+name(id),()=>{S.gfold[{drop:'done',you:'ask'}[g]||g]=false;
+  if(g==='drop'){const a=[n];each(n.kids,k=>a.push(k));const open=a.filter(k=>!k.done);setDone(id,true);for(const k of open.length?open:[n])k.end='drop'}
+  else if(g==='done'){if(n.end)delete n.end;setDone(id,true)}else{if(n.done)setDone(id,false);g==='todo'?delete n.st:n.st=g}},by)){flash=id;tell(name(id)+': '+w.toLowerCase()+freed(was))}draw()}
+/* Finishing what others wait for says so, and they lose their mark by themselves */
+const heldNow=()=>{const a=new Set();for(const s of SP)each(S.lists[s.id],n=>{if(!n.done&&waitsOn(n).length)a.add(n.id)});return a};
+const freed=was=>{const now=heldNow(),a=[...was].filter(i=>!now.has(i)&&find(i)&&!find(i).n.done);return a.length?`. ${name(a[0])}${a.length>1?` and ${a.length-1} more`:''} can start`:''};
+const peers=id=>{const s=proj(find(id).space),a=[];for(const x of members(s))each(S.lists[x.id],n=>a.push([n,x.id]));return a};
+const allTags=id=>{const m=new Map();for(const[n]of peers(id))for(const t of tagsOf(n))m.set(t,(m.get(t)||0)+1);for(const r of planOf(find(id).space)?.all??[])for(const t of tagsOf(r))m.set(t,m.get(t)||0);return[...m].sort((a,b)=>b[1]-a[1]).map(x=>x[0])};
+const setList=(n,k,v,on)=>{const a=list(n[k]).filter(x=>x!==v);if(on)a.push(v);a.length?n[k]=a.join(','):delete n[k]};
+function setTag(id,t,on=!tagsOf(find(id).n).includes(t)){t=t.trim().replace(/^#/,'').replace(/[\s,]+/g,'-').toLowerCase();if(!t)return;if(change(`${on?'Label':'Take the label'} ${on?name(id)+' '+t:t+' off '+name(id)}`,()=>setList(find(id).n,'tags',t,on)))tell(`${name(id)}: ${on?'':'no longer '}${t}`);draw();show()}
+const tagMenu=(id,x,y)=>{const mine=tagsOf(find(id).n),a=[...new Set([...mine,...allTags(id)])].slice(0,8);openMenu([...a.map((t,i)=>({t,k:String(i+1),av:on(mine.includes(t)),f:()=>setTag(id,t)})),...(a.length?['-']:[]),{t:'New label…',k:'n',f:()=>askFor('New label','',v=>setTag(id,v,true),x,y)}],x,y,'Labels')};
+/* A task can't wait for itself, for a step of its own, or for something that waits for it */
+const couldWait=id=>{const me=find(id),no=new Set([id]);each(me.n.kids,k=>no.add(k.id));let p=me.parent;while(p){no.add(p.id);p=find(p.id).parent}
+ for(let grew=true;grew;){grew=false;for(const[n]of peers(id))if(!no.has(n.id)&&list(n.wait).some(w=>no.has(w))){no.add(n.id);grew=true}}
+ const mine=list(me.n.wait),near=([n,s])=>(mine.includes(n.id)?0:me.sibs.includes(n)?1:s===me.space?2:3);return peers(id).filter(([n])=>!n.done&&!no.has(n.id)).sort((a,b)=>near(a)-near(b)).slice(0,8)};
+function setWait(id,w){const n=find(id).n,add=!list(n.wait).includes(w);if(change(`${add?'Make':'Stop'} ${name(id)} ${add?'wait':'waiting'} for ${name(w)}`,()=>setList(n,'wait',w,add)))tell(`${name(id)} ${add?'waits':'no longer waits'} for ${name(w)}`);draw();show()}
+const waitMenu=(id,x,y)=>{const mine=list(find(id).n.wait);const a=couldWait(id);if(!a.length){tell('Nothing else here it could wait for',false);return draw()}openMenu([...a.map(([n,s],i)=>({t:n.t.length>38?n.t.slice(0,37)+'…':n.t,sub:s===find(id).space?'':sp(s).name,k:String(i+1),av:on(mine.includes(n.id)),f:()=>setWait(id,n.id)}))],x,y,'Waits for')};
+const refMenu=(id,x,y)=>askFor('ID, such as a branch or ticket',find(id).n.ref||'',v=>{const n=find(id).n;if(change(v?`Give ${name(id)} the ID ${v}`:`Take the ID off ${name(id)}`,()=>{v?n.ref=v:delete n.ref}))tell(v?`${name(id)} is ${v}`:'No ID on '+name(id));draw();show()},x,y);
+/* One short line of text, asked for where the menu was */
+let asked=null;
+function askFor(label,value,f,x,y){const d=document.createElement('label');d.id='ask1';d.innerHTML=`<span>${esc(label)}</span><input id="askin" autocomplete="off" spellcheck="false">`;document.body.append(d);asked=f;const i=$('#askin');i.value=value;d.style.left=Math.max(6,Math.min(x,innerWidth-d.offsetWidth-6))+'px';d.style.top=Math.max(6,Math.min(y,innerHeight-d.offsetHeight-6))+'px';i.focus();i.select();
+ i.addEventListener('blur',()=>setTimeout(()=>{if($('#ask1')===d)askDone(false)}))}
+function askDone(ok){const d=$('#ask1');if(!d||!asked)return;const f=asked,v=$('#askin').value.trim();asked=null;d.remove();focusTree();if(ok)f(v)}
 function setPri(id,p){const n=find(id).n;change(`Make ${name(id)} ${PRI[p].toLowerCase()} importance`,()=>{p?n.pri=p:delete n.pri});tell(name(id)+': '+PRI[p].toLowerCase()+' importance');draw();show()}
 function assign(id,w){const n=find(id).n;if(change(w?`Assign ${name(id)} to ${whoName(w).toLowerCase()}`:'Unassign '+name(id),()=>{w?n.who=w:delete n.who}))tell(w?`Assigned to ${whoFull(w)}${S.listen[w]?', who is listening for tasks':''}`:'Nobody is on '+name(id));draw()}
 const at=id=>{const q=rowEl(id).getBoundingClientRect();return[q.left+60,q.bottom+2]},on=b=>`<i class="sel">${b?ic('check',12):''}</i>`;
-const statusMenu=(id,x,y)=>{const n=find(id).n;openMenu(GR.filter(([g])=>g!=='ask').map(([g,t],i)=>({t,k:String(i+1),av:on(statusOf(n)===g),f:()=>setStatus(id,g)})),x,y,'Status')};
+const statusMenu=(id,x,y)=>{const n=find(id).n;openMenu(ST.flatMap(([g,t,sub],i)=>[...(i===3?['-']:[]),{t,sub,k:String(i+1),av:on(own(n)===g),f:()=>setStatus(id,g)}]),x,y,'Status')};
 const priMenu=(id,x,y)=>{const n=find(id).n;openMenu([1,0,-1].map((p,i)=>({t:PRI[p],k:String(i+1),av:on((n.pri||0)===p),f:()=>setPri(id,p)})),x,y,'Importance')};
-const whoMenu=(id,x,y)=>{const n=find(id).n,list=['you',...AG.filter(([s])=>live(sp(s))&&proj(s)===proj(S.space)).map(([s,r])=>s+':'+r),''];openMenu(list.map((w,i)=>({t:whoFull(w),sub:S.listen[w]?'listening':'',k:String(i+1),av:on((n.who||'')===w),f:()=>assign(id,w)})),x,y,'Assign to')};
+const whoMenu=(id,x,y)=>{const n=find(id).n,list=['you',...AG.filter(([s])=>live(sp(s))&&proj(s)===proj(find(id).space)).map(([s,r])=>s+':'+r),''];openMenu(list.map((w,i)=>({t:whoFull(w),sub:S.listen[w]?'listening':'',k:String(i+1),av:on((n.who||'')===w),f:()=>assign(id,w)})),x,y,'Assign to')};
 function setView(v){if(S.form==='sidebar'){tell('The sidebar only has the outline',false);return draw()}commit();S.view=v;draw();show()}
-const viewMenu=(x,y)=>openMenu([{t:'Outline, arranged by hand',k:S.view==='status'?'v':'',av:on(S.view!=='status'),f:()=>setView('outline')},{t:'By status',k:S.view==='status'?'':'v',av:on(S.view==='status'),f:()=>setView('status')},'-',...Object.entries(SORT).map(([k,t],i)=>({t:'Sort by '+t,k:String(i+1),av:on(S.view==='status'&&S.sort===k),f:()=>{S.sort=k;setView('status')}})),'-',{t:'Hide finished tasks',k:'d',av:on(S.hide),f:()=>{S.hide=!S.hide;draw()}}],x,y,'View');
+const viewMenu=(x,y)=>inPlan()?openMenu([{t:'Show finished rows',k:'d',av:on(S.pdone),f:()=>{S.pdone=!S.pdone;draw()}},{t:'Show the file',k:'',f:()=>{file=true;draw()}}],x,y,'View'):openMenu([{t:'Outline, arranged by hand',k:S.view==='status'?'v':'',av:on(S.view!=='status'),f:()=>setView('outline')},{t:'By status',k:S.view==='status'?'':'v',av:on(S.view==='status'),f:()=>setView('status')},'-',...Object.entries(SORT).map(([k,t],i)=>({t:'Sort by '+t,k:String(i+1),av:on(S.view==='status'&&S.sort===k),f:()=>{S.sort=k;setView('status')}})),'-',{t:'Hide finished tasks',k:'d',av:on(S.hide),f:()=>{S.hide=!S.hide;draw()}},'-',{t:'Edit as text, or paste a list',k:'E',av:on(false),f:openText}],x,y,'View');
 function build(v){
+ if(inPlan())return planReady?planRows():[];
  if(flat()&&v!=='side')return buildFlat(v);
  const out=[];
  if(v==='side'){
@@ -561,12 +717,45 @@ function build(v){
     out.push({kind:'space',id:'s:'+x.id,space:x.id,depth:0,cx,base:cx+20,px:depth?31:null,last,thr:[],open:ts.length>0||more,fold:f,kids:ts.length});
     out.push(...ts)};
    one(s,0,true);kids.forEach((k,i)=>one(k,1,i===kids.length-1))}
- }else for(const s of (v==='over'||S.scope==='project')?family(S.space):[sp(S.space)]){
+ }else for(const s of v!=='over'&&scope()==='space'?[sp(S.space)]:v!=='over'&&scope()==='all'?SP.filter(s=>!s.up).flatMap(s=>family(s.id)):family(S.space)){
   if(query&&v==='panel'&&!S.lists[s.id].some(keep))continue;
-  const f=!query&&v==='panel'&&S.scope==='project'&&folded(v,s.id);
+  const f=!query&&v==='panel'&&scope()!=='space'&&folded(v,s.id);
   out.push({kind:'space',id:'s:'+s.id,space:s.id,depth:0,cx:29,base:29,px:null,last:true,thr:[],fold:f,open:false,kids:1});
   if(!f)out.push(...taskRows(s.id,v,29,null,[],false))}
  return out}
+
+/* The Plan tab. Open rows under their headings; what is finished stays out of the way until asked for */
+const planKeep=n=>query?hits(n)||n.kids.some(planKeep):S.pdone||!n.done||n.kids.some(planKeep);
+function planRows(){const out=[];for(const g of planOf(S.space).groups){if(!g.rows.some(planKeep))continue;const f=!query&&!!S.pfold[g.id];
+  out.push({kind:'head',id:g.id,n:g,space:S.space,depth:0,fold:f,kids:1,open:!f});
+  if(!f)(function walk(a,d,up){for(const n of a.filter(planKeep)){const k=n.kids.filter(planKeep).length,open=k>0&&(!!query||!S.pfold[n.id]);out.push({kind:'plan',id:n.id,n,space:S.space,depth:d,up,kids:k,open});if(open)walk(n.kids,d+1,n.id)}})(g.rows,0,g.id)}
+ return out}
+const planOpen=s=>{const P=planOf(s);return P?P.all.filter(n=>!n.done).length:0};
+function planHTML(r){const n=r.n,cls=['row',S.cur===r.id&&'cur',opened(r.id)&&'opened',lit(r.id)&&'flash'],at=`id="panel-${r.id}" data-id="${r.id}" role="treeitem" aria-selected="${S.cur===r.id}"`;
+ if(r.kind==='head'){const open=planOf(S.space).all.filter(x=>x.sec===n.t&&!x.done).length;return`<div class="${[...cls,'phead'].filter(Boolean).join(' ')}" ${at} aria-level="1" aria-expanded="${!r.fold}"><span class="pill" style="left:0"></span><i class="chev" style="left:8px">${ic(r.fold?'right':'down')}</i><span class="tt">${esc(n.t)}</span><span class="end"><span class="cnt" title="${open} open">${open||''}</span></span></div>`}
+ const x=34+r.depth*22,mine=planTask(n.key),go=mine&&own(mine.n);
+ return`<div class="${[...cls,'prow',n.done?'done':go==='doing'&&'doing'].filter(Boolean).join(' ')}" ${at} aria-level="${r.depth+2}" ${r.kids?`aria-expanded="${r.open}"`:''} style="padding-left:${x+15}px"><span class="pill" style="left:${x-14}px"></span>${r.kids?`<button class="chev" tabindex="-1" data-a="pfold" aria-label="${r.open?'Fold':'Unfold'}" style="left:${x-25}px">${ic(r.open?'down':'right')}</button>`:''}<i class="pdot" style="left:${x-5}px" title="${n.done?'Finished in the plan':go==='doing'?'Somebody is on it':'Open in the plan'}">${n.done?ic('check',11):''}</i>
+  <span class="tt"><span class="q">${esc(n.t)}</span>${under(n,gist(n))}</span><span class="end">${mine?`<button class="mine" tabindex="-1" data-a="totask" title="A task in ${esc(sp(mine.space).name)}, ${ST.find(g=>g[0]===go)[1].toLowerCase()}. Go to it" aria-label="Go to its task">${avatar(sp(mine.space))}</button>`:n.done?'':`<button class="add" tabindex="-1" data-a="make" title="Make it a task  m" aria-label="Make it a task">${ic('plus',13)}</button>`}<span class="cnt"></span></span></div>`}
+const readOnly=()=>{tell('The plan is read-only here. Press m to make a task from a row',false);draw()};
+function foldPlan(id,v){S.pfold[id]=v??!S.pfold[id];if(!S.pfold[id])delete S.pfold[id];S.cur=id;draw();show()}
+function makeMenu(id,x,y){const p=planNode(id);if(!p||p.head)return readOnly();const mine=planTask(p.key);if(mine)return toTask(p.key);
+ const a=[sp(S.space),...members(S.space).filter(s=>s.id!==S.space&&live(s))];openMenu(a.map((s,i)=>({t:s.name,sub:i?'':'this space',k:String(i+1),av:avatar(s),f:()=>makeTask(p,s.id)})),x,y,'Make it a task in')}
+/* The task holds its title and a link. Its text stays in the plan, so there is only ever one to keep up to date */
+function makeTask(p,s){const n=T(p.t);n.plan=p.key;if(p.ref)n.ref=p.ref;if(p.tags)n.tags=p.tags;const w=p.needs.map(k=>planTask(k)?.n).filter(x=>x&&!x.done).map(x=>x.id);if(w.length)n.wait=w.join(',');
+ change(`Make ${name(p.id)} a task, from the plan`,()=>S.lists[s].unshift(n));tell(`Made it a task in ${sp(s).name}`);flash=p.id;draw();focusTree()}
+function toTask(k){const r=planTask(k);if(!r)return;leaving(()=>{if(S.space!==r.space)S.space=r.space;S.scope='space';reveal(r.n.id);S.cur=flash=r.n.id});draw();focusTree();show()}
+function toPlan(n){const s=find(n.id).space,p=planRow(s,n.plan);if(!p)return;leaving(()=>{if(proj(s)!==proj(S.space))S.space=s;if(S.form!=='panel')S.form='panel';S.scope='plan';planReady=true;S.open=true;query=null;if(p.done)S.pdone=true;const P=planOf(s);delete S.pfold[P.groups.find(g=>g.t===p.sec).id];for(const x of P.all)if(x.kids.includes(p))delete S.pfold[x.id];S.cur=flash=p.id});draw();focusTree();show()}
+function planKey(r,k){const n=r.n,i=rows.indexOf(r),head=r.kind==='head',q=rowEl(r.id).getBoundingClientRect();
+ if(k==='ArrowRight'||k==='l'){head&&r.fold||!head&&r.kids&&!r.open?foldPlan(r.id,false):r.open&&go(rows[i+1]?.id);return true}
+ if(k==='ArrowLeft'||k==='h'){head?r.fold||foldPlan(r.id,true):r.open?foldPlan(r.id,true):go(r.up);return true}
+ if(k==='Enter'||k==='o'){head&&k==='Enter'?foldPlan(r.id):reading()&&!hist?closeDoc():openDoc(r.id);return true}
+ if(k==='d'){S.pdone=!S.pdone;draw();show();return true}
+ if(k==='m'){makeMenu(r.id,q.left+60,q.bottom+2);return true}
+ if(k==='v'){tell('The plan keeps the order of its file',false);draw();return true}
+ if([' ','x','e','F2','Tab','Backspace','Delete','s','S','a','p','b','t','w','i','E'].includes(k)){readOnly();return true}
+ return false}
+const skeleton=()=>'<div class="skel" aria-label="Reading the plan">'+[46,78,64,84,38,70,58,80].map((w,i)=>`<i style="width:${w}%${i%4?';margin-left:24px':''}"></i>`).join('')+'</div>';
+const planBody=()=>{const P=planOf(S.space),dn=P.all.filter(n=>n.done).length;return`<button class="src" data-a="pfile" tabindex="-1" title="Show the file">${ic('file',12)}<span>${esc(P.file)} on ${esc(P.on)}</span><em>read-only</em></button>`+(planReady?rows.map(planHTML).join('')+(query?rows.length?'':'<div class="none">No row matches.</div>':`${rows.length?'':'<div class="none">Everything in the plan is finished.</div>'}<button class="more" data-a="pdone" tabindex="-1">${S.pdone?'Hide':'Show'} ${dn} finished</button>`):skeleton())};
 
 /* Drawing */
 const avatar=(s,x)=>`<span class="av" style="background:${live(s)?s.c:'#5f6368'}${x==null?'':`;left:${x-9}px`}">${esc(s.name[0].toUpperCase())}</span>`;
@@ -580,40 +769,45 @@ function rowHTML(r,v){
  if(r.open)g+=`<i class="ln" style="left:${r.cx}px;top:${r.kind==='task'?24:25}px;bottom:0"></i>`;
  const gone=!live(sp(r.space)),cls=['row',cur&&'cur',moving&&'lift',lit(r.id)&&'flash',opened(r.id)&&'opened',gone&&'gone'];
  if(r.kind==='space'){const s=sp(r.space),n=openCount(s.id),side=v==='side';
-  const chev=side||(v==='panel'&&S.scope==='project')?`<button class="chev" tabindex="-1" data-a="fold" aria-label="${r.fold?'Show':'Hide'} tasks" style="left:${r.cx-9-(side&&r.px!=null?14:17)}px">${ic(r.fold?'right':'down')}</button>`:'';
+  const chev=side||(v==='panel'&&scope()!=='space')?`<button class="chev" tabindex="-1" data-a="fold" aria-label="${r.fold?'Show':'Hide'} tasks" style="left:${r.cx-9-(side&&r.px!=null?14:17)}px">${ic(r.fold?'right':'down')}</button>`:'';
   return `<div class="${[...cls,'sec',side&&s.id===S.space&&'here'].filter(Boolean).join(' ')}" id="${v}-${r.id}" data-id="${r.id}" role="treeitem" aria-level="1" aria-expanded="${!r.fold}" aria-selected="${cur}" style="padding-left:${r.cx+18}px">
-   ${g}${dot(r.id)}<span class="pill" style="left:${r.cx-(side&&r.px!=null?14:side?17:r.cx)}px"></span>${chev}${avatar(s,r.cx)}<span class="tt">${esc(s.name)}${v==='panel'&&S.scope==='space'&&s.up?` <em>in ${esc(sp(s.up).name)}</em>`:gone?' <em>closed</em>':''}</span>
+   ${g}${dot(r.id)}<span class="pill" style="left:${r.cx-(side&&r.px!=null?14:side?17:r.cx)}px"></span>${chev}${avatar(s,r.cx)}<span class="tt">${esc(s.name)}${v==='panel'&&scope()!=='project'&&s.up?` <em>in ${esc(sp(s.up).name)}</em>`:gone?' <em>closed</em>':''}</span>
    <span class="end">${gone?'':`<button class="add" tabindex="-1" data-a="add" aria-label="Add a task to ${esc(s.name)}" title="Add a task here">${ic('plus',13)}</button>`}<span class="cnt" title="${n} open">${n||''}</span></span>${side&&!gone?`<span class="mark ${s.st}"></span>`:''}</div>`}
  const n=r.n,all=total(n);let dn=0;each(n.kids,k=>{if(k.done)dn++});
- const q=asks(n);if(n.done)cls.push('done');if(q)cls.push('ask');else if(n.st==='doing'&&!n.done)cls.push('doing');if(tick===n.id)cls.push('tick');
+ const q=due2(n);cls.push(look2(n));if(tick===n.id)cls.push('tick');
  const txt=edit?.id===n.id?`<textarea id="edit" rows="1" ${v==='side'?'wrap="off"':''} aria-label="Task" placeholder="What needs doing?" autocomplete="off" spellcheck="false">${esc(n.t)}</textarea>`:`<span class="q">${esc(n.t)||'&nbsp;'}</span>`,whole=v==='side'?(edit?.id===n.id?txt:`<span class="tt" title="${esc(n.t)}">${txt}</span>`):`<span class="tt${edit?.id===n.id?' ed':''}">${txt}${under(n,gist(n))}</span>`;
  return `<div class="${cls.filter(Boolean).join(' ')}" id="${v}-${n.id}" data-id="${n.id}" role="treeitem" aria-level="${r.depth+2}" aria-selected="${cur}" aria-checked="${n.done}" ${r.kids?`aria-expanded="${r.open}"`:''} style="padding-left:${r.cx+15}px">
   ${g}${dot(n.id)}<span class="pill" style="left:${r.cx-12}px"></span>${r.kids?`<button class="chev" tabindex="-1" data-a="fold" aria-label="${r.open?'Fold':'Unfold'}" style="left:${r.px!=null?r.px+(STEP[v]>18?2:-1):r.cx-22}px">${ic(r.open?'down':'right')}</button>`:''}
-  <button class="box" tabindex="-1" data-a="${q?'open':'tick'}" aria-label="${q?'Open this decision':n.done?'Reopen':'Finish'}" style="left:${r.cx-7}px">${q?'?':ic('check')}</button>${whole}
+  <button class="box" tabindex="-1" data-a="${q?'open':'tick'}" aria-label="${q?assumed(n)?'Review this decision':'Open this decision':n.done?'Reopen':'Finish'}" style="left:${r.cx-7}px">${boxIcon(n)}</button>${whole}
   <span class="end">${edit?.id===n.id||gone?'':`<button class="add" tabindex="-1" data-a="sub" aria-label="Add a subtask" title="Add a subtask">${ic('plus',13)}</button>`}${v==='side'?'':priIcon(n)+(n.done?'':chip(n.who))}${v==='side'&&hasBody(n)?`<span class="sub has" title="Open  o">${page}</span>`:''}<span class="cnt" title="${all?dn+' of '+all+' done':''}">${all?dn+'/'+all:''}</span></span></div>`}
-const hints=()=>writing?'<span><kbd>⌘B</kbd> bold</span><span><kbd>⌘I</kbd> italic</span><span><kbd>esc</kbd> done</span>':hist?'<span><kbd>⌘Z</kbd> undo</span><span><kbd>⇧⌘Z</kbd> redo</span><span><kbd>⌥⌘Z</kbd> undo a run</span><span><kbd>esc</kbd> close</span>':reading()&&asks(docNode())?'<span><kbd>1–3</kbd> choose</span><span><kbd>⌘↩</kbd> send</span><span><kbd>n</kbd> next</span><span><kbd>esc</kbd> close</span>':edit?'<span><kbd>↩</kbd> next task</span><span><kbd>⇥</kbd> nest</span><span><kbd>esc</kbd> stop</span>':flat()?'<span><kbd>space</kbd> done</span><span><kbd>s</kbd> start</span><span><kbd>a</kbd> assign</span><span><kbd>p</kbd> importance</span><span><kbd>v</kbd> outline</span>':'<span><kbd>↩</kbd> new</span><span><kbd>space</kbd> done</span><span><kbd>⇥</kbd> nest</span><span><kbd>?</kbd> keys</span><span><kbd>⌥ ↑↓</kbd> move</span>';
+const hints=()=>writing?'<span><kbd>⌘B</kbd> bold</span><span><kbd>⌘I</kbd> italic</span><span><kbd>esc</kbd> done</span>':hist?'<span><kbd>⌘Z</kbd> undo</span><span><kbd>⇧⌘Z</kbd> redo</span><span><kbd>⌥⌘Z</kbd> undo a run</span><span><kbd>esc</kbd> close</span>':texting?'<span><kbd>⌘↩</kbd> save</span><span><kbd>⇥</kbd> nest</span><span><kbd>esc</kbd> close</span>':inPlan()?'<span><kbd>o</kbd> read</span><span><kbd>m</kbd> make a task</span><span><kbd>d</kbd> finished</span><span><kbd>/</kbd> filter</span><span><kbd>?</kbd> keys</span>':reading()&&due2(docNode())?'<span><kbd>1–3</kbd> choose</span><span><kbd>⌘↩</kbd> send</span><span><kbd>n</kbd> next</span><span><kbd>esc</kbd> close</span>':edit?'<span><kbd>↩</kbd> next task</span><span><kbd>⇥</kbd> nest</span><span><kbd>esc</kbd> stop</span>':flat()?'<span><kbd>space</kbd> done</span><span><kbd>s</kbd> start</span><span><kbd>a</kbd> assign</span><span><kbd>p</kbd> importance</span><span><kbd>v</kbd> outline</span>':'<span><kbd>↩</kbd> new</span><span><kbd>space</kbd> done</span><span><kbd>⇥</kbd> nest</span><span><kbd>?</kbd> keys</span><span><kbd>⌥ ↑↓</kbd> move</span>';
 /* A message takes the hint strip's place, so it never covers a task */
 const strip=h=>toast?`<div class="toast"><span>${esc(toast.t)}</span>${toast.open?'<button data-a="open">Open</button>':toast.undo?'<button data-a="undo">Undo</button>':''}${toast.undo===true&&run().length>=MANY?`<button data-a="undorun" title="⌥⌘Z">Undo all ${run().length}</button>`:''}${toast.seen?'<button data-a="unsee">Undo</button>':''}${toast.redo?`<button data-a="redon">Redo all ${toast.redo}</button>`:toast.again?`<button data-a="undon">Undo all ${toast.again}</button>`:''}</div>`:h?`<div class="hint">${h}</div>`:'';
 const foot=()=>hints()+(S.form==='overlay'&&!flat()?'<span><kbd>[ ]</kbd> space</span>':'');
 const tools=()=>`<button class="ib" data-a="view" aria-label="View and order" title="View and order  v" aria-pressed="${flat()}">${ic('view')}</button><button class="ib" data-a="find" aria-label="Filter" title="Filter  /" aria-pressed="${query!=null}">${ic('search')}</button><button class="ib" data-a="hist" aria-label="History" title="History  z" aria-pressed="${hist}">${ic('clock')}</button>`;
+const crumb=()=>{const s=sp(S.space),u=s.up&&sp(s.up);return scope()==='all'?'<span class="ttl">All tasks</span>':scope()==='space'&&u?`<button class="up" data-a="project" title="All of ${esc(u.name)}">${esc(u.name)}</button><i class="sl">/</i><span class="ttl">${esc(s.name)}</span>`:`<span class="ttl">${esc(sp(proj(S.space)).name)}</span>`};
+const tabCount=k=>k==='plan'?planOpen(S.space):(k==='space'?[sp(S.space)]:k==='project'?members(S.space):SP).reduce((a,s)=>a+openCount(s.id),0);
 const pill=()=>{const n=news().length;return n?`<button class="pill-new" data-a="whatsnew" title="What agents added since you last looked"><i class="new"></i>${n}<span> new</span></button>`:''};
 const finder=()=>query==null?'':`<label class="find">${ic('search')}<input id="q" value="${esc(query)}" placeholder="Filter tasks" aria-label="Filter tasks" autocomplete="off"></label>`;
 const treeAttr=label=>`role="tree" tabindex="0" aria-label="${label}"`;
 
-function drawTerm(){const dn=file&&reading()&&!hist&&docNode(),term=dn&&(hasBody(dn)||DOCS[dn.doc]?.opts)?`<header>${esc(fileName().replace('tasks.md','notes/'+noteName(dn)+'.md'))} <span>in Herdr’s memory folder</span></header><pre>${esc(docMd(dn))}</pre>`:file?`<header>${esc(fileName())} <span>in Herdr’s memory folder</span></header><pre>${esc(md())}</pre>`:`<header>${sp(S.space).st==='idle'?'shell':'agent'} <span>${esc(sp(S.space).name)}</span></header><pre>${TERM[S.space]}${log[S.space]||''}› <i id="cursor"></i></pre>`;
+function drawTerm(){const P=file&&inPlan()&&planOf(S.space),dn=file&&!P&&reading()&&!hist&&docNode(),term=P?`<header>${esc(P.file)} <span>in ${esc(sp(proj(S.space)).name)}, on ${esc(P.on)}</span></header><pre>${esc(P.text)}</pre>`:dn&&(hasBody(dn)||DOCS[dn.doc]?.opts)?`<header>${esc(fileName().replace('tasks.md','notes/'+noteName(dn)+'.md'))} <span>in Herdr’s memory folder</span></header><pre>${esc(docMd(dn))}</pre>`:file?`<header>${esc(fileName())} <span>in Herdr’s memory folder</span></header><pre>${esc(md())}</pre>`:`<header>${sp(S.space).st==='idle'?'shell':'agent'} <span>${esc(sp(S.space).name)}</span></header><pre>${TERM[S.space]}${log[S.space]||''}› <i id="cursor"></i></pre>`;
  if(term!==shownTerm){const top=$('#term pre')?.scrollTop||0;$('#term').innerHTML=shownTerm=term;$('#term pre').scrollTop=file?top:1e6}
  $('#bfile').setAttribute('aria-pressed',file);}
 let rows=[];
 function draw(){
  if(S.form!=='overlay'&&S.form!=='panel')query=null;if(hist&&S.form!=='sidebar'&&!S.open)hist=false;
  const v=view();rows=build(v);
+ /* Each side keeps its own place: the list's, and the plan's */
+ if(inPlan()&&!isPlan(S.cur)){taskCur=S.cur;S.cur=planCur}else if(!inPlan()&&isPlan(S.cur))S.cur=taskCur;
  if(S.cur&&!rows.some(r=>r.id===S.cur)){const r=find(S.cur);let p=r?.parent;while(p&&!rows.some(x=>x.id===p.id))p=find(p.id).parent;S.cur=p?p.id:null}
- S.cur??=rows.find(r=>r.space===S.space&&r.kind==='task')?.id??rows[0]?.id??null;
+ S.cur??=rows.find(r=>r.space===S.space&&(r.kind==='task'||r.kind==='plan'))?.id??rows[0]?.id??null;if(isPlan(S.cur))planCur=S.cur;
+ if(inPlan()&&!planReady)setTimeout(()=>{if(!planReady){planReady=true;draw()}},420);
  if(look?.id!==S.cur){looked();look={id:S.cur,at:Date.now(),sure:false,foc:document.activeElement===tree()||look?.foc&&!!edit}}
  if(reading()&&!hist)saw(S.cur);markNew();
  const had=tree()&&document.activeElement===tree(),scroll={};
  for(const s of['#list','#cols','#spaces']){const e=$(s);if(e)scroll[s]=[e.scrollTop,e.scrollLeft]}
- $('#win').dataset.form=S.form;$('#what').textContent=WHAT[S.form];
+ $('#win').dataset.form=S.form;$('#what').textContent=inPlan()?'The project’s own plan, read from its file in git. Nothing is copied: a row can become a task of yours, linked to it.':WHAT[S.form];
  $$('#forms button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.form===S.form));
 
  /* sidebar */
@@ -629,13 +823,13 @@ function draw(){
 
  /* tabs and terminal */
  const shown=S.open&&S.form!=='sidebar',n=openCount(S.space);
- $('#tabs').innerHTML=`<div class="tab">${esc(sp(S.space).name)}</div><span style="flex:1"></span><button class="pbtn alt" data-x="1">${ic('file')}Files</button><button class="pbtn alt" data-x="1">${ic('changes')}Changes</button><button class="pbtn alt" data-x="1">${ic('phone')}Simulator</button>${S.form==='sidebar'?'':`<button class="pbtn" id="btasks" aria-pressed="${shown}" title="Tasks  ⌘J">${ic('tasks')}Tasks <small>${n||''}</small>${waiting().length?`<i class="wait" title="Decisions waiting on you">${waiting().length}?</i>`:''}${news().length?`<i class="cntnew" title="${news().length} new, from every project"><i class="new"></i>${news().length}</i>`:''}</button>`}`;
+ $('#tabs').innerHTML=`<div class="tab">${esc(sp(S.space).name)}</div><span style="flex:1"></span><button class="pbtn alt" data-x="1">${ic('file')}Files</button><button class="pbtn alt" data-x="1">${ic('changes')}Changes</button><button class="pbtn alt" data-x="1">${ic('phone')}Simulator</button>${S.form==='sidebar'?'':`<button class="pbtn" id="btasks" aria-pressed="${shown}" title="Tasks  ⌘J">${ic('tasks')}Tasks <small>${n||''}</small>${waiting().length?`<i class="wait" title="Waiting on you">${waiting().length}?</i>`:''}${news().length?`<i class="cntnew" title="${news().length} new, from every project"><i class="new"></i>${news().length}</i>`:''}</button>`}`;
  drawTerm();
 
  /* panel */
  const P=$('#panel');P.hidden=S.form!=='panel'||!S.open;P.style.width=S.w+'px';
- P.innerHTML=P.hidden?'':`<div id="grip"></div><div class="bh"><h2><span class="ttl">Tasks</span>${pill()}</h2><div class="scope" role="group" aria-label="Show"><button data-a="space" aria-pressed="${S.scope==='space'}" title="Only this space  .">This space</button><button data-a="project" aria-pressed="${S.scope==='project'}" title="Every space in ${esc(sp(proj(S.space)).name)}  .">Project</button></div>${tools()}</div>${finder()}
-  <div class="list" id="list" ${treeAttr('Tasks')}>${flat()?`<button class="sortby" data-a="view" tabindex="-1">Sorted by ${SORT[S.sort]} ▾</button>`+groups('panel','sect'):rows.map(r=>rowHTML(r,'panel')).join('')}${query&&!rows.some(r=>r.kind==='task')?'<div class="none">No task matches.</div>':''}${!flat()&&S.scope==='space'&&!query?`<button class="more" data-a="more" data-sp="${S.space}" tabindex="-1">${ic('plus',13)}Add task</button>`:''}</div>${strip(foot())}`;
+ P.innerHTML=P.hidden?'':`<div id="grip"></div><div class="bh top"><h2>${crumb()}${pill()}</h2><button class="ib" data-a="back" aria-label="Back" title="Back  [" ${trail.past.length?'':'disabled'}>${ic('back')}</button><button class="ib" data-a="forward" aria-label="Forward" title="Forward  ]" ${trail.future.length?'':'disabled'}>${ic('fwd')}</button>${tools()}</div><div class="scope" role="group" aria-label="Show">${TABS().map(([k,t])=>`<button data-a="${k}" aria-pressed="${scope()===k}" title="${{space:'Only this space',project:'Every space in '+esc(sp(proj(S.space)).name),plan:'The project’s plan, from its file',all:'Every project'}[k]}  .">${t}<small>${tabCount(k)}</small></button>`).join('')}</div>${finder()}
+  <div class="list" id="list" ${treeAttr(inPlan()?'Plan':'Tasks')}>${inPlan()?planBody():flat()?`<button class="sortby" data-a="view" tabindex="-1">Sorted by ${SORT[S.sort]} ▾</button>`+groups('panel','sect'):rows.map(r=>rowHTML(r,'panel')).join('')}${query&&!inPlan()&&!rows.some(r=>r.kind==='task')?'<div class="none">No task matches.</div>':''}${!flat()&&scope()==='space'&&!query?`<button class="more" data-a="more" data-sp="${S.space}" tabindex="-1">${ic('plus',13)}Add task</button>`:''}</div>${strip(foot())}`;
 
  /* overlay */
  const O=$('#over');$('#scrim').hidden=S.form!=='overlay'||!S.open;
@@ -659,12 +853,12 @@ const fit=()=>{const i=$('#edit');if(!i||i.wrap==='off')return;i.style.height='0
 const show=()=>rowEl(S.cur)?.scrollIntoView({block:'nearest',inline:'nearest'});
 const say=t=>{$('#live').textContent=t};
 function tell(t,undo=true){toast={t,undo};say(t);clearTimeout(toastT);toastT=setTimeout(()=>{toast=null;$$('.toast').forEach(e=>{e.outerHTML=strip(foot())})},6000)}
-const name=id=>{const t=find(id)?.n.t||'task';return '“'+(t.length>34?t.slice(0,33)+'…':t)+'”'};
+const name=id=>{const t=(isPlan(id)?planNode(id):find(id)?.n)?.t||'task';return '“'+(t.length>34?t.slice(0,33)+'…':t)+'”'};
 
 /* Actions */
 function go(id){if(!id)return;S.cur=id;draw();show()}
 function commit(){endWrite();if(!edit)return;const e=edit,i=$('#edit'),t=(i?i.value:'').replace(/\s*\n\s*/g,' ').trim();edit=null;const r=find(e.id);if(!r)return;
- if(e.fresh){if(!t){r.sibs.splice(r.i,1);S.cur=e.back??null;H.log=H.log.filter(x=>x.id<e.ent.id);H.undo=H.undo.filter(i=>i<e.ent.id)}else{r.n.t=e.ent.d.add[0].r.t=t;e.ent.label='Add '+name(e.id)}return saveH()}
+ if(e.fresh){if(!t){r.sibs.splice(r.i,1);S.cur=e.back??null;const only=new Set(H.log.filter(x=>x.id>=e.ent.id&&touched(x.d,false).every(i=>i===e.id)).map(x=>x.id));H.log=H.log.filter(x=>!only.has(x.id));H.undo=H.undo.filter(i=>!only.has(i))}else{r.n.t=e.ent.d.add[0].r.t=t;e.ent.label='Add '+name(e.id)}return saveH()}
  r.n.t=e.was;if(t&&t!==e.was)change('Edit '+name(e.id),()=>{r.n.t=t})}
 function startEdit(id,sel=null){commit();if(!find(id))return;S.cur=id;edit={id,sel,was:find(id).n.t};draw();show()}
 const shut=s=>{tell(sp(s).name+' is closed. Press m to move a task to an open space',false);draw()};
@@ -674,10 +868,11 @@ function addAfter(id){if(flat())return add({space:S.space,parent:null,before:S.l
  const r=find(id);if(!r)return add({space:S.space,parent:null});
  if(r.n.kids.length&&r.n.open&&rows.find(x=>x.id===id)?.open)return add({space:r.space,parent:r.n.id,before:r.n.kids[0].id});
  add({space:r.space,parent:r.parent?.id??null,before:r.sibs[r.i+1]?.id})}
-function toggle(id){if(id.startsWith('s:'))return;if(asks(find(id).n))return openDoc(id);const r=find(id);const v=!r.n.done;change((v?'Finish ':'Reopen ')+name(id),()=>setDone(id,v));S.cur=id;tick=id;say((v?'Finished ':'Reopened ')+name(id));
- if(flat()){const i=rows.findIndex(x=>x.id===id),g=rows[i]?.grp,nx=[rows[i+1],rows[i-1]].find(x=>x?.grp===g);S.cur=nx?.id??id;tell((v?'Finished ':'Reopened ')+name(id));return draw()}
+function toggle(id){if(id.startsWith('s:'))return;if(due2(find(id).n))return openDoc(id);const r=find(id);const v=!r.n.done,was=heldNow();change((v?'Finish ':'Reopen ')+name(id),()=>setDone(id,v));S.cur=id;tick=id;say((v?'Finished ':'Reopened ')+name(id));
+ if(flat()){const i=rows.findIndex(x=>x.id===id),g=rows[i]?.grp,nx=[rows[i+1],rows[i-1]].find(x=>x?.grp===g);S.cur=nx?.id??id;tell((v?'Finished ':'Reopened ')+name(id)+freed(was));return draw()}
+ const go2=freed(was);if(go2)tell('Finished '+name(id)+go2);
  if(v&&S.hide){const i=rows.findIndex(x=>x.id===id);S.cur=rows[i+1]?.id??rows[i-1]?.id;tell('Finished '+name(id))}draw()}
-function foldRow(id,v){if(id.startsWith('s:')){const s=id.slice(2);if(view()==='over'||(view()==='panel'&&S.scope==='space'))return;S.fold[view()+':'+s]=v??!folded(view(),s)}else{const n=find(id).n;n.open=v===undefined?!n.open:!v}S.cur=id;draw()}
+function foldRow(id,v){if(id.startsWith('s:')){const s=id.slice(2);if(view()==='over'||(view()==='panel'&&scope()==='space'))return;S.fold[view()+':'+s]=v??!folded(view(),s)}else{const n=find(id).n;n.open=v===undefined?!n.open:!v}S.cur=id;draw()}
 function remove(id){if(id.startsWith('s:'))return;const r=find(id),i=rows.findIndex(x=>x.id===id),k=total(r.n),nm=name(id);
  const nxt=rows.slice(i+1).find(x=>x.depth<=r.depth&&x.kind==='task'&&x.space===r.space)??rows[i-1];
  change('Delete '+nm,()=>r.sibs.splice(r.i,1));S.cur=nxt?.id??null;tell('Deleted '+nm+(k?` and ${k} subtask${k>1?'s':''}`:''));draw();show()}
@@ -690,9 +885,15 @@ function shift(id,dir){if(flat())return byHand();const r=find(id);if(!r)return;c
  else{const secs=rows.filter(x=>x.kind==='space').map(x=>x.space),s=secs[secs.indexOf(r.space)+dir];if(!s||!live(sp(s)))return;dest={space:s,parent:null,before:dir<0?null:S.lists[s][0]?.id};S.fold[view()+':'+s]=false}
  change('Move '+name(id),()=>place(id,dest));if(dest.space!==r.space)tell('Moved to '+sp(dest.space).name);draw();show()}
 function toSpace(id,s){change('Move '+name(id),()=>place(id,{space:s,parent:null,before:S.lists[s][0]?.id}));tell(`Moved ${name(id)} to ${sp(s).name}`);const i=rows.findIndex(x=>x.id===id);flash=id;draw();if(S.cur!==id&&!rows.some(r=>r.id===S.cur))S.cur=rows[i]?.id}
-function setScope(s){if(S.form!=='panel')return;S.scope=s;draw();show()}
-function enter(id){if(id===S.space||!live(sp(id)))return;commit();S.space=id;const r=S.cur&&!S.cur.startsWith('s:')&&find(S.cur);
- if(r?.space!==id)S.cur=S.lists[id][0]?.id??'s:'+id;if(S.form==='sidebar')S.fold['side:'+id]=false;draw();show();say('In '+sp(id).name)}
+/* Back and forward: the space, the tab and what was open. Moving along the list is not a step of its own */
+const trail={past:[],future:[]},placeNow=()=>({space:S.space,scope:S.scope,cur:S.cur,open:!!S.reading}),samePlace=(a,b)=>a.space===b.space&&a.scope===b.scope&&a.open===b.open&&(!a.open||a.cur===b.cur);
+let inStep=false;
+function leaving(f){if(inStep)return f();inStep=true;const was=placeNow();try{f()}finally{inStep=false}if(!samePlace(was,placeNow())){trail.past.push(was);if(trail.past.length>50)trail.past.shift();trail.future=[];draw()}}
+function travel(way){if(!leaveText())return;commit();const to=trail[way==='past'?'future':'past'],was=placeNow();let p;do p=trail[way].pop();while(p&&(samePlace(p,was)||!live(sp(p.space))));
+ if(!p){tell(way==='past'?'Nothing to go back to':'Nothing to go forward to',false);return draw()}to.push(was);hist=false;query=null;S.space=p.space;S.scope=p.scope;S.reading=p.open;if(!isPlan(p.cur))reveal(p.cur);S.cur=p.cur;draw();focusTree();show()}
+function setScope(s){if(S.form!=='panel')return;leaving(()=>{S.scope=s;draw()});show()}
+function enter(id){if(id===S.space||!live(sp(id)))return;commit();leaving(()=>{S.space=id;const r=S.cur&&!S.cur.startsWith('s:')&&find(S.cur);
+ if(r?.space!==id)S.cur=S.lists[id][0]?.id??'s:'+id;if(S.form==='sidebar')S.fold['side:'+id]=false;draw()});show();say('In '+sp(id).name)}
 function summon(){if(S.form==='sidebar'){const t=tree();document.activeElement===t?$('#term').focus():t.focus();return}
  const t=tree(),inside=S.open&&blockOf().contains(document.activeElement);
  if(inside){commit();S.open=false;draw();$('#term').focus()}else{S.open=true;draw();tree().focus();show()}}
@@ -712,12 +913,15 @@ document.addEventListener('keydown',e=>{
  const a=document.activeElement;
  if(a?.id==='write')return writeKey(e);
  /* ⌘Z belongs to the list only while the keyboard is in it; the terminal keeps its own */
- if(mod&&(k.toLowerCase()==='z'||e.altKey&&e.code==='KeyZ')&&!edit&&a?.id!=='q'&&a?.id!=='term'){e.preventDefault();return e.altKey?undoRun():step(!e.shiftKey)}
+ if(mod&&(k.toLowerCase()==='z'||e.altKey&&e.code==='KeyZ')&&!edit&&!['q','term','bulk','askin'].includes(a?.id)){e.preventDefault();return e.altKey?undoRun():step(!e.shiftKey)}
  if(a?.id==='edit')return editKey(e);
- if(a?.id==='q'){if(k==='Escape'){e.preventDefault();query=null;draw();focusTree()}else if(k==='Enter'||k==='ArrowDown'){e.preventDefault();focusTree();go(rows.find(r=>r.kind==='task'&&r.n.t.toLowerCase().includes(query.toLowerCase()))?.id)}return}
+ if(a?.id==='q'){if(k==='Escape'){e.preventDefault();query=null;draw();focusTree()}else if(k==='Enter'||k==='ArrowDown'){e.preventDefault();focusTree();go(rows.find(r=>r.n&&r.kind!=='head'&&hits(r.n))?.id)}return}
+ if(a?.id==='askin'){if(k==='Enter'||k==='Escape'){e.preventDefault();askDone(k==='Enter')}return}
+ if(a?.id==='bulk')return textKey(e);
  if(a!==tree()||!a)return;
  const i=rows.findIndex(r=>r.id===S.cur),r=rows[i];if(!r)return;
  if(Date.now()-lastKey>=GAP||!runUi)runUi=uiNow();lastKey=Date.now();
+ if(isPlan(r.id)){if(mod&&k==='Backspace'||e.altKey&&(/^Arrow(Up|Down)$/.test(k)||/^Key[JK]$/.test(e.code))){e.preventDefault();return readOnly()}if(!mod&&!e.altKey&&planKey(r,k)){e.preventDefault();return}}
  let hit=true;
  if(mod&&(k==='Backspace'))remove(r.id);
  else if(mod&&k==='Enter'&&reading()&&!hist)sendAnswer();
@@ -737,11 +941,17 @@ document.addEventListener('keydown',e=>{
   case'e':case'F2':if(r.kind==='task')startEdit(r.id);break;
   case'Tab':if(r.kind==='task')e.shiftKey?unnest(r.id):nest(r.id);break;
   case'Backspace':case'Delete':remove(r.id);break;
-  case'[':jump(-1);break;case']':jump(1);break;
-  case'.':setScope(S.scope==='space'?'project':'space');break;
+  case'[':S.form==='panel'?travel('past'):jump(-1);break;case']':S.form==='panel'?travel('future'):jump(1);break;
+  case'{':jump(-1);break;case'}':jump(1);break;
+  case'.':{const t=TABS().map(x=>x[0]);setScope(t[(t.indexOf(scope())+(e.shiftKey?t.length-1:1))%t.length])}break;
+  case'S':if(r.kind==='task')due2(r.n)?openDoc(r.id):statusMenu(r.id,...at(r.id));break;
   case'd':S.hide=!S.hide;draw();break;
   case'v':setView(flat()?'outline':'status');break;
-  case's':if(r.kind==='task')setStatus(r.id,statusOf(r.n)==='doing'?'todo':'doing');break;
+  case's':if(r.kind==='task')setStatus(r.id,own(r.n)==='doing'?'todo':'doing');break;
+  case't':if(r.kind==='task')tagMenu(r.id,...at(r.id));break;
+  case'w':if(r.kind==='task')waitMenu(r.id,...at(r.id));break;
+  case'i':if(r.kind==='task')refMenu(r.id,...at(r.id));break;
+  case'E':openText();break;
   case'p':if(r.kind==='task')setPri(r.id,{0:1,1:-1,'-1':0}[r.n.pri||0]);break;
   case'a':if(r.kind==='task')whoMenu(r.id,...at(r.id));break;
   case'o':if(r.kind==='task')reading()&&!hist?closeDoc():openDoc(r.id);break;
@@ -755,7 +965,7 @@ document.addEventListener('keydown',e=>{
   case'/':if(S.form!=='sidebar'){query='';draw();$('#q').focus()}break;
   case'm':if(r.kind==='task')moveMenu(r.id);break;
   case'?':keys(true);break;
-  case'Escape':if(hist)history_();else if(reading())closeDoc();else if(query!=null){query=null;draw()}else leave();break;
+  case'Escape':if(texting)textEsc();else if(hist)history_();else if(reading())closeDoc();else if(query!=null){query=null;draw()}else leave();break;
   default:hit=false}
  if(hit)e.preventDefault()});
 function editKey(e){const k=e.key,id=edit.id,fresh=edit.fresh;
@@ -781,20 +991,21 @@ win.addEventListener('pointerdown',e=>{
  if(e.target.closest('button'))return;
  const id=row.dataset.id;if(id.startsWith('s:')||!t.contains(document.getElementById(row.id)))return;
  e.preventDefault();focusTree();
- const sub=!!e.target.closest('.sub.has');
+ const tag=e.target.closest('[data-tag]')?.dataset.tag,sub=!tag&&!!e.target.closest('.sub.has');
+ if(isPlan(id)){if(S.cur!==id){S.cur=id;draw()}drag={id,sub,tag,plan:true,on:false};return}
  if(S.cur!==id){S.cur=id;draw()}if(look)look.sure=look.foc=true;
  const r=rows.find(x=>x.id===id),box=rowEl(id).getBoundingClientRect();
- drag={id,sub,on:false,x:e.clientX,y:e.clientY,px:e.clientX,py:e.clientY,grab:e.clientX-(box.left+r.cx),ids:new Set([id]),touch:e.pointerType!=='mouse'};
+ drag={id,sub,tag,on:false,x:e.clientX,y:e.clientY,px:e.clientX,py:e.clientY,grab:e.clientX-(box.left+r.cx),ids:new Set([id]),touch:e.pointerType!=='mouse'};
  each(find(id).n.kids,k=>drag.ids.add(k.id));
  /* Touch events keep going to the pressed element even after a redraw removes it */
  if(drag.touch)e.target.addEventListener('touchmove',m=>{if(drag?.on&&m.cancelable)m.preventDefault()},{passive:false});
  if(drag.touch)drag.hold=setTimeout(()=>{if(drag&&!drag.on){drag.held=true;startDrag()}},260)});
-addEventListener('pointermove',e=>{if(!drag)return;
+addEventListener('pointermove',e=>{if(!drag||drag.plan)return;
  if(e.pointerType==='mouse'&&!(e.buttons&1))return endDrag(false);
  drag.px=e.clientX;drag.py=e.clientY;
  if(!drag.on){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;if(drag.touch&&!drag.held){clearTimeout(drag.hold);drag=null;return}startDrag()}
  if(drag?.on)track()});
-addEventListener('pointerup',e=>{if(!drag)return;if(!drag.on){clearTimeout(drag.hold);const d=drag;drag=null;if(d.sub)openDoc(d.id);return}drag.px=e.clientX;drag.py=e.clientY;track();endDrag(true)});
+addEventListener('pointerup',e=>{if(!drag)return;if(!drag.on){clearTimeout(drag.hold);const d=drag;drag=null;if(d.tag){query=d.tag;draw();focusTree()}else if(d.sub)openDoc(d.id);else if(d.id[0]==='h'&&d.id[1]===':')foldPlan(d.id);return}drag.px=e.clientX;drag.py=e.clientY;track();endDrag(true)});
 addEventListener('pointercancel',()=>{if(drag){clearTimeout(drag.hold);drag.on?endDrag(false):drag=null}});
 let noClick=false;
 function startDrag(){
@@ -828,7 +1039,7 @@ function track(){
  clearMarks();drag.to=null;
  const out=drag.px<bb.left-12||drag.px>bb.right+12||drag.py<bb.top-12||drag.py>bb.bottom+12;
  if(out){unspring();return}
- if(flat()){const b=$$('.gbox',tree()).find(e=>{const q=e.getBoundingClientRect();return S.form==='overlay'?drag.px>=q.left&&drag.px<q.right:drag.py<q.bottom})||$$('.gbox',tree()).at(-1),g=b?.dataset.g;unspring();if(b&&g!=='ask'&&g!==statusOf(find(drag.id).n)){b.classList.add('to');drag.to={status:g}}return}
+ if(flat()){const b=$$('.gbox',tree()).find(e=>{const q=e.getBoundingClientRect();return S.form==='overlay'?drag.px>=q.left&&drag.px<q.right:drag.py<q.bottom})||$$('.gbox',tree()).at(-1),g=b?.dataset.g;unspring();if(b&&!['rev','wait'].includes(g)&&g!==statusOf(find(drag.id).n)){b.classList.add('to');drag.to={status:g}}return}
  let els=$$('.row',tree());
  if(S.form==='overlay'){const c=$$('.col').reduce((m,c)=>{const q=c.getBoundingClientRect(),dd=Math.max(q.left-drag.px,0,drag.px-q.right);return dd<m[0]?[dd,c]:m},[1e9,null])[1];els=$$('.row',c)}
  const rect=els.map(e=>e.getBoundingClientRect());
@@ -879,7 +1090,13 @@ win.addEventListener('click',e=>{
   if(a==='gfold'){const g=b.dataset.g;S.gfold[g]=!S.gfold[g];draw();return focusTree()}
   if(a==='alldone'){S.allDone=true;draw();return focusTree()}
   if(a==='find'){query=query==null?'':null;draw();return query==null?focusTree():$('#q').focus()}
-  if(a==='space'||a==='project'){setScope(a);return focusTree()}
+  if(['space','project','plan','all'].includes(a)){setScope(a);return focusTree()}
+  if(a==='back'||a==='forward')return travel(a==='back'?'past':'future');
+  if(a==='pfile'){file=!file;draw();return focusTree()}
+  if(a==='pdone'){S.pdone=!S.pdone;draw();return focusTree()}
+  if(a==='pfold'){foldPlan(id);return focusTree()}
+  if(a==='make'&&id){S.cur=id;draw();const q=rowEl(id).getBoundingClientRect();return makeMenu(id,q.right-190,q.bottom+2)}
+  if(a==='totask'&&id)return toTask(planNode(id).key);
   if(a==='more')return add({space:b.dataset.sp,parent:null});
   if(!id)return;
   if(a==='fold'){if(e.altKey&&!id.startsWith('s:')){const n=find(id).n,v=!n.open;n.open=v;each(n.kids,k=>{if(k.kids.length)k.open=v});S.cur=id;draw()}else foldRow(id);return focusTree()}
@@ -888,14 +1105,15 @@ win.addEventListener('click',e=>{
   if(a==='add')return add({space:id.slice(2),parent:null,before:S.lists[id.slice(2)][0]?.id});
   return}
  if(id?.startsWith('s:')){const s=id.slice(2);if($('#side').contains(row)){if(S.form==='sidebar')S.cur=id;enter(s);if(S.form==='sidebar'){S.cur=id;draw();focusTree()}}else{S.cur=id;draw();focusTree()}}});
-win.addEventListener('dblclick',e=>{if(e.target.closest('.prose')){getSelection()?.removeAllRanges();return write(S.cur)}const r=e.target.closest('.row');if(r&&!e.target.closest('button,textarea,.sub.has')&&!r.dataset.id.startsWith('s:'))startEdit(r.dataset.id)});
-win.addEventListener('input',e=>{if(e.target.id==='edit')return fit();if(e.target.id==='write')return paint();if(e.target.id==='other'){docNode().say=e.target.value;return save()}if(e.target.id!=='q')return;query=e.target.value;const p=e.target.selectionStart;draw();const q=$('#q');q.focus();q.setSelectionRange(p,p)});
+win.addEventListener('dblclick',e=>{if(e.target.closest('.prose')){getSelection()?.removeAllRanges();return write(S.cur)}const r=e.target.closest('.row');if(r&&!e.target.closest('button,textarea,.sub.has,[data-tag]')&&!r.dataset.id.startsWith('s:'))isPlan(r.dataset.id)?r.dataset.id[0]==='p'&&openDoc(r.dataset.id):startEdit(r.dataset.id)});
+win.addEventListener('input',e=>{if(e.target.id==='edit')return fit();if(e.target.id==='write')return paint();if(e.target.id==='bulk')return textPaint();if(e.target.id==='other'){const n=docNode(),i=$('.go i',R);n.say=e.target.value;if(i)i.innerHTML=sendLabel(n);return save()}if(e.target.id!=='q')return;query=e.target.value;const p=e.target.selectionStart;draw();const q=$('#q');q.focus();q.setSelectionRange(p,p)});
 addEventListener('pagehide',()=>{if(edit||writing){commit();save()}});
 win.addEventListener('focusout',e=>{if(e.target.id==='write')setTimeout(()=>{if(writing&&document.activeElement?.id!=='write'&&document.hasFocus()){endWrite();draw()}});if(e.target.id==='edit')setTimeout(()=>{if(edit&&document.activeElement?.id!=='edit'&&document.hasFocus()){commit();draw()}})});
 
 /* The file and the command. The project's own space is the title; its child spaces are the headings */
 const fileName=()=>sp(proj(S.space)).name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'/tasks.md';
-const md=()=>{const line=(n,d)=>'  '.repeat(d)+`- [${{done:'x',doing:'/',ask:'?',todo:' '}[statusOf(n)]}] ${hasBody(n)?`[${n.t}](notes/${noteName(n)}.md)${n.ans?' → '+n.ans:''}`:n.t}${n.who?' @'+(n.who==='you'?'you':sp(n.who.split(':')[0]).name+'/'+whoName(n.who)):''}${n.pri?' !'+PRI[n.pri].toLowerCase():''} ^${sid(n)}\n`+n.kids.map(k=>line(k,d+1)).join('');
+const MARKS={todo:' ',doing:'/',done:'x',land:'>',park:'|',drop:'-',you:'!'},markOf=n=>asks(n)?'?':assumed(n)?'~':MARKS[own(n)];
+const md=()=>{const line=(n,d)=>'  '.repeat(d)+`- [${markOf(n)}] ${n.num&&!PLAIN?'#'+n.num+' ':''}${hasBody(n)?`[${n.t}](notes/${noteName(n)}.md)${n.ans?' → '+n.ans:''}`:n.t}${n.who?' @'+(n.who==='you'?'you':sp(n.who.split(':')[0]).name+'/'+whoName(n.who)):''}${tagsOf(n).map(t=>' #'+t).join('')}${n.pri?' !'+PRI[n.pri].toLowerCase():''}${waitsOn(n).length?' waits:'+waitsOn(n).map(w=>'^'+sid(find(w).n)).join():''}${n.ref?' id:'+n.ref.replace(/ /g,'-'):''} ^${sid(n)}\n`+n.kids.map(k=>line(k,d+1)).join('');
  return members(S.space).map(s=>`${s.up?'##':'#'} ${s.name}\n\n`+S.lists[s.id].map(n=>line(n,0)).join('')).join('\n')};
 /* Named once, so renaming the task does not leave its file behind */
 const noteName=n=>n.doc||(n.note??=(n.t.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').replace(/^(.{0,32})-.*$/,'$1')||'note')+'-'+sid(n));
@@ -905,7 +1123,7 @@ const sid=n=>{let h=7;for(const c of n.id+'herdbook')h=(h*31+c.codePointAt(0))>>
 let turn=0;
 const IDEAS=[['Cover this with a test','Update the notes for the new flow'],['Try it with two requests at once','Check the old clients still work'],['Write down why it works','Remove the temporary logging']];
 const roleIn=s=>AG.find(a=>a[0]===s)?.[1]||'builder';
-function agentTurn(){commit();const s=S.space,by=s+':'+roleIn(s),who=roleIn(s),leaf=function f(nodes,p){for(const n of nodes){if(n.done||asks(n))continue;const r=f(n.kids,n);return r||{n,p}}return null}(S.lists[s],null);
+function agentTurn(){commit();if(inPlan())return planTurn();const s=S.space,by=s+':'+roleIn(s),who=roleIn(s),leaf=function f(nodes,p){for(const n of nodes){if(n.done||asks(n))continue;const r=f(n.kids,n);return r||{n,p}}return null}(S.lists[s],null);
  const k=turn%4,idea=IDEAS[Math.floor(turn/4)%IDEAS.length];turn++;let cmd,id,msg,en;
  if(k===3){const n=T('Name the setting for the grace period',[],{doc:'setting'});change(`Ask “${n.t}”`,()=>S.lists[s].push(n),by);log[s]=(log[s]||'')+`<u>herdbook ask "${esc(n.t)}" --file setting.md</u>\n<s>Waiting for your answer. Carrying on with the rest.</s>\n\n`;tell(who+' needs a decision');toast.open=n.id;flash=n.id;draw();return focusTree()}
  if(k===0&&leaf){id=leaf.n.id;cmd='done '+sid(leaf.n);msg='finished '+name(id);en=change('Finish '+name(id),()=>setDone(id,true),by)}
@@ -914,6 +1132,10 @@ function agentTurn(){commit();const s=S.space,by=s+':'+roleIn(s),who=roleIn(s),l
   en=change(`Add “${n.t}”`,()=>{(under?under.kids:S.lists[to.id]).push(n)},by)}
  log[s]=(log[s]||'')+`<u>herdbook ${esc(cmd)}</u>\n<s>${esc(msg[0].toUpperCase()+msg.slice(1))}</s>\n\n`;
  tell(who+' '+msg,en.id);flash=id;draw();focusTree()}
+/* Someone merges the next row: the file changes, and the tab with it */
+function planTurn(){planReady=true;const P=planOf(S.space),n=P.all.find(x=>!x.done&&!needsOf(x).length&&!x.kids.some(k=>!k.done));if(!n){tell('Everything in the plan is finished',false);return draw()}
+ const L=P.text.split('\n');L[n.line]=L[n.line].replace('[ ]','[x]');S.plans={...S.plans,[proj(S.space)]:L.join('\n')};log[S.space]=(log[S.space]||'')+`<u>git merge ${esc(slug(n.t).slice(0,24).replace(/-$/,''))}</u>\n<s>Ticked ${esc(n.ref||name(n.id))} in ${esc(P.file)}</s>\n\n`;
+ const w=P.all.filter(x=>!x.done&&x.needs.includes(n.key)&&!needsOf(x).length),mine=planTask(n.key),open=mine&&!mine.n.done;tell(`${P.by} landed ${n.ref||name(n.id)}`+(w.length?`. ${w[0].ref||name(w[0].id)} can start`:open?'. Your task for it is still open':''),false);flash=n.id;draw();focusTree()}
 /* Agents carry on while nobody is watching: in this space, inside a folded task, elsewhere, and in another project */
 let trips=0;
 function away(){commit();const byT=t=>{for(const s of SP){let r;each(S.lists[s.id],n=>{if(n.t===t&&!n.done)r??=n});if(r&&live(s))return r}},now=Date.now(),first=Math.max(H.log.at(-1)?.at||0,now-41*MIN),at=i=>first+(now-first)*(i+1)/6;
@@ -925,7 +1147,7 @@ function away(){commit();const byT=t=>{for(const s of SP){let r;each(S.lists[s.i
  toast=null;draw();$('#term').focus();say('You are back. '+news().length+' new')}
 function newMenu(x,y){const a=news(),items=a.slice(0,12).map(r=>({t:r.n.t,sub:`${asks(r.n)?whoName(r.n.cb)+' asks':whoName(r.n.cb)}, ${sp(r.space).name}, ${agoLong(r.n.c)}`,two:1,f:()=>goNew(r.n.id)}));
  if(a.length>12)items.push({t:`${a.length-12} more`,k:'u',f:nextNew});openMenu([...items,'-',{t:'Mark all as seen',k:'⇧U',f:allSeen}],x,y,'New')}
-function goNew(id){const r=find(id);if(!r)return;if(proj(r.space)!==proj(S.space)||!S.lists[r.space])enter(r.space);S.open=true;if(S.form==='panel'&&r.space!==S.space)S.scope='project';query=null;reveal(id);S.cur=id;flash=id;draw();
+function goNew(id){const r=find(id);if(!r)return;if(proj(r.space)!==proj(S.space)||!S.lists[r.space])enter(r.space);S.open=true;if(S.form==='panel')comeTo(r.space);query=null;reveal(id);S.cur=id;flash=id;draw();
  if(S.cur!==id){S.view='outline';reveal(id);S.cur=id;flash=id;draw()}focusTree();if(look)look.sure=look.foc=true;show()}
 function nextNew(){const a=news();if(!a.length){tell('Nothing new',false);return draw()}const i=a.findIndex(r=>r.n.id===S.cur);if(i>=0&&a.length===1){if(look)look.sure=true;return}goNew(a[(i+1)%a.length].n.id)}
 function allSeen(){const a=news().map(r=>r.n.id);a.forEach(saw);S.unseen={};tell(a.length?`Marked ${a.length} as seen`:'Nothing new',false);if(a.length)toast.seen=a;draw();focusTree()}
@@ -935,20 +1157,31 @@ const R=document.createElement('section');R.id='read';R.setAttribute('aria-label
 const READ='A pane beside the agent that asked. The list stays in reach, and the pane follows it.',PAST='Every change, yours and the agents’. The list goes back and forth with it.';
 let shownRead='',zoom=false;
 const reading=()=>S.reading&&(S.form==='sidebar'||S.open);
-const docNode=()=>S.cur&&!S.cur.startsWith('s:')?find(S.cur)?.n:null;
+const docNode=()=>!S.cur||S.cur.startsWith('s:')?null:isPlan(S.cur)?planNode(S.cur):find(S.cur)?.n;
 const readAs=()=>S.form==='overlay'?'over':innerWidth<=820?(S.form==='panel'?'panel':'dialog'):'pane';
-const waiting=()=>{const a=[];for(const s of members(S.space))if(live(s))each(S.lists[s.id],n=>{if(asks(n))a.push(n.id)});return a};
-const metaHTML=n=>`<div class="meta">${asks(n)?'<button data-a="mstatus" disabled>Needs you</button>':`<button data-a="mstatus" title="Status">${GR.find(g=>g[0]===statusOf(n))[1]}</button>`}<button data-a="mwho" title="Assigned to">${chip(n.who)}${esc(whoName(n.who))}</button><button data-a="mpri" title="Importance">${priIcon(n)}${PRI[n.pri||0]}</button><span>Created ${agoLong(n.c)}${n.cb&&n.cb!=='you'?' by '+esc(whoName(n.cb)):''}, ${n.done?`finished ${agoLong(n.f)}${n.by?' by '+esc(whoName(n.by).toLowerCase()):''}`:`changed ${agoLong(n.m)}`}</span></div>`;
+const waiting=()=>{const a=[];for(const s of members(S.space))if(live(s))each(S.lists[s.id],n=>{if(onYou(n))a.push(n.id)});return a};
+const metaHTML=n=>`<div class="meta">${due2(n)?`<button data-a="mstatus" disabled>${asks(n)?'Waiting on you':'Assumed'}</button>`:`<button data-a="mstatus" title="Status">${ST.find(g=>g[0]===own(n))[1]}</button>`}<button data-a="mwho" title="Assigned to">${chip(n.who)}${esc(whoName(n.who))}</button><button data-a="mpri" title="Importance">${priIcon(n)}${PRI[n.pri||0]}</button>${PLAIN?'':`<button data-a="mtag" title="Labels  t">${ic('tag',12)}${tagsOf(n).map(esc).join(', ')||'<em>Labels</em>'}</button>${n.done?'':`<button data-a="mwait" title="Waits for  w">${ic('wait',12)}${waitsOn(n).length?`<span class="one">${esc(waitsOn(n).map(waitName).join(', '))}</span>`:'<em>Waits for</em>'}</button>`}<button data-a="mref" title="An ID of your own, such as a ticket  i">${n.ref?esc(n.ref):'<em>ID</em>'}</button>`}<span>Created ${agoLong(n.c)}${n.cb&&n.cb!=='you'?' by '+esc(whoName(n.cb)):''}, ${n.done?`finished ${agoLong(n.f)}${n.by?' by '+esc(whoName(n.by).toLowerCase()):''}`:`changed ${agoLong(n.m)}`}</span></div>`;
 const head=(as,t,more='')=>`<div class="bh">${as==='panel'?'<button class="ib" data-a="unread" aria-label="Back to the list" title="Back  esc">←</button>':''}<h2>${t}</h2>${more}${as==='panel'?'':`<button class="ib" data-a="unread" aria-label="Close" title="Close  esc">${ic('x')}</button>`}</div>`;
-function readHTML(as){const n=docNode(),D=DOCS[n?.doc],o=D?.opts,left=waiting(),w=n&&writing===n.id;
- const top=head(as,o?'Decision':'Task',(o?.[0].pic&&!w?'<button class="txt" data-a="zoom" title="Compare full size  c">Compare</button>':'')+(n&&!w?`<button class="ib" data-a="write" aria-label="Edit the text" title="Edit the text  b">${ic('pen')}</button>`:''));
+function readHTML(as){if(isPlan(S.cur))return readPlan(as);const n=docNode(),D=DOCS[n?.doc],o=D?.opts,left=waiting(),w=n&&writing===n.id;
+ const top=head(as,o?'Decision'+(n.num&&!PLAIN?` <b class="num">#${n.num}</b>`:''):'Task',(o?.[0].pic&&!w?'<button class="txt" data-a="zoom" title="Compare full size  c">Compare</button>':'')+(n&&!w?`<button class="ib" data-a="write" aria-label="Edit the text" title="Edit the text  b">${ic('pen')}</button>`:''));
  if(!n)return top+'<div class="doc"><p class="by">Select a task to read it.</p></div>';
- const intro=`<h3>${esc(n.t)}</h3>${D?`<p class="by">${D.by} ${o?'asks':'wrote this'} in ${esc(sp(find(n.id).space).name)}</p>`:''}${metaHTML(n)}`,picked=n.done?o?.findIndex(x=>x.t===n.ans):n.pick;
+ const intro=`<h3>${esc(n.t)}</h3>${D?`<p class="by">${D.by} ${o?'asks':'wrote this'} in ${esc(sp(find(n.id).space).name)}</p>`:''}${metaHTML(n)}`,picked=n.done?o?.findIndex(x=>x.t===n.ans):n.pick??n.as,asm=assumed(n),same=asm&&picked===n.as&&!(n.say||'').trim();
  if(w)return top+`<div class="doc">${intro}<div class="write"><pre aria-hidden="true"></pre><textarea id="write" aria-label="Text" placeholder="Write something. Markdown works." spellcheck="false"></textarea></div></div><div class="send"><span>Saved when you leave it</span><button class="go" data-a="wrote">Done <kbd>esc</kbd></button></div>`;
- return top+`<div class="doc">${intro}${hasBody(n)?`<div class="prose" title="Double-click to edit">${mini(bodyOf(n))}</div>`:`<button class="blank" data-a="write">Write something <kbd>b</kbd></button>`}
- ${o?`<div class="opts${o[0].pic?' pics':''}" style="--n:${o.length}" role="radiogroup" aria-label="Options">${o.map((x,i)=>`<div class="opt${picked===i?' on':''}">${x.pic?`<button class="zoom" data-a="zoom" aria-label="Compare the screenshots full size">${shot(x)}</button>`:''}<button class="pick" role="radio" aria-checked="${picked===i}" data-a="pick" data-i="${i}" ${n.done?'disabled':''}><kbd>${i+1}</kbd><span><b>${esc(x.t)}</b>${D.rec===i?'<em>Recommended</em>':''}<small>${esc(x.d)}</small></span></button></div>`).join('')}</div>
+ return top+`<div class="doc">${intro}${hasBody(n)?`<div class="prose" title="Double-click to edit">${mini(bodyOf(n))}</div>`:`<button class="blank" data-a="write">Write something <kbd>b</kbd></button>`}${fromPlan(n)}
+ ${asm?`<p class="asm">${ic('check',14)}<span><b>${D.by} went with “${esc(o[n.as].t)}”</b> and kept working. Keep it, or pick another: ${D.by} hears either way.</span></p>`:''}${o?`<div class="opts${o[0].pic?' pics':''}" style="--n:${o.length}" role="radiogroup" aria-label="Options">${o.map((x,i)=>`<div class="opt${picked===i?' on':''}">${x.pic?`<button class="zoom" data-a="zoom" aria-label="Compare the screenshots full size">${shot(x)}</button>`:''}<button class="pick" role="radio" aria-checked="${picked===i}" data-a="pick" data-i="${i}" ${n.done?'disabled':''}><kbd>${i+1}</kbd><span><b>${esc(x.t)}</b>${asm&&n.as===i?`<em>${D.by} went with this</em>`:D.rec===i?'<em>Recommended</em>':''}<small>${esc(x.d)}</small></span></button></div>`).join('')}</div>
  ${n.done?'':`<label class="note"><span>Add a note, or answer in your own words</span><input id="other" autocomplete="off"></label>`}`:''}</div>
- ${o?`<div class="send">${n.done?`<span>${due.has('q:'+n.id)?`Going to ${D.by} in a moment`:`${D.by} has your answer`}: <b>${esc(n.ans||'closed without one')}</b></span>${left.length?`<button class="txt" data-a="nextask">Next decision, ${left.length} left</button>`:''}`:`<span>${due.has('q:'+n.id)&&S.told['q:'+n.id]?.v?`${D.by} will hear that you took the answer back`:`Goes back to ${D.by}`}</span><button class="go" data-a="send">Send answer <kbd>⌘↩</kbd></button>`}</div>`:''}`}
+ ${o?`<div class="send">${n.done?`<span>${due.has('q:'+n.id)?`Going to ${D.by} in a moment`:`${D.by} has your answer`}: <b>${esc(n.ans||'closed without one')}</b></span>${left.length?`<button class="txt" data-a="nextask">Next, ${left.length} left</button>`:''}`:`<span id="goes">${due.has('q:'+n.id)&&S.told['q:'+n.id]?.v?`${D.by} will hear that you took the answer back`:`Goes back to ${D.by}`}</span><button class="go" data-a="send"><i>${sendLabel(n)}</i> <kbd>⌘↩</kbd></button>`}</div>`:''}`}
+const sendLabel=n=>{const o=optsOf(n),p=n.pick??n.as;if(!assumed(n))return'Send answer';return(n.say||'').trim()||p!==n.as?(p!==n.as?`Change to “${esc(o[p].t)}”`:'Send answer'):`Keep “${esc(o[n.as].t)}”`};
+/* A task made from the plan shows the row's own text, straight from the file */
+function fromPlan(n){if(!n.plan)return'';const s=find(n.id).space,p=planRow(s,n.plan);return`<div class="from"><div><b>${ic('file',12)}${p?`${esc(planOf(s).file)}${p.ref?', '+esc(p.ref):''}`:'Not in the plan any more'}</b>${p?`<em>${p.done?'ticked':'open'}</em><button class="txt" data-a="toplan">Show in plan</button>`:''}</div>${p?`<div class="prose2">${mini((p.body||p.t).trim())}${kidList(p)}</div>`:''}</div>`}
+const kidList=p=>p.kids.length?mini(p.kids.map(k=>`- [${k.done?'x':' '}] ${k.t}`).join('\n')):'';
+function readPlan(as){const n=docNode(),P=planOf(S.space);if(!n)return head(as,'Plan')+'<div class="doc"><p class="by">Select a row to read it.</p></div>';
+ const by=`<p class="by">${n.head?'':esc(n.sec)+', in '}${esc(P.file)} on ${esc(P.on)}</p>`;
+ if(n.head){const all=P.all.filter(x=>x.sec===n.t),dn=all.filter(x=>x.done).length;return head(as,'Plan')+`<div class="doc"><h3>${esc(n.t)}</h3>${by}<div class="prose2">${mini(n.body.trim())||''}</div><p class="by">${all.length-dn} open, ${dn} finished</p></div><div class="send"><span>Read-only. The plan is changed in git</span></div>`}
+ const mine=planTask(n.key),w=needsOf(n);
+ return head(as,'Plan')+`<div class="doc"><h3>${esc(n.t)}</h3>${by}<div class="meta"><span class="fix">${n.done?'Finished':'Open'}</span>${n.ref?`<span class="fix">${esc(n.ref)}</span>`:''}${tagsOf(n).map(t=>`<span class="fix">${ic('tag',12)}${esc(t)}</span>`).join('')}${w.map(k=>`<button data-a="prow" data-i="${esc(k)}" title="Go to ${esc(k)}">${ic('wait',12)}Waits for ${esc(k)}</button>`).join('')}</div><div class="prose2">${mini(n.body.trim())||(n.kids.length?'':'<p class="by">The row says no more than its title.</p>')}${kidList(n)}</div></div>
+ <div class="send">${mine?`<span>A task in <b>${esc(sp(mine.space).name)}</b>, ${ST.find(g=>g[0]===own(mine.n))[1].toLowerCase()}</span><button class="go" data-a="totask2">Go to it <kbd>m</kbd></button>`:`<span>Read-only. The plan is changed in git</span>${n.done?'':'<button class="go" data-a="make2">Make it a task <kbd>m</kbd></button>'}`}</div>`}
+
 
 /* The editor. Herdr's own one shows Markdown as you type it, styled but with its marks, so this does the same.
    A plain field lies over a colored copy of its text. Both use one fixed-width font, so the letters line up */
@@ -956,7 +1189,7 @@ function tint(src){let code=false;return src.split('\n').map(l=>{const e=esc(l);
  const t=e.replace(/(`[^`]+`)/g,'<u class="c">$1</u>').replace(/(\*\*)(.+?)(\*\*)/g,'<s>$1</s><b>$2</b><s>$3</s>').replace(/(^|[\s(])(\*)([^*\s][^*]*)(\*)/g,'$1<s>$2</s><i>$3</i><s>$4</s>').replace(/(\[)([^\]]+)(\]\([^)]+\))/g,'<s>$1</s><u class="l">$2</u><s>$3</s>');
  if(/^#{1,6} /.test(l))return`<b class="h">${t}</b>`;if(/^&#62;/.test(e))return`<s>${t}</s>`;return t.replace(/^(\s*(?:[-*]|\d+[.)])(?: \[[ x]\])?) /,'<u class="m">$1</u> ').replace(/\|/g,'<s>|</s>')}).join('\n')+'\n'}
 const paint=()=>{const i=$('#write');if(i)i.previousElementSibling.innerHTML=tint(i.value)};
-function write(id){if(writing===id)return;openDoc(id);if(S.cur!==id)return;writing=id;draw();const i=$('#write');i.focus();i.setSelectionRange(i.value.length,i.value.length)}
+function write(id){if(writing===id)return;if(isPlan(id))return readOnly();openDoc(id);if(S.cur!==id)return;writing=id;draw();const i=$('#write');i.focus();i.setSelectionRange(i.value.length,i.value.length)}
 function endWrite(){if(!writing)return;const id=writing,i=$('#write'),n=find(id)?.n;writing=null;if(!i||!n)return;const v=i.value.replace(/\s+$/,''),old=bodyOf(n);if(v!==old){if(v)noteName(n);change((v?old?'Edit the text of ':'Write in ':'Clear the text of ')+name(id),()=>{v||n.doc?n.body=v:delete n.body})}}
 function writeKey(e){const i=e.target,k=e.key,mod=e.metaKey||e.ctrlKey,a=i.selectionStart,b=i.selectionEnd,v=i.value,ls=v.lastIndexOf('\n',a-1)+1,line=v.slice(ls,a),ins=t=>document.execCommand('insertText',false,t);
  if(k==='Escape'||mod&&k==='Enter'){e.preventDefault();endWrite();draw();return focusTree()}
@@ -966,14 +1199,64 @@ function writeKey(e){const i=e.target,k=e.key,mod=e.metaKey||e.ctrlKey,a=i.selec
  else if(k==='Tab'){e.preventDefault();if(e.shiftKey){const s=line.match(/^ {1,2}/)?.[0]||v.slice(ls).match(/^ {1,2}/)?.[0];if(s){i.setSelectionRange(ls,ls+s.length);document.execCommand('delete');i.setSelectionRange(Math.max(ls,a-s.length),Math.max(ls,b-s.length))}}
   else if(/^\s*([-*]|\d+[.)]) /.test(line)){i.setSelectionRange(ls,ls);ins('  ');i.setSelectionRange(a+2,b+2)}else ins('  ')}}
 
+/* The list as text: to rearrange a lot at once, or to bring a list in by pasting it. Nothing happens until you save, and what would change is shown first */
+const whoWord=w=>w==='you'?w:slug(sp(w.split(':')[0]).name)+'/'+whoName(w),textLine=(n,d)=>'  '.repeat(d)+`- [${markOf(n)}] ${n.t}${tagsOf(n).map(t=>' #'+t).join('')}${n.who?' @'+whoWord(n.who):''}${n.pri?' !'+PRI[n.pri].toLowerCase():''} ^${sid(n)}\n`+n.kids.map(k=>textLine(k,d+1)).join('');
+function openText(){if(texting)return $('#bulk')?.focus();commit();const spaces=(S.form==='overlay'||S.form==='sidebar'||inPlan()?members(S.space):inScope()).filter(live).map(s=>s.id),ids=new Set();for(const s of spaces)each(S.lists[s],n=>ids.add(n.id));
+ const was=spaces.map(s=>`# ${sp(s).name}\n\n`+S.lists[s].map(n=>textLine(n,0)).join('')).join('\n');S.open=true;hist=zoom=false;texting={was,ids,spaces,base:new Map()};(function f(a){for(const x of a){if(x.key)texting.base.set(x.key,x);f(x.kids)}})([...parseText(was).out.values()].flat());
+ draw();const i=$('#bulk');if(i){i.focus();i.setSelectionRange(was.length,was.length);i.closest('.doc').scrollTop=0}}
+function words(x){const o={tags:[],who:'',pri:0,key:''};let m;while(m=x.match(/\s+(?:\^([a-z0-9]{3})|!(high|low|normal)|@([\w./-]+)|#([A-Za-z][\w-]*))\s*$/)){x=x.slice(0,m.index);if(m[1])o.key=m[1];else if(m[2])o.pri={high:1,low:-1,normal:0}[m[2]];else if(m[3])o.who=m[3];else o.tags.unshift(m[4])}return{...o,t:x.trim()}}
+function parseText(src){const out=new Map(),bad=[];let s=texting.spaces[0],stack=[],head=null;out.set(s,[]);
+ src.split('\n').forEach((l,i)=>{if(!l.trim())return;let m;
+  if(m=l.match(/^\s*#{1,6}\s+(.+?)\s*$/)){const x=SP.find(x=>live(x)&&x.name.toLowerCase()===m[1].toLowerCase());stack=[];head=null;if(x){s=x.id;if(!out.has(s))out.set(s,[])}else out.get(s).push(head={...words(m[1]),c:null,kids:[]});return}
+  m=l.match(/^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[(.)\]\s*)?(.*)$/);if(!m||!m[3].trim()){bad.push(i+1);return}
+  const n={...words(m[3]),c:m[2]??null,kids:[]},w=m[1].replace(/\t/g,'  ').length;while(stack.length&&stack.at(-1).w>=w)stack.pop();
+  (stack.length?stack.at(-1).n.kids:head?head.kids:out.get(s)).push(n);stack.push({w,n})});
+ return{out,bad}}
+/* Only what you changed in the text is applied, so what an agent adds or changes meanwhile stays */
+function applyText(src){const{out,bad}=parseText(src),mine=texting.ids,had=new Map(),used=new Set(),marks=[],lost=[];for(const id of mine){const r=find(id);if(r)had.set(sid(r.n),r)}
+ const who=w=>w==='you'?w:AG.map(([s,r])=>s+':'+r).find(a=>whoWord(a)===w)||'',same=(a,b)=>String(a)===String(b);
+ const rest={};for(const s in S.lists)rest[s]=S.lists[s].filter(n=>!mine.has(n.id));
+ const make=x=>{const r=x.key&&!used.has(x.key)&&had.get(x.key),b=r&&texting.base.get(x.key);let n;
+  if(r){n=r.n;used.add(x.key);if(x.t!==b.t)n.t=x.t;if(!same(x.tags,b.tags))x.tags.length?n.tags=x.tags.join(','):delete n.tags;if(x.who!==b.who)who(x.who)?n.who=who(x.who):delete n.who;if(x.pri!==b.pri)x.pri?n.pri=x.pri:delete n.pri;if(x.c!==b.c&&!due2(n))marks.push([n,x.c])}
+  else{const p=splitRow(x.t);n=T(p.t);if(p.body)n.body=p.body;if(p.ref)n.ref=p.ref;const g=[...list(p.tags),...x.tags];if(g.length)n.tags=g.join(',');if(who(x.who))n.who=who(x.who);if(x.pri)n.pri=x.pri;marks.push([n,x.c,1])}
+  const others=n.kids.filter(k=>!mine.has(k.id));n.kids=[...x.kids.map(make),...others];return n};
+ const next={};for(const[s,a]of out)next[s]=a.map(make);
+ for(const[k,r]of had)if(!used.has(k))lost.push(...r.n.kids.filter(n=>!mine.has(n.id)).map(n=>[r.space,n]));
+ for(const s of new Set([...texting.spaces,...out.keys()]))S.lists[s]=[...(next[s]||[]),...rest[s]];for(const[s,n]of lost)S.lists[s].push(n);
+ for(const[n,c,fresh]of marks){const g=Object.keys(MARKS).find(k=>MARKS[k]===(c||' ').toLowerCase())||'todo';if(g==='done'||g==='drop'){setDone(n.id,true);if(g==='drop')n.end='drop'}else{if(n.done||fresh&&find(n.id).parent?.done)setDone(n.id,false);g==='todo'?delete n.st:n.st=g}}
+ return bad}
+function textDiff(src){const real=S.lists,A=pic(),n=seq;S.lists=structuredClone(real);try{const bad=applyText(src);return{d:diff(A,pic()),bad}}finally{S.lists=real;seq=n}}
+const tally=d=>{const c=[[d.add.length,'added'],[d.set.length,'changed'],[new Set(d.mv.map(x=>x.id)).size,'moved'],[d.del.length,'removed']].filter(x=>x[0]);return c.map(([n,w])=>`${n} ${w}`).join(', ')};
+/* What a change would do, a line for each task */
+function telling(d){const nm=id=>esc(find(id)?.n.t||''),f=x=>{const g=x.f,v=k=>g[k]?.[1];return g.t?`“${esc(g.t[0])}” becomes “${esc(v('t'))}”`:`${nm(x.id)}: ${[g.done&&(v('done')?g.end&&v('end')?'dropped':'finished':'open again'),g.st&&!g.done&&(v('st')?ST.find(s=>s[0]===v('st'))[1].toLowerCase():'to do'),'tags'in g&&(v('tags')?'labels '+esc(v('tags').replace(/,/g,', ')):'no labels'),'who'in g&&(v('who')?'assigned to '+esc(whoName(v('who')).toLowerCase()):'assigned to nobody'),'pri'in g&&PRI[v('pri')||0].toLowerCase()+' importance'].filter(Boolean).join(', ')||'changed'}`};
+ return[...d.del.map(x=>['−','del',esc(x.r.t)]),...d.add.map(x=>['+','add',esc(x.r.t)]),...d.set.map(x=>['~','set',f(x)]),...d.mv.filter((x,i)=>d.mv.findIndex(y=>y.id===x.id)===i).map(x=>['→','mv',nm(x.id)+(x.from.s!==x.to.s?' to '+esc(sp(x.to.s).name):'')])]}
+const textHTML=as=>head(as,'Edit as text')+`<div class="doc bulk"><p class="by">${texting.spaces.length>1?`Every task of ${esc(S.form==='panel'&&scope()==='all'?'every project':sp(proj(S.space)).name)}`:`The tasks of ${esc(sp(texting.spaces[0]).name)}`}, one on each line. Paste a checklist anywhere to bring it in.</p><div class="write"><pre aria-hidden="true"></pre><textarea id="bulk" aria-label="The list as text" spellcheck="false" autocomplete="off"></textarea></div></div><div class="prev" id="prev"></div><div class="send"><span id="sum"></span><button class="txt" data-a="droptext">Close</button><button class="go" data-a="savetext">Save <kbd>⌘↩</kbd></button></div>`;
+const tintLine=l=>{let e=esc(l);if(/^\s*#{1,6}\s/.test(l))return`<b class="h">${e}</b>`;let tail='',m;while(m=e.match(/\s+(?:\^[a-z0-9]{3}|!(?:high|low|normal)|@[\w./-]+|#[A-Za-z][\w-]*)\s*$/)){const w=m[0],c=w.trim()[0];tail=(c==='^'?`<s>${w}</s>`:`<u class="${c==='#'?'l':c==='!'?'m':'c'}">${w}</u>`)+tail;e=e.slice(0,m.index)}return e.replace(/^(\s*[-*+] (?:\[.\])?)/,'<u class="m">$1</u>')+tail};
+function textPaint(){const i=$('#bulk');if(!i)return;i.previousElementSibling.innerHTML=i.value.split('\n').map(tintLine).join('\n')+'\n';texting.now=i.value;texting.warned=false;
+ const{d,bad}=i.value===texting.was?{d:null,bad:[]}:textDiff(i.value),a=d?telling(d):[],more=a.length-6;
+ $('#prev').innerHTML=a.slice(0,more>1?6:7).map(([c,k,t])=>`<div class="${k}"><b>${c}</b><span>${t}</span></div>`).join('')+(more>1?`<div><b></b><span>and ${more} more</span></div>`:'');
+ $('#sum').innerHTML=(d?esc(tally(d)):'Nothing changed yet')+(bad.length?` <em>Line ${bad.slice(0,3).join(', ')}${bad.length>3?' and others':''} ${bad.length>1?'aren’t tasks':'isn’t a task'}, so left out</em>`:'');$('.send .go',R).disabled=!d}
+function saveText(){const src=$('#bulk')?.value??'',{d}=textDiff(src);if(!d)return;const t=tally(d);change(`Edit the list as text: ${t}`,()=>applyText(src));texting=null;flash=new Set([...d.set,...d.mv].map(x=>x.id));tell(t[0].toUpperCase()+t.slice(1));draw();focusTree()}
+const textDirty=()=>!!texting&&($('#bulk')?.value??texting.now??texting.was)!==texting.was;
+function leaveText(){if(!texting)return true;if(textDirty()){tell('Save or close the text first',false);draw();$('#bulk')?.focus();return false}texting=null;return true}
+function textEsc(){if(textDirty()&&!texting.warned){texting.warned=true;$('#sum').innerHTML='<em>Press esc again to drop what you changed</em>';$('#bulk').focus();return}texting=null;draw();focusTree()}
+function textKey(e){const mod=e.metaKey||e.ctrlKey;if(e.key==='Escape'){e.preventDefault();return textEsc()}if(mod&&e.key==='Enter'){e.preventDefault();return saveText()}if(e.key==='Enter'||e.key==='Tab')writeKey(e)}
+
+/* A copy of the list is kept every day. Going back to one is a change like any other, so ⌘Z works on it */
+function seedBackups(){const d=new Date();d.setHours(3,0,0,0);let at=+d;if(at>Date.now())at-=DAY;return[0,1,2].map(i=>{const t=at-i*DAY,f=a=>a.filter(n=>n.c<=t).map(n=>{const x={...n,kids:f(n.kids)};if(x.done&&x.f>t)for(const k of['done','f','by','ans','end'])k==='done'?x.done=false:delete x[k];return x});return{at:t,lists:Object.fromEntries(Object.entries(S.lists).map(([k,a])=>[k,f(a)]))}})}
+function goBackTo(b){const old=pic();S.lists={...S.lists};const f=a=>a.map(n=>{const c=old.get(n.id)?.n,x={...(c||n)};for(const k of F)if(k!=='m'||!c)n[k]==null?delete x[k]:x[k]=n[k];x.kids=f(n.kids);return x});for(const k in b.lists)S.lists[k]=f(b.lists[k])}
+const backupDiff=b=>{const real=S.lists,A=pic();try{goBackTo(b);return diff(A,pic())}finally{S.lists=real}},day=t=>new Date(t).toLocaleDateString('en',{weekday:'long'});
+function backupMenu(i,b){const k=S.backups[i],d=backupDiff(k),q=b.getBoundingClientRect();openMenu([{t:'Go back to this list',sub:d?tally(d):'The same as now',two:1,k:'1',f:()=>{if(!d)return;change(`Go back to the backup from ${day(k.at)}`,()=>goBackTo(k));tell(`Back to ${day(k.at)}: ${tally(d)}`);draw();focusTree()}}],q.left+34,q.bottom+2,'Backup')}
+
 /* History: every change, newest first. A run is what you did without a pause, so a slip can go in one click */
 function histHTML(as){const on=inEffect(),runs=[],L=[...H.log].map((e,i)=>[e,i]).sort((a,b)=>b[0].at-a[0].at||b[1]-a[1]).map(x=>x[0]);
  for(const e of L){const g=runs.at(-1),mine=e.by==='you';if(g&&g.mine===mine&&g.at(-1).at-e.at<=GAP&&(mine||g[0].by===e.by))g.push(e);else{const n=[e];n.mine=mine;runs.push(n)}}
  const line=e=>`<button class="hrow${on.get(e.id)?'':' off'}" data-a="hent" data-i="${e.id}">${chip(e.by)}<span>${esc(e.label)}</span>${on.get(e.id)?'':'<em>undone</em>'}<time>${ago(e.at)}</time></button>`;
- const body=runs.map(g=>{if(g.length<MANY||!g.mine)return g.map(line).join('');const up=g.filter(e=>on.get(e.id)).length,sec=Math.max(1,Math.round((g[0].at-g.at(-1).at)/1000));
-  return`<div class="run" role="group"><div class="rh"><b>${g.length} changes in ${sec} second${sec>1?'s':''}</b><button class="txt" data-a="hrun" data-i="${g.map(e=>e.id).join()}" data-on="${up?0:1}">${up?'Undo':'Redo'} all ${up||g.length}</button></div>${g.map(line).join('')}</div>`}).join('');
- return head(as,'History',`<button class="txt" data-a="hundo" title="⌘Z" ${H.undo.length?'':'disabled'}>Undo</button><button class="txt" data-a="hredo" title="⇧⌘Z" ${canRedo().length?'':'disabled'}>Redo</button>`)+`<div class="doc hist">${body||'<p class="by">Nothing yet. Every change to the list shows up here, yours and the agents’.</p>'}</div><div class="send"><span>⌘Z takes back your own changes, never an agent’s</span></div>`}
-function history_(){if(hist){hist=false;draw();return focusTree()}commit();S.open=true;zoom=false;hist=true;R.top=0;draw();focusTree()}
+ const when=runs.map(g=>g[0].at),body=runs.map(g=>{if(g.length<MANY||!g.mine)return g.map(line).join('');const up=g.filter(e=>on.get(e.id)).length,sec=Math.max(1,Math.round((g[0].at-g.at(-1).at)/1000));
+  return`<div class="run" role="group"><div class="rh"><b>${g.length} changes in ${sec} second${sec>1?'s':''}</b><button class="txt" data-a="hrun" data-i="${g.map(e=>e.id).join()}" data-on="${up?0:1}">${up?'Undo':'Redo'} all ${up||g.length}</button></div>${g.map(line).join('')}</div>`}),backs=(S.backups||[]).map((b,i)=>{let n=0;for(const k in b.lists)each(b.lists[k],x=>{if(!x.done)n++});return[b.at,`<button class="hrow bk" data-a="bkent" data-i="${i}">${ic('copy',14)}<span>Daily backup, ${day(b.at)} <em>${n} open</em></span><time>${ago(b.at)}</time></button>`]});
+ const all=[...body.map((h,i)=>[when[i],h]),...backs].sort((a,b)=>b[0]-a[0]).map(x=>x[1]).join('');
+ return head(as,'History',`<button class="txt" data-a="hundo" title="⌘Z" ${H.undo.length?'':'disabled'}>Undo</button><button class="txt" data-a="hredo" title="⇧⌘Z" ${canRedo().length?'':'disabled'}>Redo</button>`)+`<div class="doc hist">${all||'<p class="by">Nothing yet. Every change to the list shows up here, yours and the agents’.</p>'}</div><div class="send"><span>⌘Z takes back your own changes, never an agent’s${S.backups?'. A copy is kept every day, for 30 days':''}</span></div>`}
+function history_(){if(!leaveText())return;if(hist){hist=false;draw();return focusTree()}commit();S.open=true;zoom=false;hist=true;R.top=0;draw();focusTree()}
 function entMenu(id,b){const e=ent(id),on=inEffect().get(id),u=H.undo.indexOf(id),n=H.undo.length-u,cr=canRedo(),j=cr.indexOf(id),m=cr.length-j,items=[],q=b.getBoundingClientRect();if(!e)return;
  if(on&&u>=0&&n>1)items.push({t:`Undo everything from here on, ${n} changes`,f:()=>step(true,n)});
  if(on)items.push({t:'Undo only this',f:()=>n===1&&u>=0?step(true):pluck([id],false)});
@@ -983,28 +1266,33 @@ function entMenu(id,b){const e=ent(id),on=inEffect().get(id),u=H.undo.indexOf(id
  let k=0;openMenu(items.map(x=>x==='-'?x:{...x,k:String(++k)}),q.left+34,q.bottom+2,'Change')}
 function runAct(ids,on){if(!on)ids=ids.filter(i=>inEffect().get(i));const t=(on?canRedo():H.undo).slice(-ids.length);t.length===ids.length&&ids.every(i=>t.includes(i))?step(!on,ids.length):pluck(ids,on)}
 R.addEventListener('scroll',e=>{R.top=e.target.scrollTop},true);
-function drawRead(){const on=hist||reading(),as=readAs(),host={pane:$('#body'),over:$('#over'),panel:$('#panel'),dialog:$('#dlg')}[as];
- if(on&&as!=='over')$('#what').textContent=hist?PAST:READ;
+function drawRead(){if(texting&&S.form!=='sidebar'&&!S.open)texting=null;const on=hist||!!texting||reading(),as=readAs(),host={pane:$('#body'),over:$('#over'),panel:$('#panel'),dialog:$('#dlg')}[as];
+ if(on&&as!=='over')$('#what').textContent=texting?'The whole list as text. Paste a checklist to bring it in. You see every change before you save.':hist?PAST:inPlan()?$('#what').textContent:READ;
  $('#dlg').hidden=!(on&&as==='dialog');
  if(!on){R.remove();shownRead='';zoom=false;$('#zoom').hidden=true;return}
  if(writing&&writing===S.cur&&!hist&&R.isConnected&&$('#write',R))return;
+ if(texting&&R.parentNode===host&&$('#bulk',R))return;
  if(R.parentNode!==host)as==='pane'?host.insertBefore(R,$('#panel')):host.append(R);
- const key=hist?'history':S.cur;R.className='block '+as+(hist?' past':'');R.setAttribute('aria-label',hist?'History':'Task');if(R.of!==key){R.of=key;R.top=0}
- const html=hist?histHTML(as):readHTML(as);if(html!==shownRead)R.innerHTML=shownRead=html;
+ const key=texting?'text':hist?'history':S.cur;R.className='block '+as+(hist?' past':'');R.setAttribute('aria-label',texting?'Edit as text':hist?'History':isPlan(S.cur)?'Plan':'Task');if(R.of!==key){R.of=key;R.top=0}
+ const html=texting?textHTML(as):hist?histHTML(as):readHTML(as);if(html!==shownRead||texting)R.innerHTML=shownRead=html;
+ if(texting){shownRead='';$('#bulk').value=texting.now??texting.was;textPaint();zoom=false;$('#zoom').hidden=true;return}
  const b=$('.doc',R),i=$('#other');if(b)b.scrollTop=R.top||0;if(i&&document.activeElement!==i)i.value=docNode()?.say||'';
  if(writing){const w=$('#write');if(w){w.value=bodyOf(docNode());paint()}}
  const n=docNode(),o=DOCS[n?.doc]?.opts;zoom=zoom&&!hist&&!!o?.[0].pic;$('#zoom').hidden=!zoom;
- if(zoom)$('#zoom').innerHTML=`<div role="dialog" aria-label="Compare"><div class="bh"><h2>${esc(n.t)}</h2><button class="ib" data-a="unzoom" aria-label="Close" title="Close  esc">${ic('x')}</button></div><div class="cmp">${o.map((x,i)=>`<button data-a="pick" data-i="${i}" class="${(n.done?x.t===n.ans:n.pick===i)?'on':''}" ${n.done?'disabled':''}>${shot(x)}<span><kbd>${i+1}</kbd> ${esc(x.t)}</span></button>`).join('')}</div></div>`}
-function openDoc(id){commit();const r=find(id);if(!r)return;if(S.form==='panel'&&r.space!==S.space)S.scope='project';S.open=true;hist=false;reveal(id);S.cur=id;S.reading=true;saw(id);draw();focusTree();show()}
-function closeDoc(){if(hist)return history_();endWrite();S.reading=false;zoom=false;draw();focusTree()}
-function nextAsk(){const w=waiting();if(!w.length){tell('No decisions waiting',false);return draw()}openDoc(w[(w.indexOf(S.cur)+1)%w.length])}
+ if(zoom)$('#zoom').innerHTML=`<div role="dialog" aria-label="Compare"><div class="bh"><h2>${esc(n.t)}</h2><button class="ib" data-a="unzoom" aria-label="Close" title="Close  esc">${ic('x')}</button></div><div class="cmp">${o.map((x,i)=>`<button data-a="pick" data-i="${i}" class="${(n.done?x.t===n.ans:(n.pick??n.as)===i)?'on':''}" ${n.done?'disabled':''}>${shot(x)}<span><kbd>${i+1}</kbd> ${esc(x.t)}</span></button>`).join('')}</div></div>`}
+function openDoc(id){commit();if(!leaveText())return;const r=isPlan(id)?null:find(id);if(!r&&!(isPlan(id)&&planNode(id)))return;leaving(()=>{if(r&&S.form==='panel')comeTo(r.space);S.open=true;hist=false;if(r)reveal(id);S.cur=id;S.reading=true;saw(id);draw()});focusTree();show()}
+/* The tab that has a task of this space in it */
+function comeTo(s){if(scope()==='all')return;if(s!==S.space)S.scope='project';else if(scope()==='plan')S.scope='space'}
+function closeDoc(){if(texting)return textEsc();if(hist)return history_();endWrite();S.reading=false;zoom=false;draw();focusTree()}
+const toCheck=()=>{const a=[];for(const s of members(S.space))if(live(s))each(S.lists[s.id],n=>{if(assumed(n))a.push(n.id)});return a};
+function nextAsk(){const w=[...waiting(),...toCheck()];if(!w.length){tell('Nothing is waiting on you',false);return draw()}openDoc(w[(w.indexOf(S.cur)+1)%w.length])}
 function pickOpt(i){const n=docNode(),o=DOCS[n?.doc]?.opts;if(!o||n.done||!o[i])return;n.pick=n.pick===i?null:i;draw()}
 function sendAnswer(){const n=docNode(),D=DOCS[n?.doc];if(!D?.opts||n.done)return;const text=(n.say||'').trim();
- if(n.pick==null&&!text){tell('Choose an option or write an answer first',false);return draw()}
- const ans=n.pick==null?text:D.opts[n.pick].t;change('Answer '+name(n.id),()=>{n.done=true;n.ans=ans});
- zoom=false;tell(`For ${D.by}: ${ans}`);draw();focusTree()}
-function docAct(a,b){const m={mstatus:statusMenu,mwho:whoMenu,mpri:priMenu}[a];if(m){const q=b.getBoundingClientRect();m(S.cur,q.left,q.bottom+4);return true}
- const f={write:()=>write(S.cur),wrote:()=>{endWrite();draw()},hundo:()=>step(true),hredo:()=>step(false),hrun:()=>runAct(b.dataset.i.split(',').map(Number),b.dataset.on==='1'),hent:()=>entMenu(+b.dataset.i,b),pick:()=>pickOpt(+b.dataset.i),zoom:()=>{zoom=true;draw()},unzoom:()=>{zoom=false;draw()},unread:closeDoc,send:sendAnswer,nextask:nextAsk,open:()=>openDoc(b.closest('.row')?.dataset.id??toast.open)}[a];if(!f)return false;f();if(!['unread','write','hent'].includes(a))focusTree();return true}
+ const pk=n.pick??n.as;if(pk==null&&!text){tell('Choose an option or write an answer first',false);return draw()}
+ const ans=n.pick==null&&text?text:D.opts[pk].t,kept=n.as!=null&&ans===D.opts[n.as].t,was=heldNow();change((n.as==null?'Answer ':kept?'Keep the choice in ':'Change the choice in ')+name(n.id),()=>{n.done=true;n.ans=ans});
+ zoom=false;tell((kept?`Kept “${ans}”`:`For ${D.by}: ${ans}`)+freed(was));draw();focusTree()}
+function docAct(a,b){const m={mstatus:statusMenu,mwho:whoMenu,mpri:priMenu,mtag:tagMenu,mwait:waitMenu,mref:refMenu}[a];if(m){const q=b.getBoundingClientRect();m(S.cur,q.left,q.bottom+4);return true}
+ const f={toplan:()=>toPlan(docNode()),prow:()=>go('p:'+b.dataset.i),totask2:()=>toTask(docNode().key),make2:()=>{const q=b.getBoundingClientRect();makeMenu(S.cur,q.left-60,q.top-170)},savetext:saveText,droptext:()=>{texting=null;draw()},bkent:()=>backupMenu(+b.dataset.i,b),write:()=>write(S.cur),wrote:()=>{endWrite();draw()},hundo:()=>step(true),hredo:()=>step(false),hrun:()=>runAct(b.dataset.i.split(',').map(Number),b.dataset.on==='1'),hent:()=>entMenu(+b.dataset.i,b),pick:()=>pickOpt(+b.dataset.i),zoom:()=>{zoom=true;draw()},unzoom:()=>{zoom=false;draw()},unread:closeDoc,send:sendAnswer,nextask:nextAsk,open:()=>openDoc(b.closest('.row')?.dataset.id??toast.open)}[a];if(!f)return false;f();if(!['unread','write','hent','bkent','make2'].includes(a))focusTree();return true}
 /* Menus */
 let menu=null;
 function openMenu(items,x,y,label){closeMenu();menu={items,i:items.findIndex(m=>m.f)};const m=document.createElement('div');m.id='menu';m.setAttribute('role','menu');m.setAttribute('aria-label',label);m.tabIndex=-1;
@@ -1024,15 +1312,17 @@ function closeSpace(id){const s=sp(id),n=openCount(id);commit();S.closed[id]=tru
 function spaceMenu(id,x,y){const s=sp(id),up=s.up&&sp(s.up);
  if(live(s)){if(up)openMenu([{t:'Go to this space',k:'↩',f:()=>enter(id)},'-',{t:'Close space',k:'',f:()=>closeSpace(id)}],x,y,s.name);return}
  openMenu([{t:'Open this space again',k:'',f:()=>{delete S.closed[id];tell('Opened '+s.name+' again',false);enter(id);draw();focusTree()}},{t:'Move its tasks to '+up.name,k:'',f:()=>{change('Move the tasks of '+s.name,()=>{S.lists[up.id].push(...S.lists[id].splice(0))});tell('Moved the tasks of '+s.name+' to '+up.name);draw()}},'-',{t:'Delete its tasks',k:'',f:()=>{change('Delete the tasks of '+s.name,()=>{S.lists[id]=[]});tell('Deleted the tasks of '+s.name);draw()}}],x,y,s.name)}
-win.addEventListener('contextmenu',e=>{const row=e.target.closest('.row');if(row?.dataset.id.startsWith('s:')&&!edit){e.preventDefault();return spaceMenu(row.dataset.id.slice(2),e.clientX,e.clientY)}if(!row||!tree()?.contains(row))return;e.preventDefault();const id=row.dataset.id;if(id.startsWith('s:')||edit)return;S.cur=id;draw();focusTree();const n=find(id).n;
- openMenu([{t:asks(n)?'Answer…':'Open',k:'o',f:()=>openDoc(id)},{t:hasBody(n)?'Edit the text':'Write something',k:'b',f:()=>write(id)},...(asks(n)?[]:[{t:n.done?'Reopen':'Finish',k:'space',f:()=>toggle(id)}]),{t:'Edit the title',k:'e',f:()=>startEdit(id)},'-',...(asks(n)?[]:[{t:statusOf(n)==='doing'?'Not in progress':'In progress',k:'s',f:()=>setStatus(id,statusOf(n)==='doing'?'todo':'doing')}]),{t:'Assign to…',k:'a',f:()=>whoMenu(id,...at(id))},{t:'Importance…',k:'p',f:()=>priMenu(id,...at(id))},'-',{t:'New task below',k:'↩',f:()=>addAfter(id)},{t:'New subtask',k:'⇧↩',f:()=>add({space:find(id).space,parent:id})},'-',{t:'Nest',k:'⇥',f:()=>nest(id)},{t:'Un-nest',k:'⇧⇥',f:()=>unnest(id)},{t:'Move up',k:'⌥↑',f:()=>shift(id,-1)},{t:'Move down',k:'⌥↓',f:()=>shift(id,1)},{t:'Move to space…',k:'m',f:()=>moveMenu(id)},'-',{t:'Delete',k:'⌫',f:()=>remove(id)}],e.clientX,e.clientY,'Task')});
+win.addEventListener('contextmenu',e=>{const row=e.target.closest('.row');if(row?.dataset.id.startsWith('s:')&&!edit){e.preventDefault();return spaceMenu(row.dataset.id.slice(2),e.clientX,e.clientY)}if(!row||!tree()?.contains(row))return;e.preventDefault();const id=row.dataset.id;if(id.startsWith('s:')||edit)return;S.cur=id;draw();focusTree();
+ if(isPlan(id)){const p=planNode(id),mine=!p.head&&planTask(p.key);return openMenu([{t:'Read it',k:'o',f:()=>openDoc(id)},...(p.head||p.done?[]:[mine?{t:'Go to its task',sub:sp(mine.space).name,k:'m',f:()=>toTask(p.key)}:{t:'Make it a task…',k:'m',f:()=>makeMenu(id,e.clientX,e.clientY)}]),'-',{t:'Show finished rows',k:'d',av:on(S.pdone),f:()=>{S.pdone=!S.pdone;draw()}},{t:'Show the file',k:'',f:()=>{file=true;draw()}}],e.clientX,e.clientY,'Plan')}
+ const n=find(id).n;
+ openMenu([{t:asks(n)?'Answer…':assumed(n)?'Review…':'Open',k:'o',f:()=>openDoc(id)},{t:hasBody(n)?'Edit the text':'Write something',k:'b',f:()=>write(id)},...(due2(n)?[]:[{t:n.done?'Reopen':'Finish',k:'space',f:()=>toggle(id)}]),{t:'Edit the title',k:'e',f:()=>startEdit(id)},'-',...(due2(n)?[]:[{t:own(n)==='doing'?'Not in progress':'In progress',k:'s',f:()=>setStatus(id,own(n)==='doing'?'todo':'doing')},{t:'Status…',k:'⇧S',f:()=>statusMenu(id,...at(id))}]),{t:'Assign to…',k:'a',f:()=>whoMenu(id,...at(id))},{t:'Importance…',k:'p',f:()=>priMenu(id,...at(id))},{t:'Labels…',k:'t',f:()=>tagMenu(id,...at(id))},{t:'Waits for…',k:'w',f:()=>waitMenu(id,...at(id))},{t:'ID…',k:'i',f:()=>refMenu(id,...at(id))},'-',{t:'New task below',k:'↩',f:()=>addAfter(id)},{t:'New subtask',k:'⇧↩',f:()=>add({space:find(id).space,parent:id})},'-',{t:'Nest',k:'⇥',f:()=>nest(id)},{t:'Un-nest',k:'⇧⇥',f:()=>unnest(id)},{t:'Move up',k:'⌥↑',f:()=>shift(id,-1)},{t:'Move down',k:'⌥↓',f:()=>shift(id,1)},{t:'Move to space…',k:'m',f:()=>moveMenu(id)},'-',{t:'Delete',k:'⌫',f:()=>remove(id)}],e.clientX,e.clientY,'Task')});
 function keys(on){const K=$('#keys');K.hidden=!on;if(!on)return focusTree();
- const L=[['Show, focus, then hide tasks','⌘J'],['Back to the terminal','esc'],['Move between tasks','↑ ↓  or  j k'],['Fold, or go to the parent','←  or  h'],['Unfold, or go inside','→  or  l'],['Previous or next space','[  ]'],['This space or whole project','.'],['Filter','/'],['Outline or by status','v'],['In progress, or not','s'],['Assign','a'],['Importance: high, low, normal','p'],['Open or close a task','o'],['Next decision waiting on you','n'],['Choose an option, then send','1 2 3  then  ⌘↩'],['Compare screenshots','c'],['Write or edit a task’s text','b'],['Next new task','u'],['Mark everything as seen','⇧U'],['New task below','↩'],['New subtask','⇧↩'],['Finish or reopen','space'],['Edit the title','e  or  double-click'],['Nest and un-nest','⇥  ⇧⇥'],['Move up or down','⌥↑  ⌥↓'],['Move to another space','m'],['Delete','⌫'],['Undo and redo','⌘Z  ⇧⌘Z'],['Undo everything since you last paused','⌥⌘Z'],['History','z'],['Hide finished tasks','d'],['Fold a whole branch','⌥ click its arrow'],['Every command for a task, or close a space','right-click']];
+ const L=[['Show, focus, then hide tasks','⌘J'],['Back to the terminal','esc'],['Move between tasks','↑ ↓  or  j k'],['Fold, or go to the parent','←  or  h'],['Unfold, or go inside','→  or  l'],['Back and forward','[  ]'],['Previous or next group','{  }'],['This space, project, plan, all','.'],['Filter','/'],['Outline or by status','v'],['In progress, or not','s'],['Every status','⇧S'],['Assign','a'],['Importance: high, low, normal','p'],['Labels','t'],['Waits for','w'],['ID of your own','i'],['Make a task from a plan row','m'],['Open or close a task','o'],['Next one waiting on you','n'],['Choose an option, then send','1 2 3  then  ⌘↩'],['Compare screenshots','c'],['Write or edit a task’s text','b'],['Next new task','u'],['Mark everything as seen','⇧U'],['New task below','↩'],['New subtask','⇧↩'],['Finish or reopen','space'],['Edit the title','e  or  double-click'],['Nest and un-nest','⇥  ⇧⇥'],['Move up or down','⌥↑  ⌥↓'],['Move to another space','m'],['Delete','⌫'],['Undo and redo','⌘Z  ⇧⌘Z'],['Undo everything since you last paused','⌥⌘Z'],['History','z'],['Hide finished tasks','d'],['Edit as text, or paste a list','⇧E'],['Fold a whole branch','⌥ click its arrow'],['Every command for a task or space','right-click']];
  K.innerHTML=`<div tabindex="-1" role="dialog" aria-label="Keys"><h2>Keys</h2><dl>${L.map(([a,b])=>`<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl></div>`;K.firstChild.focus()}
 $('#keys').addEventListener('click',e=>{if(e.target.id==='keys')keys(false)});
 
 /* The mock's controls */
-$('#forms').addEventListener('click',e=>{const f=e.target.dataset.form;if(!f)return;commit();query=null;toast=null;S.form=f;S.open=true;draw();focusTree();show()});
+$('#forms').addEventListener('click',e=>{const f=e.target.dataset.form;if(!f||!leaveText())return;commit();query=null;toast=null;S.form=f;S.open=true;draw();focusTree();show()});
 $('#bagent').onclick=agentTurn;
 $('#baway').onclick=away;
 $('#bfile').onclick=()=>{file=!file;draw();focusTree()};
@@ -1040,10 +1330,10 @@ $('#bkeys').onclick=()=>keys($('#keys').hidden);
 const isDark=()=>document.documentElement.dataset.theme?document.documentElement.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches;
 const label=()=>{$('#btheme').textContent=isDark()?'Light':'Dark'};
 $('#btheme').onclick=()=>{document.documentElement.dataset.theme=isDark()?'light':'dark';label()};label();new MutationObserver(label).observe(document.documentElement,{attributeFilter:['data-theme']});
-$('#breset').onclick=()=>{const f=S.form;edit=query=toast=writing=look=runUi=null;hist=false;H={log:[],undo:[],redo:[],n:0};saveH();for(const p of due.values())clearTimeout(p.timer);due.clear();turn=trips=0;for(const k in log)delete log[k];S=fresh();begin();S.form=f;draw();focusTree()};
-function begin(){stamp(S.lists);if(S.told)return post();heard();if(S.seeded)return;S.seeded=true;for(const s of SP)each(S.lists[s.id],n=>{if(asks(n)||n.t==='Cap it at five minutes')S.unseen[n.id]=1})}
+$('#breset').onclick=()=>{const f=S.form;edit=query=toast=writing=look=runUi=texting=planCur=taskCur=null;hist=planReady=false;trail.past=[];trail.future=[];H={log:[],undo:[],redo:[],n:0};saveH();for(const p of due.values())clearTimeout(p.timer);due.clear();turn=trips=0;for(const k in log)delete log[k];S=fresh();begin();S.form=f;draw();focusTree()};
+function begin(){stamp(S.lists);if(!PLAIN)S.backups??=seedBackups();if(S.told)return post();heard();if(S.seeded)return;S.seeded=true;for(const s of SP)each(S.lists[s.id],n=>{if(asks(n)||n.t==='Cap it at five minutes')S.unseen[n.id]=1})}
 begin();draw();focusTree();
-window.__mock={get S(){return S},get H(){return H},due,get rows(){return rows},find,landing};
+window.__mock={get S(){return S},splitRow,parsePlan,planOf,trail,get texting(){return texting},md,sid,get H(){return H},due,get rows(){return rows},find,landing};
 }
 </script>
 </body>
