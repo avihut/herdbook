@@ -12,6 +12,10 @@ fn command(dir: &TempDir, args: &[&str]) -> Command {
     for var in ["HC_TERMINAL_ID", "HERDBOOK_AS", "HERDBOOK_SPACE"] {
         c.env_remove(var);
     }
+    // As in one of git's hooks, where these would win over the folder. The
+    // repository isn't there, so nothing can be written to a real one.
+    c.env("GIT_DIR", "/nowhere/.git")
+        .env("GIT_INDEX_FILE", "/nowhere/.git/index");
     c
 }
 
@@ -332,8 +336,10 @@ fn a_task_can_be_added_between_others() {
 /// Git without the settings of whoever runs the tests.
 fn git(dir: &std::path::Path, args: &[&str]) {
     let mut git = Command::new("git");
-    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
-        git.env_remove(name);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            git.env_remove(name);
+        }
     }
     let out = (git.arg("-C").arg(dir))
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])

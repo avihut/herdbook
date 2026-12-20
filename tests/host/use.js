@@ -5,6 +5,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// Git tells its hooks which repository they are in, and then every git they
+// start works on that one, wherever it is run. Nothing here may ever do that.
+for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) delete process.env[name];
+// As in a hook, but with a repository that isn't there: what forgets to take
+// this away fails, and can't write to a real one.
+Object.assign(process.env, { GIT_DIR: "/nowhere/.git", GIT_INDEX_FILE: "/nowhere/.git/index" });
+
 const root = join(import.meta.dirname, "../..");
 export const BIN = join(root, "target/debug/herdbook");
 export const DIR = mkdtempSync(join(tmpdir(), "herdbook-panel-"));
