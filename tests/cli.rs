@@ -326,3 +326,213 @@ fn a_task_can_be_added_between_others() {
     ok(&dir, &["undo"]);
     assert!(!list(&dir).contains("Elder kid"));
 }
+
+// ---- the plan
+
+/// Git without the settings of whoever runs the tests.
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let mut git = Command::new("git");
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        git.env_remove(name);
+    }
+    let out = (git.arg("-C").arg(dir))
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn write_plan(dir: &std::path::Path, text: &str) {
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    std::fs::write(dir.join("docs/plan.md"), text).unwrap();
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", "Plan"]);
+}
+
+const PLAN: &str = "# Notes app, 2.0
+
+## Sign-in
+
+- [x] S1.1 (P1) **Issue tokens on sign-in.** They last an hour.
+- [ ] S1.2 (P1, server) **Rotate tokens on refresh.** Needs S1.1. Keep the old one for a moment.
+  - [x] Pick a format
+  - [ ] Log the refused ones
+
+## Later
+
+- [x] Rename the menu
+";
+
+fn repo(branch: &str) -> TempDir {
+    let repo = TempDir::new().unwrap();
+    git(repo.path(), &["init", "-q", "-b", branch]);
+    write_plan(repo.path(), PLAN);
+    repo
+}
+
+fn plan(repo: &std::path::Path, more: &[&str]) -> Value {
+    let args = [&["--json", "plan", "--repo", repo.to_str().unwrap()], more].concat();
+    serde_json::from_str(&ok(&desk(), &args)).unwrap()
+}
+
+#[test]
+fn the_plan_as_an_agent_reads_it() {
+    let (dir, repo) = (desk(), repo("main"));
+    let at = repo.path().to_str().unwrap();
+    assert_eq!(
+        ok(&dir, &["plan", "--repo", at]),
+        "docs/plan.md on main: 2 open, 3 finished
+
+# Sign-in
+- [ ] Rotate tokens on refresh  …  (P1, server)  needs S1.1  ^S1.2
+  - [ ] Log the refused ones  ^log-the-refused-ones
+"
+    );
+    assert!(ok(&dir, &["plan", "--all", "--repo", at]).contains("# Later\n- [x] Rename the menu"));
+    assert_eq!(
+        ok(&dir, &["plan", "S1.2", "--repo", at]),
+        "- [ ] Rotate tokens on refresh  …  (P1, server)  needs S1.1  ^S1.2
+
+Needs S1.1. Keep the old one for a moment.
+- [x] Pick a format  ^pick-a-format
+- [ ] Log the refused ones  ^log-the-refused-ones
+"
+    );
+    assert!(fails(&dir, &["plan", "S9.9", "--repo", at]).contains("no row S9.9 in the plan"));
+    assert!(
+        fails(&dir, &["plan", "--repo", dir.path().to_str().unwrap()]).contains("no plan here")
+    );
+}
+
+#[test]
+fn the_plan_is_the_one_on_the_main_branch() {
+    for branch in ["main", "master", "trunk"] {
+        let repo = repo(branch);
+        assert_eq!(plan(repo.path(), &[])["branch"], branch);
+    }
+    let first = repo("main");
+    let id = plan(first.path(), &[])["id"].clone();
+
+    // Neither another branch nor what isn't committed counts.
+    git(first.path(), &["switch", "-q", "-c", "draft"]);
+    write_plan(first.path(), "- [ ] Only a draft\n");
+    std::fs::write(first.path().join("docs/plan.md"), "gone").unwrap();
+    assert_eq!(plan(first.path(), &[])["id"], id);
+    git(first.path(), &["switch", "-q", "-f", "--detach", "draft"]);
+    assert_eq!(plan(first.path(), &[])["id"], id);
+
+    // A bare repository with its worktrees beside it.
+    let home = TempDir::new().unwrap();
+    let bare = home.path().join(".git");
+    let from = first.path().to_str().unwrap();
+    git(
+        home.path(),
+        &["clone", "-q", "--bare", from, bare.to_str().unwrap()],
+    );
+    git(home.path(), &["worktree", "add", "-q", "draft", "draft"]);
+    assert_eq!(plan(home.path(), &[])["id"], id);
+    assert_eq!(plan(&home.path().join("draft"), &[])["id"], id);
+}
+
+#[test]
+fn a_fetched_plan_counts_before_it_is_pulled() {
+    let origin = repo("main");
+    let home = TempDir::new().unwrap();
+    let clone = home.path().join("clone");
+    let (from, to) = (origin.path().to_str().unwrap(), clone.to_str().unwrap());
+    git(home.path(), &["clone", "-q", from, to]);
+    let first = plan(&clone, &[])["id"].clone();
+
+    write_plan(origin.path(), "- [ ] Newer\n");
+    assert_eq!(plan(&clone, &[])["id"], first);
+    git(&clone, &["fetch", "-q"]);
+    let newer = plan(&clone, &[])["id"].clone();
+    assert_ne!(newer, first);
+
+    // Changed here too, and not pushed: what is here counts.
+    write_plan(&clone, "- [ ] Mine\n");
+    assert_eq!(plan(&clone, &[])["groups"][0]["rows"][0]["title"], "Mine");
+}
+
+#[test]
+fn the_panel_asks_for_the_plan_only_once() {
+    let (dir, repo) = (desk(), repo("main"));
+    let all = plan(repo.path(), &[]);
+    assert_eq!(all["file"], "docs/plan.md");
+    assert_eq!(all["groups"][0]["rows"][1]["kids"][0]["done"], true);
+    assert!(!all.to_string().contains("They last an hour.\\n"));
+    let again = plan(repo.path(), &["--have", all["id"].as_str().unwrap()]);
+    assert_eq!(
+        (&again["same"], &again["groups"]),
+        (&Value::Bool(true), &Value::Null)
+    );
+
+    // The first of several folders that has one, and none is no error.
+    let (none, at) = (dir.path().to_str().unwrap(), repo.path().to_str().unwrap());
+    let args = [
+        "--json", "plan", "--repo", "/nowhere", "--repo", none, "--repo", at,
+    ];
+    let found: Value = serde_json::from_str(&ok(&dir, &args)).unwrap();
+    assert_eq!(found["id"], all["id"]);
+    assert_eq!(ok(&dir, &args[..6]), "{\"id\":null}\n");
+
+    // An agent in the repository needn't say which one, in either form.
+    for args in [&["plan"][..], &["--json", "plan"], &["plan", "S1.2"]] {
+        let out = command(&dir, args)
+            .current_dir(repo.path())
+            .output()
+            .unwrap();
+        let out = String::from_utf8(out.stdout).unwrap();
+        assert!(out.contains("Rotate tokens on refresh"), "{args:?}: {out}");
+    }
+
+    let head = plan(repo.path(), &["#sign-in"]);
+    assert_eq!(
+        (&head["title"], &head["text"]),
+        (&"Sign-in".into(), &"".into())
+    );
+    let row = plan(repo.path(), &["S1.2"]);
+    assert_eq!(row["text"], "Needs S1.1. Keep the old one for a moment.");
+    assert_eq!(row["group"], "Sign-in");
+}
+
+#[test]
+fn a_row_becomes_one_task() {
+    let (dir, repo) = (desk(), repo("main"));
+    let at = repo.path().to_str().unwrap();
+    let take = |more: &[&'static str]| [&["--space", "auth", "add", "--repo", at], more].concat();
+    let made = ok(&dir, &take(&["--plan", "S1.2"]));
+    assert!(
+        made.starts_with("- [ ] Rotate tokens on refresh  plan:S1.2  ^"),
+        "{made}"
+    );
+    let id = made.trim().rsplit('^').next().unwrap();
+    assert!(fails(&dir, &take(&["--plan", "S1.2"])).contains(&format!(
+        "is a task already: “Rotate tokens on refresh”, ^{id}"
+    )));
+    assert!(fails(&dir, &take(&["--plan", "S1.9"])).contains("no row S1.9"));
+    assert_eq!(list(&dir).lines().count(), 2, "nothing was added");
+
+    ok(
+        &dir,
+        &take(&["--plan", "rename-the-menu", "Call it Settings"]),
+    );
+    assert!(list(&dir).contains("Call it Settings  plan:rename-the-menu"));
+    assert!(ok(&dir, &["history"]).contains("Add “Call it Settings” from the plan"));
+    ok(&dir, &["undo", "--run"]);
+    assert_eq!(list(&dir), "# auth\n");
+    ok(&dir, &take(&["--plan", "S1.2"]));
+}

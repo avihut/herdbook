@@ -10,6 +10,7 @@ A herd book is the register of a breed: every animal, and who it descends from. 
 
 - **A panel beside your agents.** Nest, drag, and do everything from the keyboard.
 - **One list per space, one project around them.** It follows the space you are in, and zooms out to the whole project.
+- **Your plan beside it.** If the repository has a checklist in `docs/plan.md`, it is a tab of its own. It stays in git, and a key makes a task of a row.
 - **Agents use the same list.** They add, finish and ask through a small command. Assigning a task never starts an agent unless it asked for that.
 - **Decisions with their evidence.** An agent can ask you something with text, options and screenshots, and gets your answer back.
 - **Undo that holds up.** Every change can be taken back by itself, in any order, also after a restart. Undoing yours never removes an agent's.
@@ -62,6 +63,7 @@ Undid 3 changes
 | `start`, `done`, `reopen` | status |
 | `assign ID [NAME]`, `importance ID low\|normal\|high` | who, and how urgent |
 | `move ID --under\|--before\|--after ID`, `remove ID` | arrange |
+| `plan [ROW]`, `add --plan ROW` | the [plan](docs/design.md#the-plan) in git, and tasks made from it |
 | `undo`, `redo`, each with `--run` or `--only N` | take back, bring back |
 | `spaces [--add NAME [--under SPACE]]` | spaces and projects |
 

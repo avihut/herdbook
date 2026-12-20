@@ -46,6 +46,10 @@ pub struct Task {
     pub changed: i64,
     pub finished: Option<i64>,
     pub finished_by: Option<String>,
+    /// The row of the project's plan it was made from, by that row's key. The
+    /// plan keeps the text: this is only a link.
+    #[serde(default)]
+    pub plan: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

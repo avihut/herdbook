@@ -1,4 +1,6 @@
 // The panel's states, with made-up tasks. For scripts/check.js.
+import { planFrom, planId } from "./lib.js";
+
 const MIN = 60_000;
 const now = Date.now();
 let n = 0;
@@ -16,6 +18,28 @@ const book = [
   { id: "gone", name: "flaky-tests", parent: "tide", herdr: "s9", tasks: [task("Stop sharing the temp folder")] },
   { id: "img", name: "image-pipeline", parent: null, herdr: "s4", tasks: [task("Keep the colour profile when resizing")] },
 ];
+// The plan of the project "tidewater", as `herdbook plan` prints it.
+const row = (key, title, more = {}) => ({ key, title, done: false, ...more });
+const plan = planFrom({ id: "v1", file: "docs/plan.md", branch: "main", groups: [
+  { key: "#sign-in", title: "Phase 1: sign-in that people can trust", above: ["Version 2"], rows: [
+    row("S1.1", "Issue tokens on sign-in", { id: "S1.1", labels: ["P1", "server"], done: true, gist: "They last an hour" }),
+    row("S1.2", "Rotate tokens on refresh, and keep the old one valid for a moment so two requests at once both work", { id: "S1.2", labels: ["P1", "server"], gist: "The server already knows both", kids: [row("format", "Pick a format", { done: true }), row("log", "Log the refused ones")] }),
+    row("S1.3", "Drop the cookie middleware", { id: "S1.3", needs: ["S1.2"], gist: "Nothing else reads it" }),
+    row("page", "The settings page still says “cookie”", { labels: ["P3", "docs"] }),
+  ] },
+  { key: "#sync", title: "Phase 2: sync", rows: [row("S2.1", "Split the queue into pieces", { id: "S2.1", needs: ["S1.2", "S1.3"], labels: ["message-queue", "reliability", "P1"], gist: "A few hundred changes each, in any order" })] },
+  { key: "#later", title: "Later", rows: [row("menu", "Rename the menu", { done: true })] },
+] });
+const wholePlan = { ...plan, at: 0, from: [], folders: "" };
+const long900 = planFrom({ id: "v2", file: "docs/plan.md", branch: "main", groups: [{ key: "#a", title: "One long phase", rows: Array.from({ length: 900 }, (_, i) => row(`S3.${i}`, `Row number ${i} of a very long plan, with a title that takes two lines`, { id: `S3.${i}`, labels: ["P2"], gist: "And some more about it" })) }] });
+const fromPlan = task("Rotate tokens on refresh", [], { plan: "S1.2", status: "doing" });
+const withTask = book.map((s) => (s.id === "auth" ? { ...s, tasks: [fromPlan, ...s.tasks, task("Gone from the plan", [], { plan: "S7.7" })] } : s));
+const atPlan = (view, more = {}) => {
+  view.spaces = withTask;
+  view.plans.set("tide", wholePlan);
+  Object.assign(view.place, { scope: "plan", task: planId("tide", "S1.2") }, more);
+};
+
 const many = Array.from({ length: 300 }, (_, i) => task(`Task number ${i + 1}`));
 export const live = {
   spaces: [["s1", "tidewater"], ["s2", "auth-rewrite", true], ["s3", "docs"], ["s4", "image-pipeline"]].map(([id, name, active = false]) => ({ id, name, machine: null, active, tabs: [] })),
@@ -30,7 +54,8 @@ export function set(view, name) {
     spaces: book, error: null, synced: "", stale: false, active: "s2", busy: 0, slow: false, acting: new Set(), streak: { n: 0, at: 0 },
     edit: null, menu: null, drag: null, note: null, finding: false, hideDone: false, folded: new Set(), trail: { past: [], future: [] },
     place: { space: "auth", scope: "space", task: first.id, open: null },
-    kept: {}, read() {}, // nothing is read while these are drawn
+    planDone: false, aside: null, want: "space", plans: new Map([["tide", { id: null, groups: null }]]), texts: new Map(),
+    kept: {}, read() {}, checkPlans() {}, // nothing is read while these are drawn
   });
   view.query.set_value("");
   states[name](view);
@@ -67,5 +92,24 @@ export const states = {
   "a task's menu": (v) => v.actions(long.id),
   keys: (v) => v.commands({})["?"](),
   "reading a text": (v) => { v.place.open = decision.id; },
+  "reading the plan": (v) => { atPlan(v); v.plans.set("tide", { reading: true }); },
+  "the plan": (v) => atPlan(v),
+  "the plan, finished rows too": (v) => { atPlan(v); v.planDone = true; },
+  "a plan of 900 rows": (v) => { atPlan(v); v.plans.set("tide", { ...wholePlan, ...long900 }); v.place.task = v.target = planId("tide", "S3.700"); },
+  "the plan in a narrow panel": (v) => { atPlan(v); v.width = 280; },
+  "the plan, all finished": (v) => { atPlan(v); v.plans.set("tide", { ...wholePlan, groups: [plan.groups[2]] }); },
+  "filtering the plan": (v) => { atPlan(v); v.finding = true; v.query.set_value("tokens"); },
+  "no row found": (v) => { atPlan(v); v.finding = true; v.query.set_value("zebra"); },
+  "making a row a task": (v) => { atPlan(v, { task: planId("tide", "S1.3") }); v.adopt({}, v.place.task); },
+  "a row's menu": (v) => { atPlan(v); v.planActions(v.place.task); },
+  "the plan's keys": (v) => { atPlan(v); v.commands({})["?"](); },
+  "saving a row as a task": (v) => { atPlan(v); v.slow = true; v.acting = new Set([planId("tide", "S1.3")]); },
+  "reading a row": (v) => { atPlan(v, { open: planId("tide", "S2.1"), task: planId("tide", "S2.1") }); v.texts.set("v1 S2.1", "Needs S1.2 and S1.3.\n\n- A few *hundred* changes each\n- In any order"); },
+  "reading a row that is a task": (v) => atPlan(v, { open: planId("tide", "S1.2") }),
+  "reading a heading": (v) => { atPlan(v, { open: planId("tide", "#sign-in") }); v.texts.set("v1 #sign-in", ""); },
+  "tasks from the plan": (v) => { atPlan(v, { scope: "space", task: fromPlan.id }); },
+  "reading a task from the plan": (v) => { atPlan(v, { scope: "space", open: fromPlan.id }); v.texts.set("v1 S1.2", "The server already knows both."); },
+  "its row is gone": (v) => atPlan(v, { scope: "space", open: withTask[1].tasks.at(-1).id }),
+  "its plan is on its way": (v) => { atPlan(v, { scope: "space", open: fromPlan.id }); v.plans.clear(); },
   "nothing to read": (v) => { v.place.open = long.id; },
 };

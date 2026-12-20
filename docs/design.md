@@ -45,6 +45,7 @@ Called by a mod inside Herdr, an action on a short list takes 20 ms, and the pan
 | Assignee | you, or an agent: a role in a space | a round initial in the space's color |
 | Importance | high, normal, low | an arrow, nothing for normal |
 | Text | Markdown | a page icon and its first line |
+| Row of the plan | a link to it, if the task was made from one | the row's ID and first line |
 | Created, changed, finished, and by whom | set by Herdbook | in the pane |
 
 - A title is all a task needs.
@@ -56,14 +57,50 @@ Called by a mod inside Herdr, an action on a short list takes 20 ms, and the pan
 
 Herdr has spaces, and no projects. A top-level space and its child spaces are a project here.
 
-- Every space has its own list. The panel opens on the space you are in and follows you to the next one. `.` zooms out to the project, and then to everything.
+- Every space has its own list. The panel opens on the space you are in and follows you to the next one. `.` zooms out to the project, then to everything, and then to the [plan](#the-plan).
 - A space's name is what opens it, in the list and at the top. There is no extra icon for that.
 - `[` and `]`, or the mouse's side buttons, go back and forward between the spaces, scopes and texts you were at.
 - Work that belongs to the whole project lives on the parent space.
 - When a space closes, its tasks stay and are dimmed. They can be finished, edited, moved out or deleted, but nothing can be added.
 
+## The plan
+
+Many projects keep their plan as a Markdown checklist in git, and tick a row in the commit that does the work. A list outside git can't do that, so the plan stays where it is. Herdbook shows it beside the tasks, in a tab that only projects with a plan have.
+
+- **It is read, never changed or copied.** Every key that would edit a task says so instead.
+- **It is the one on the main branch,** read through git, so it doesn't matter which branch a folder is on or whether it has any files checked out. The main branch is the one `origin` names, or else `main` or `master`. What was fetched counts before it is pulled.
+- Open rows are listed under their headings. `d` shows the finished ones too, and `o` opens everything a row says.
+- **`m` makes a task of a row,** in a space you pick. The task holds a link, and shows the row's text as it is now. The row shows the letter of that space, and `m` again goes to the task. Two agents can't take the same row.
+- When a row is finished in the plan it leaves the list, and the strip says what can start because of it. Your own task stays open: closing it is up to you.
+- While the tab is open the plan is checked every ten seconds. Watching the repository would be quicker, but Herdr allows only 64 watched folders.
+
+**The format** is what most checklists look like already. Only the checkboxes are needed:
+
+```md
+## Sign-in
+
+- [x] S1.1 (P1) **Issue tokens on sign-in.** They last an hour.
+- [ ] S1.2 (P1, server) **Rotate tokens on refresh.** Needs S1.1. Keep the old one valid for a moment.
+  - [ ] Log the refused ones
+```
+
+| In the file | In the tab |
+| --- | --- |
+| a heading | a group |
+| `- [ ]`, `- [x]`, also with `*`, `+` or `1.` | a row, open or finished |
+| an indented checkbox | a step under its row |
+| the bold text at the start, or else the first sentence | the title. A sentence that is too long ends at its colon, or at a word |
+| an ID at the start: capitals, a number and one more part, such as `S1.2` or `AB12-4a` | the row's name in links. Without one, its title is |
+| brackets at the start, such as `(P2, docs)` | short words are labels, and a longer remark stays in the text |
+| `Needs S1.2 and S1.4.` | what the row waits for, as long as that is open |
+
+A row without an ID is found by its title. If that is reworded, a task made from it says that its row isn't in the plan any more.
+
+Not there yet: plans on other machines, files in other places than `docs/plan.md`, and other formats. A command that prints such a checklist would cover the last two.
+
 ## Agents
 
+- `herdbook plan` prints the open rows, `herdbook plan S1.2` one of them in full, and `herdbook add --plan S1.2` makes it a task.
 - An agent changes the list with the same command. Herdr says which agent is in which terminal, so its changes carry its name.
 - Its changes appear at once and are named, with their own Undo. They never move your selection, and wait while you type or drag.
 - **Assigning is a label.** Nothing is sent. An agent that wants to hear about its tasks runs `herdbook listen`, and the assign menu shows who is listening.

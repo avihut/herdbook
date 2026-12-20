@@ -348,3 +348,101 @@ fn ids_are_short_and_never_repeat() {
     assert_eq!(encode(7_999).len(), 3);
     assert_eq!(encode(8_000).len(), 4);
 }
+
+/// A list as the first version of Herdbook left it, with its history. Nothing
+/// in it may be lost, and all of it can still be undone.
+#[test]
+fn a_list_from_the_first_version_still_opens() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("v1.sql")).unwrap();
+    db.pragma_update(None, "user_version", 1).unwrap();
+    let before = {
+        let mut q = db
+            .prepare("select id, title, body, status, pos from task order by id")
+            .unwrap();
+        let rows = q.query_map([], |r| {
+            Ok(format!(
+                "{:?}",
+                (
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?
+                )
+            ))
+        });
+        rows.unwrap().map(Result::unwrap).collect::<Vec<_>>()
+    };
+    let mut store = Store::with(db).unwrap();
+    let book = store.book().unwrap();
+    assert_eq!(book.len(), before.len());
+    for row in &before {
+        assert!(
+            (book.walk().iter())
+                .any(|id| row.contains(&format!("{:?}", book.get(id).unwrap().title))),
+            "{row}"
+        );
+    }
+    let body = |store: &Store| {
+        store
+            .book()
+            .unwrap()
+            .get("rfx")
+            .and_then(|t| t.body.clone())
+    };
+    assert_eq!(body(&store).as_deref(), Some("Some *text*."));
+
+    // What was undone before comes back, and a change in the middle goes.
+    assert_eq!(
+        store.redo("you", false).unwrap().labels,
+        ["Add “Undone again”"]
+    );
+    assert_eq!(store.undo("you", false).unwrap().outcome.kept, 0);
+    store.pluck("you", 1, 12, false).unwrap();
+    assert_eq!(
+        store.book().unwrap().get("bsm").unwrap().title,
+        "Not needed"
+    );
+    store.undo("you", false).unwrap();
+    assert_eq!(store.book().unwrap(), book);
+
+    // Then everything, down to an empty list, and all the way back.
+    store.undo("auth/builder", true).unwrap();
+    store.undo("you", true).unwrap();
+    assert_eq!(store.book().unwrap().len(), 0);
+    store.redo("you", true).unwrap();
+    assert_eq!(
+        store.book().unwrap().get("hrk").unwrap().importance,
+        Importance::High
+    );
+    assert_eq!(body(&store).as_deref(), Some("Some *text*."));
+}
+
+#[test]
+fn a_row_of_the_plan_is_one_task_per_project() {
+    let mut store = Store::in_memory().unwrap();
+    let tide = store.add_space("tidewater", None).unwrap();
+    let auth = store.add_space("auth", Some(&tide)).unwrap();
+    let other = store.add_space("other", None).unwrap();
+    let spaces = store.spaces().unwrap();
+    let a = add(&mut store, "you", 1, Slot::Space(auth.clone()), "Rotate");
+    let b = add(&mut store, "you", 2, Slot::Space(tide), "Near");
+    let c = add(&mut store, "you", 3, Slot::Space(other), "Far");
+    store
+        .change("you", 4, |book, _| {
+            ops::task(book, &a)?.plan = Some("S1.2".into());
+            Ok("Link".into())
+        })
+        .unwrap();
+    let book = store.book().unwrap();
+    assert_eq!(ops::linked(&book, &spaces, &b, "S1.2"), Some(a.clone()));
+    assert_eq!(ops::linked(&book, &spaces, &b, "S1.3"), None);
+    assert_eq!(
+        ops::linked(&book, &spaces, &c, "S1.2"),
+        None,
+        "another plan"
+    );
+    store.undo("you", false).unwrap();
+    assert_eq!(store.book().unwrap().get(&a).unwrap().plan, None);
+}

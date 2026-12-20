@@ -15,7 +15,8 @@ pub type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 const GAP: i64 = 10_000;
 
 /// Each entry brings the database from its index to the next version.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     create table space (
         id text primary key,
         name text not null,
@@ -54,7 +55,11 @@ const MIGRATIONS: &[&str] = &["
     create index change_hits on change (n) where hits is not null;
     create table counter (next integer not null) strict;
     insert into counter values (0);
-"];
+",
+    "
+    alter table task add column plan text;
+",
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Space {
@@ -449,7 +454,7 @@ fn load(db: &Connection) -> Result<Book> {
     let mut book = Book::default();
     let mut q = db.prepare_cached(
         "select id, space, parent, title, body, status, assignee, importance,
-                created, created_by, changed, finished, finished_by
+                created, created_by, changed, finished, finished_by, plan
          from task order by pos",
     )?;
     let mut rows = q.query([])?;
@@ -473,6 +478,7 @@ fn load(db: &Connection) -> Result<Book> {
             changed: r.get(10)?,
             finished: r.get(11)?,
             finished_by: r.get(12)?,
+            plan: r.get(13)?,
         };
         book.insert(task, slot, usize::MAX);
     }
@@ -495,15 +501,15 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
     let (was, now) = (rows(before), rows(after));
     let mut put = tx.prepare_cached(
         "insert into task (id, space, parent, pos, title, body, status, assignee, importance,
-                           created, created_by, changed, finished, finished_by)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           created, created_by, changed, finished, finished_by, plan)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict (id) do update set
             space = excluded.space, parent = excluded.parent, pos = excluded.pos,
             title = excluded.title, body = excluded.body, status = excluded.status,
             assignee = excluded.assignee, importance = excluded.importance,
             created = excluded.created, created_by = excluded.created_by,
             changed = excluded.changed, finished = excluded.finished,
-            finished_by = excluded.finished_by",
+            finished_by = excluded.finished_by, plan = excluded.plan",
     )?;
     for (id, (slot, pos)) in &now {
         let task = after.get(id).expect("walked");
@@ -529,6 +535,7 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
             task.changed,
             task.finished,
             task.finished_by,
+            task.plan,
         ])?;
     }
     let mut del = tx.prepare_cached("delete from task where id = ?")?;

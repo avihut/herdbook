@@ -106,7 +106,7 @@ export function left(spaces) {
 // `through` says, for each level to the left, whether its line runs past the row.
 export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = false, query = "", closed = new Set() } = {}) {
   const rows = [];
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = wordsOf(query);
   const hit = (t) => words.every((w) => t.title.toLowerCase().includes(w) || (t.assignee ?? "").toLowerCase().includes(w));
   // While filtering, a task stays if it matches or leads to one that does.
   const keep = (t) => (words.length ? hit(t) || t.kids.some(keep) : !(hideDone && done(t)));
@@ -130,19 +130,115 @@ export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = fa
   return lines(rows);
 }
 
+const wordsOf = (query) => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+// A heading: a space among tasks, or a section of the plan.
+export const isHead = (row) => row?.kind === "space" || row?.kind === "head";
+
 // Adds what each row's tree lines need: `last`, nothing follows it on its level,
 // and `through`, for each level to the left, whether that line runs past it.
 function lines(rows) {
   let more = [];
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
-    if (row.kind === "space") { more = []; continue; }
+    if (isHead(row)) { more = []; continue; }
     row.last = !more[row.depth];
     row.through = Array.from({ length: row.depth }, (_, k) => Boolean(more[k]));
     more.length = row.depth;
     more[row.depth] = true;
   }
   return rows;
+}
+
+// ---- the plan
+
+// Rows of a plan and tasks share one list, so a row's id says what it is, and
+// which project's plan it is in. `top` is the id of that project's top space.
+export const planId = (top, key) => `plan:${top}:${key}`;
+export function planKey(id) {
+  const m = /^plan:([^:]+):(.+)$/.exec(id ?? "");
+  return m && { top: m[1], key: m[2] };
+}
+
+// Where a project's plan may be: the folders of its spaces, its top one first.
+// Those on other machines can't be read from here.
+export function planFolders(members, live) {
+  const at = new Map(live.filter((s) => !s.machine && s.folder).map((s) => [s.id, s.folder]));
+  return [...new Set(members.map((s) => at.get(s.herdr)).filter(Boolean))];
+}
+
+// What `herdbook plan` printed, with a way to find a row: its key gives
+// { item, group, up }. A file without a single row is no plan.
+export function planFrom({ id, file, branch, groups }) {
+  const index = new Map();
+  const walk = (group, up) => (row) => {
+    const item = { needs: [], labels: [], kids: [], gist: "", ...row };
+    index.set(item.key, { item, group, up });
+    item.kids = item.kids.map(walk(group, item));
+    return item;
+  };
+  const all = (groups ?? []).map((g) => {
+    const group = { above: [], ...g };
+    index.set(group.key, { item: group, group, up: null });
+    group.rows = group.rows.map(walk(group, null));
+    return group;
+  });
+  return { id, file, branch, index, groups: all.some((g) => g.rows.length) ? all : null };
+}
+
+// Finished, with everything under it.
+export const over = (row) => row.done && row.kids.every(over);
+
+export function planCount(rows) {
+  let open = 0;
+  let finished = 0;
+  each(rows, (r) => { if (r.done) finished++; else open++; });
+  return { open, finished };
+}
+
+// Finished rows only show with `all`, or when they lead to an open one. The
+// filter looks through all of them.
+export function planRows({ groups }, top, { folded = new Set(), all = false, query = "" } = {}) {
+  const words = wordsOf(query);
+  const hit = (r) => words.every((w) => [r.title, r.id ?? "", ...r.labels].some((x) => x.toLowerCase().includes(w)));
+  const keep = (r) => (words.length ? hit(r) || r.kids.some(keep) : all || !over(r));
+  const rows = [];
+  for (const group of groups) {
+    const first = group.rows.filter(keep);
+    if (!first.length) continue;
+    const id = planId(top, group.key);
+    const open = words.length > 0 || !folded.has(id);
+    rows.push({ kind: "head", id, item: group, depth: 0, count: planCount(group.rows).open, kids: first.length, open });
+    const put = (items, depth) => items.forEach((item) => {
+      const id = planId(top, item.key);
+      const kids = item.kids.filter(keep);
+      const open = kids.length > 0 && (words.length > 0 || !folded.has(id));
+      rows.push({ kind: "plan", id, item, depth, kids: kids.length, open });
+      if (open) put(kids, depth + 1);
+    });
+    if (open) put(first, 0);
+  }
+  return lines(rows);
+}
+
+// The open rows it waits for. One that isn't in the plan any more holds up
+// nothing.
+export const waitsFor = (plan, item) => (item.needs ?? []).filter((key) => plan.index.get(key)?.item.done === false);
+
+// What is new since the plan was last read: what got finished, and what can
+// start because of it. null: nothing.
+export function planNews(was, now) {
+  const done = [];
+  const ready = [];
+  for (const [key, { item }] of now.index) {
+    const before = was.index.get(key)?.item;
+    if (item.done && before?.done === false) done.push(item);
+    if (item.done === false && !waitsFor(now, item).length && before && waitsFor(was, before).length) ready.push(item);
+  }
+  if (!done.length) return null;
+  const name = (r) => r.id ?? `“${r.title}”`;
+  const more = ready.length > 2 ? `. ${ready.length} rows can start` : ready.length ? `. ${ready.map(name).join(" and ")} can start` : "";
+  return `${done.length === 1 ? `${name(done[0])} is` : `${done.length} rows are`} finished in the plan${more}`;
 }
 
 // ---- typing a new task
@@ -265,11 +361,12 @@ export function nearest(before, rows, id) {
   if (rows.some((r) => r.id === id)) return id;
   const ids = new Set(rows.map((r) => r.id));
   const at = before.findIndex((r) => r.id === id);
-  if (at < 0) return rows.find((r) => r.kind === "task")?.id ?? rows[0]?.id ?? null;
+  const first = rows.find((r) => !isHead(r)) ?? rows[0];
+  if (at < 0) return first?.id ?? null;
   const after = before.slice(at + 1).find((r) => ids.has(r.id));
   const ahead = before.slice(0, at).reverse().find((r) => ids.has(r.id));
-  const same = (r) => r && r.kind === "task" && r.depth === before[at].depth && r.space === before[at].space;
-  return (same(after) ? after : same(ahead) ? ahead : after ?? ahead ?? rows[0])?.id ?? null;
+  const same = (r) => r && !isHead(r) && r.depth === before[at].depth && r.space === before[at].space;
+  return (same(after) ? after : same(ahead) ? ahead : after ?? ahead ?? first)?.id ?? null;
 }
 
 // ---- drawing only what is in view
@@ -289,9 +386,11 @@ export function inView(heights, offset, view, extra) {
 
 // How tall a row will be, until it has been measured. `room`: for its title.
 export const guess = (row, room) => {
-  if (row.kind !== "task") return 38;
-  const lines = Math.max(1, Math.ceil((row.task.title.length * 6.7) / Math.max(60, room)));
-  return 14 + lines * 18 + (row.task.body ? 17 : 0);
+  const it = row.task ?? row.item;
+  if (!it || isHead(row)) return 38;
+  const lines = Math.max(1, Math.ceil((it.title.length * 6.7) / Math.max(60, room)));
+  const second = row.task ? it.body || it.plan : it.id || it.gist || it.labels.length || it.needs.length;
+  return 14 + lines * 18 + (second ? 17 : 0);
 };
 
 // ---- back and forward

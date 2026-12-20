@@ -2,6 +2,7 @@ mod book;
 mod diff;
 mod herdr;
 mod ops;
+mod plan;
 mod store;
 
 use book::{Book, Id, Importance, Slot, Status};
@@ -56,8 +57,14 @@ enum Cmd {
     Show { id: Id },
     /// Add a task
     Add {
-        #[arg(required = true)]
+        #[arg(required_unless_present = "plan")]
         title: Vec<String>,
+        /// Link it to this row of the plan, and take the row's title if you give none
+        #[arg(long, value_name = "ROW")]
+        plan: Option<String>,
+        /// The plan's repository, as in `herdbook plan`
+        #[arg(long, value_name = "FOLDER", requires = "plan")]
+        repo: Vec<PathBuf>,
         /// Put it under this task
         #[arg(long, value_name = "ID", conflicts_with_all = ["before", "after"])]
         under: Option<Id>,
@@ -120,6 +127,20 @@ enum Cmd {
     History {
         #[arg(long, short = 'n', default_value_t = 20)]
         limit: usize,
+    },
+    /// Show the project's plan: the checklist in docs/plan.md, as it is on the main branch
+    Plan {
+        /// Show all that this row says: its ID, or what follows ^
+        row: Option<String>,
+        /// Also show what is finished
+        #[arg(long)]
+        all: bool,
+        /// The plan's repository: any folder in it. The first of several that has a plan counts [default: this folder]
+        #[arg(long, value_name = "FOLDER")]
+        repo: Vec<PathBuf>,
+        /// With --json: say only "same" if the plan is still this version
+        #[arg(long, value_name = "ID", hide = true)]
+        have: Option<String>,
     },
     /// Show the spaces, or add one
     Spaces {
@@ -247,6 +268,15 @@ fn pick<'a>(spaces: &'a [Space], wanted: &str) -> Result<&'a Space> {
 
 /// What to print.
 fn run(cli: Cli) -> Result<String> {
+    if let Cmd::Plan {
+        row,
+        all,
+        repo,
+        have,
+    } = cli.command
+    {
+        return show_plan(row, all, repo, have, cli.json);
+    }
     let mut store = Store::open(&dir(cli.dir)?.join("herdbook.db"))?;
     let at = Context {
         space: cli.space,
@@ -371,8 +401,11 @@ fn run(cli: Cli) -> Result<String> {
             );
         }
 
+        Cmd::Plan { .. } => unreachable!("handled above"),
         Cmd::Add {
             title,
+            plan,
+            repo,
             under,
             before,
             after,
@@ -382,11 +415,28 @@ fn run(cli: Cli) -> Result<String> {
                 _ => None,
             };
             let by = at.by();
+            let mut title = title.join(" ");
+            if let Some(row) = &plan {
+                let (_, groups) = read_plan(repo)?;
+                let (_, row) = plan::find(&groups, row).ok_or_else(|| no_row(row))?;
+                if title.is_empty() {
+                    title.clone_from(&row.title);
+                }
+            }
+            let spaces = store.spaces()?;
             store.change(&by, now, |book, next| {
                 let id = next()?;
                 new = Some(id.clone());
                 let (slot, index) = spot(book, &id, top, under, before, after)?;
-                ops::add(book, id, slot, index, &title.join(" "), &by, now)
+                let label = ops::add(book, id.clone(), slot, index, &title, &by, now)?;
+                let Some(row) = plan else { return Ok(label) };
+                // Two agents can reach for the same row.
+                if let Some(other) = ops::linked(book, &spaces, &id, &row) {
+                    let name = ops::name(book, &other);
+                    return Err(format!("{row} is a task already: {name}, ^{other}").into());
+                }
+                ops::task(book, &id)?.plan = Some(row);
+                Ok(format!("{label} from the plan"))
             })?
         }
         Cmd::Start { id } => {
@@ -462,6 +512,115 @@ fn run(cli: Cli) -> Result<String> {
         writeln!(out, "{label}")?;
     }
     Ok(out)
+}
+
+/// The plan of the first of these folders that has one, or of this folder.
+fn read_plan(mut repo: Vec<PathBuf>) -> Result<(plan::Source, Vec<plan::Group>)> {
+    if repo.is_empty() {
+        repo.push(".".into());
+    }
+    let none = || {
+        format!(
+            "no plan here: there is no {} on the main branch",
+            plan::FILE
+        )
+    };
+    let source = plan::Source::find(&repo).ok_or_else(none)?;
+    let groups = source.read()?;
+    Ok((source, groups))
+}
+
+fn no_row(row: &str) -> String {
+    format!("no row {row} in the plan. `herdbook plan --all` lists them")
+}
+
+fn show_plan(
+    row: Option<String>,
+    all: bool,
+    mut repo: Vec<PathBuf>,
+    have: Option<String>,
+    json: bool,
+) -> Result<String> {
+    if repo.is_empty() {
+        repo.push(".".into());
+    }
+    if json && row.is_none() {
+        // The panel asks this of every project. Having no plan is no error.
+        let Some(source) = plan::Source::find(&repo) else {
+            return Ok("{\"id\":null}\n".into());
+        };
+        let mut out = json!({ "id": source.id, "file": plan::FILE, "branch": source.branch });
+        if have.as_ref() == Some(&source.id) {
+            out["same"] = true.into();
+        } else {
+            out["groups"] = serde_json::to_value(source.read()?)?;
+        }
+        return Ok(format!("{out}\n"));
+    }
+    let (source, groups) = read_plan(repo)?;
+    if let Some(key) = &row
+        && let Some(group) = groups.iter().find(|g| g.key == *key)
+    {
+        if json {
+            let out = json!({ "key": group.key, "title": group.title, "text": group.text });
+            return Ok(format!("{out}\n"));
+        }
+        return Ok(format!("# {}\n\n{}\n", group.title, group.text));
+    }
+    if let Some(key) = row {
+        let (group, row) = plan::find(&groups, &key).ok_or_else(|| no_row(&key))?;
+        if json {
+            let mut out = serde_json::to_value(row)?;
+            out["text"] = row.text.clone().into();
+            out["group"] = group.title.clone().into();
+            return Ok(format!("{out}\n"));
+        }
+        let mut out = plan_row(row);
+        if !row.text.is_empty() {
+            write!(out, "\n{}\n", row.text)?;
+        }
+        plan::walk(&row.kids, &mut |kid, depth| {
+            out += &format!("{}{}", "  ".repeat(depth), plan_row(kid));
+        });
+        return Ok(out);
+    }
+    let (mut open, mut done) = (0, 0);
+    let mut lists = String::new();
+    for group in &groups {
+        let mut rows = String::new();
+        plan::walk(&group.rows, &mut |row, depth| {
+            *(if row.done { &mut done } else { &mut open }) += 1;
+            // A finished row stays while something under it isn't.
+            if all || !row.over() {
+                rows += &format!("{}{}", "  ".repeat(depth), plan_row(row));
+            }
+        });
+        if !rows.is_empty() {
+            let above = group.above.iter().map(|t| format!("{t} > "));
+            let above: String = above.collect();
+            writeln!(lists, "\n# {above}{}\n{rows}", group.title)?;
+        }
+    }
+    let lists = lists.replace("\n\n\n", "\n\n");
+    Ok(format!(
+        "{} on {}: {open} open, {done} finished\n{}\n",
+        plan::FILE,
+        source.branch,
+        lists.trim_end()
+    ))
+}
+
+fn plan_row(row: &plan::Row) -> String {
+    let mark = if row.done { 'x' } else { ' ' };
+    let more = if row.text.is_empty() { "" } else { "  …" };
+    let mut out = format!("- [{mark}] {}{more}", row.title);
+    if !row.labels.is_empty() {
+        out += &format!("  ({})", row.labels.join(", "));
+    }
+    if !row.needs.is_empty() {
+        out += &format!("  needs {}", row.needs.join(", "));
+    }
+    out + &format!("  ^{}\n", row.key)
 }
 
 fn dir(given: Option<PathBuf>) -> Result<PathBuf> {
@@ -573,7 +732,8 @@ fn line(book: &Book, id: &str) -> String {
         Importance::Low => "  !low",
     };
     let more = if task.body.is_some() { "  …" } else { "" };
-    format!("- [{mark}] {}{more}{who}{how}  ^{id}", task.title)
+    let plan = (task.plan.as_ref()).map_or(String::new(), |row| format!("  plan:{row}"));
+    format!("- [{mark}] {}{more}{who}{how}{plan}  ^{id}", task.title)
 }
 
 fn print(out: &mut String, book: &Book, slot: &Slot, depth: usize) -> Result<()> {

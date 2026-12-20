@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, closedSpaces, firstLine, find, guess, herdrSpaces, inView, keyMove, landing, left, moveArgs, nearest, nestDraft, ago, past, progress, project, rowsOf, travel, visit, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, closedSpaces, firstLine, find, guess, herdrSpaces, inView, keyMove, landing, left, moveArgs, nearest, nestDraft, ago, past, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, rowsOf, travel, visit, waitsFor, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -208,4 +208,51 @@ test("words", () => {
 test("a text loads no images", () => {
   for (const s of ["![a](https://x.y/z.png)", "!![a](https://x.y)", "a![b [c] d](<//x.y>)", "![a][b]\n\n- [b]: https://x.y", "![a\\]](https&#58;//x.y)", "![[a]](h\\ttp://x.y)", "!\\![a](b)"]) assert.doesNotMatch(withoutImages(s), /!\[/, s);
   assert.equal(withoutImages("See ![it](https://x.y), [this](https://x.y) & `vec![1]`!"), "See ! [it](https://x.y), [this](https://x.y) & `vec! [1]`!");
+});
+
+// Sign-in: S1.1 done, S1.2 (a step done, a step open), S1.3 needs S1.2.  Later: all done.
+const row = (key, more = {}) => ({ key, title: `Row ${key}`, done: false, ...more });
+const plan = (change = {}) => planFrom({ id: "v1", file: "docs/plan.md", branch: "main", groups: [
+  { key: "#sign-in", title: "Sign-in", rows: [row("S1.1", { id: "S1.1", done: true }), row("S1.2", { labels: ["server"], kids: [row("step", { done: true }), row("step-2")], ...change }), row("S1.3", { needs: ["S1.2", "S9.9"] })] },
+  { key: "#later", title: "Later", above: ["Sign-in"], rows: [row("old", { done: true })] },
+] });
+const drawn = (rows) => rows.map((r) => `${"  ".repeat(r.depth)}${r.kind === "head" ? "# " : ""}${r.item.key}`);
+
+test("a plan's rows: open ones under their headings", () => {
+  assert.deepEqual(drawn(planRows(plan(), "t")), ["# #sign-in", "S1.2", "  step-2", "S1.3"]);
+  assert.deepEqual(drawn(planRows(plan(), "t", { all: true })), ["# #sign-in", "S1.1", "S1.2", "  step", "  step-2", "S1.3", "# #later", "old"]);
+  assert.deepEqual(drawn(planRows(plan(), "t", { query: "SERVER" })), ["# #sign-in", "S1.2"]);
+  assert.deepEqual(drawn(planRows(plan(), "t", { query: "row old" })), ["# #later", "old"], "finished ones are found too");
+  assert.deepEqual(drawn(planRows(plan(), "t", { folded: new Set([planId("t", "S1.2")]) })), ["# #sign-in", "S1.2", "S1.3"]);
+  assert.deepEqual(drawn(planRows(plan(), "t", { folded: new Set([planId("t", "#sign-in")]) })), ["# #sign-in"]);
+  assert.equal(planRows(plan(), "t")[0].count, 3, "open ones, steps too");
+  // A finished row stays while a step under it is open.
+  assert.deepEqual(drawn(planRows(plan({ done: true }), "t")), ["# #sign-in", "S1.2", "  step-2", "S1.3"]);
+  assert.equal(planFrom({ id: "v1", groups: [{ key: "#a", title: "A", rows: [] }] }).groups, null, "no rows, no plan");
+  assert.equal(planFrom({ id: null }).groups, null);
+});
+
+test("a row's id never passes for a task's", () => {
+  assert.deepEqual(planKey(planId("fcs", "S1.2")), { top: "fcs", key: "S1.2" });
+  assert.deepEqual(planKey(planId("fcs", "#a-b")), { top: "fcs", key: "#a-b" });
+  for (const id of ["fcs", "new-1", null, undefined, "plan"]) assert.equal(planKey(id), null);
+});
+
+test("what a row waits for, and what is new in a plan", () => {
+  const open = plan();
+  assert.deepEqual(waitsFor(open, open.index.get("S1.3").item), ["S1.2"], "a row that isn't there holds up nothing");
+  assert.deepEqual(waitsFor(open, open.index.get("#sign-in").item), []);
+  const done = plan({ done: true });
+  assert.deepEqual(waitsFor(done, done.index.get("S1.3").item), []);
+  assert.equal(planNews(open, plan()), null);
+  assert.equal(planNews(open, done), "“Row S1.2” is finished in the plan. “Row S1.3” can start");
+  assert.equal(planNews(done, open), null, "opened again");
+  assert.equal(planNews(open, plan({ done: true, kids: [row("step", { done: true }), row("step-2", { done: true })] })), "2 rows are finished in the plan. “Row S1.3” can start");
+});
+
+test("where a plan may be: folders on this computer, the top space's first", () => {
+  const live = [{ id: "h2", folder: "/b" }, { id: "h1", folder: "/a" }, { id: "h3", folder: "/a" }, { id: "m/h1", machine: "m", folder: "/c" }, { id: "h9", folder: "" }];
+  assert.deepEqual(planFolders(project(book(), "auth", ["h1", "h2", "h3"]), live), ["/a", "/b"]);
+  assert.deepEqual(planFolders(project(book(), "other"), live), []);
+  assert.deepEqual(planFolders(project(book(), "auth"), []), []);
 });

@@ -3,6 +3,9 @@
 import { test, before, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { BIN, DIR } from "./host/use.js";
 const { focus, handle } = await import("./host/gpui.js");
 const { host } = await import("./host/herdr.js");
@@ -47,7 +50,7 @@ const cli = (...args) => execFileSync(BIN, ["--dir", DIR, "--json", "--as", "aut
 async function settle() {
   for (let i = 0; i < 3; i++) {
     panel.render(now());
-    while (panel.busy) await new Promise((go) => setTimeout(go, 2));
+    while (panel.busy || [...panel.plans.values()].some((p) => p.reading) || [...panel.texts.values()].includes(null)) await new Promise((go) => setTimeout(go, 2));
     await new Promise((go) => setImmediate(go));
   }
   if (failed) { const e = failed; failed = null; throw e; }
@@ -488,4 +491,219 @@ test("a refusal is shown", async () => {
   cli("remove", panel.place.task); // the panel doesn't know yet
   await press("p");
   assert.match(words(), /no task/);
+});
+
+// ---- the plan
+
+const PLAN = `# Notes app
+
+## Sign-in
+
+About signing in.
+
+- [x] S1.1 (P1) **Issue tokens.** They last an hour.
+- [ ] S1.2 (P1, server) **Rotate tokens.** Keep the old one for a moment.
+  - [x] Pick a format
+  - [ ] Log the refused ones
+- [ ] S1.3 **Drop the cookies.** Needs S1.2.
+
+## Later
+
+- [x] Rename the menu
+`;
+const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" }, stdio: "pipe" });
+function writePlan(dir, text) {
+  mkdirSync(join(dir, "docs"), { recursive: true });
+  writeFileSync(join(dir, "docs/plan.md"), text);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "Plan");
+}
+// The project of "auth" has a plan while `f` runs.
+async function withPlan(f) {
+  const dir = mkdtempSync(join(tmpdir(), "herdbook-plan-"));
+  const all = host.spaces;
+  localStorage.setItem("folded", "[]");
+  panel.folded.clear();
+  try {
+    git(dir, "init", "-q", "-b", "main");
+    writePlan(dir, PLAN);
+    host.spaces = all.map((s) => (s.id === "s1" ? { ...s, folder: dir } : s.id === "s4" ? { ...s, folder: DIR } : s));
+    await settle();
+    await look();
+    await f(dir);
+  } finally {
+    host.spaces = all;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+// As if enough time had passed to look at the plans again.
+async function look() { for (const p of panel.plans.values()) p.at = 0; await settle(); }
+const titles = () => panel.rows().map((r) => `${"  ".repeat(r.depth)}${r.item?.title ?? r.name ?? r.task.title}${r.id === panel.place.task ? "*" : ""}`);
+const key = (k) => panel.rows().find((r) => r.item?.key === k).id;
+
+test("the plan is a tab of its own, and read-only", async () => {
+  assert.doesNotMatch(words(), /Plan/, "no tab without a plan");
+  await withPlan(async () => {
+    cli("--space", "s2", "add", "Mine");
+    await reread();
+    assert.match(words(), /^tide \/ auth This space 1 Project 1 All 1 Plan 3 /);
+    await press(".", ".", ".");
+    assert.deepEqual(titles(), ["Sign-in", "Rotate tokens*", "  Log the refused ones", "Drop the cookies"]);
+    assert.match(words(), /docs\/plan.md on main read-only/);
+    assert.match(words(), /S1.3 waits for S1.2/);
+    for (const k of ["space", "s", "e", "tab", "shift-tab", "alt-up", "alt-down", "a", "p", "backspace", "shift-enter"]) {
+      panel.note = null;
+      await press(k);
+      assert.match(words(), /The plan is read-only here/, k);
+      assert.ok(!panel.edit && !panel.menu, k);
+    }
+    assert.equal(picture(), "Mine");
+    panel.toggleDone(true);
+    assert.equal(panel.target, panel.place.task, "what is selected stays in view");
+    await settle();
+    assert.deepEqual(titles(), ["Sign-in", "Issue tokens", "Rotate tokens*", "  Pick a format", "  Log the refused ones", "Drop the cookies", "Later", "Rename the menu"]);
+    await press("d", "left");
+    assert.deepEqual(titles(), ["Sign-in", "Rotate tokens*", "Drop the cookies"]);
+    await press("left", "left");
+    assert.deepEqual(titles(), ["Sign-in*"]);
+    await press("enter", "/");
+    panel.query.type("p1");
+    await settle();
+    assert.deepEqual(titles(), ["Sign-in*", "Issue tokens", "Rotate tokens"], "the filter also finds finished rows and labels");
+    panel.select(key("S1.2"));
+    await press("escape", "?");
+    assert.match(words(), /Make it a task, or go to its task/);
+    await press("escape", ".");
+    assert.equal(panel.place.scope, "space");
+    assert.equal(panel.at().task.title, "Mine", "what was selected among the tasks still is");
+    await press("[");
+    assert.equal(panel.place.scope, "plan");
+    assert.equal(panel.place.task, key("S1.2"));
+  });
+});
+
+test("reading a row of the plan", async () => {
+  await withPlan(async () => {
+    await press(".", ".", ".", "o");
+    assert.match(words(), /^tide \/ Plan .* Rotate tokens Open · S1.2 · P1, server Sign-in, in docs\/plan.md on main/);
+    const body = () => { let found = ""; const walk = (el) => { if (typeof el !== "object") return; if (/^body-/.test(el.id_)) found = el.id_; el.kids.forEach(walk); }; walk(panel.render(now())); return found; };
+    assert.match(body(), /S1.2$/);
+    assert.match(words(), /Pick a format Log the refused ones/);
+    await press("down", "down");
+    assert.match(words(), /Drop the cookies Open · S1.3 Sign-in, in docs\/plan.md on main Waits for S1.2/, "it follows the selection");
+    await click("need-S1.2");
+    assert.equal(panel.place.task, key("S1.2"));
+    await press("up");
+    assert.match(words(), /3 open, 2 finished/, "a heading can be read too");
+    assert.match(body(), /#sign-in$/);
+    await press("escape", "escape");
+    assert.equal(panel.place.open, null);
+    await click(`text-${key("S1.3")}`);
+    assert.equal(panel.place.open, key("S1.3"));
+  });
+});
+
+test("a row becomes a task, and they know each other", async () => {
+  await withPlan(async () => {
+    cli("--space", "s2", "add", "Mine");
+    await reread();
+    await press(".", ".", ".", "m");
+    assert.match(words(), /Make it a task in auth this space tide docs/);
+    await press("enter");
+    assert.equal(picture(), "Rotate tokens Mine");
+    assert.match(words(), /Made it a task in auth Undo/);
+    assert.equal(panel.place.scope, "plan", "you stay where you are");
+    assert.ok(drawn(`mine-${key("S1.2")}`));
+    assert.equal(drawn(`make-${key("S1.2")}`), null);
+
+    await press("m");
+    assert.equal(panel.place.scope, "space");
+    assert.equal(panel.at().task.title, "Rotate tokens");
+    assert.match(words(), /S1.2 {2}Keep the old one for a moment/, "its line is the plan's");
+    await press("s", "o");
+    assert.match(words(), /^auth \/ Task .* docs\/plan.md, S1.2 open Show in plan/);
+    assert.doesNotMatch(words(), /No text yet/);
+    await click("to-plan");
+    assert.equal(panel.place.scope, "plan");
+    assert.equal(panel.place.task, key("S1.2"));
+    await press("o");
+    assert.match(words(), /A task in auth, in progress Go to it/);
+    await click("to-task");
+    assert.equal(panel.at().task.title, "Rotate tokens");
+
+    await press("alt-cmd-z");
+    await click("scope-plan");
+    assert.equal(drawn(`mine-${key("S1.2")}`), null, "undone");
+    // Somebody else was faster.
+    cli("--space", "s3", "add", "--repo", panel.plan().from[1], "--plan", "S1.3");
+    panel.select(key("S1.3"));
+    await press("m", "down", "down", "enter");
+    assert.match(words(), /S1.3 is a task already/);
+    await reread();
+    await click(`mine-${key("S1.3")}`);
+    assert.match(words(), /^tide \/ docs/);
+  });
+});
+
+test("what changes in the plan shows up", async () => {
+  await withPlan(async (dir) => {
+    await press(".", ".", ".", "m", "enter");
+    panel.select(key("S1.3"));
+    writePlan(dir, PLAN.replace("- [ ] S1.2", "- [x] S1.2").replace("- [ ] Log", "- [x] Log"));
+    await look();
+    assert.match(words(), /2 rows are finished in the plan. S1.3 can start/);
+    assert.deepEqual(titles(), ["Sign-in", "Drop the cookies*"]);
+    assert.equal(picture(), "Rotate tokens", "your own task stays open");
+    const calls = host.calls.length;
+    await look();
+    assert.ok(host.calls.slice(calls).every((args) => args[4] !== "plan" || args.includes("--have")));
+
+    writePlan(dir, "- [ ] Something else\n");
+    await look();
+    assert.deepEqual(titles(), ["Plan", "Something else*"]);
+    await click("scope-space");
+    assert.match(words(), /Not in the plan any more/);
+    await press("o");
+    assert.match(words(), /has no row S1.2. It was renamed or taken out/);
+    await press("escape", ".", ".", ".");
+
+    writePlan(dir, "No rows at all\n");
+    await look();
+    assert.doesNotMatch(words(), /Plan/);
+    assert.equal(panel.place.scope, "space");
+  });
+});
+
+test("the plan tab comes back with its project", async () => {
+  await withPlan(async () => {
+    await click("scope-plan");
+    const to = async (id) => { host.spaces = host.spaces.map((s) => ({ ...s, active: s.id === id })); await settle(); };
+    await to("s4");
+    assert.equal(panel.place.scope, "space");
+    assert.match(words(), /^other This space 0/);
+    await to("s3");
+    assert.equal(panel.place.scope, "plan");
+    assert.match(words(), /^tide This space 0 .* Plan 3/);
+    await press("[");
+    assert.match(words(), /^other/);
+    await press("[");
+    assert.equal(panel.place.scope, "plan");
+
+    // It is the tab the panel opens on next time.
+    panel = new Panel();
+    panel.init(null, now());
+    panel.list.focus();
+    await settle();
+    assert.equal(panel.place.scope, "plan");
+    assert.equal(titles().length, 4);
+  });
+});
+
+test("a plan on another machine isn't looked for", async () => {
+  const all = host.spaces;
+  host.spaces = all.map((s) => ({ ...s, machine: "far", folder: "/srv/app" }));
+  host.calls = [];
+  await look();
+  assert.ok(!host.calls.some((args) => args.includes("plan")));
+  host.spaces = all;
 });

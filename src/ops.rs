@@ -1,7 +1,7 @@
 //! The rules of the list: what finishing, reopening, moving and so on mean.
 
 use crate::book::{Book, Id, Slot, Status, Task};
-use crate::store::Result;
+use crate::store::{Result, Space};
 
 pub fn task<'a>(book: &'a mut Book, id: &str) -> Result<&'a mut Task> {
     book.get_mut(id).ok_or_else(|| missing(id).into())
@@ -72,9 +72,32 @@ pub fn add(
         changed: now,
         finished: None,
         finished_by: None,
+        plan: None,
     };
     book.insert(task, slot, index);
     Ok(format!("Add {}", name(book, &id)))
+}
+
+/// The task that already stands for this row of the plan, in the same project
+/// as `id`. Every project has a plan of its own, so others don't count.
+pub fn linked(book: &Book, spaces: &[Space], id: &str, row: &str) -> Option<Id> {
+    let root = |id: &Id| {
+        let mut at = id;
+        // As many steps as there are spaces, should two ever be in each other.
+        for _ in spaces {
+            match spaces.iter().find(|s| s.id == *at)?.parent.as_ref() {
+                Some(parent) => at = parent,
+                None => break,
+            }
+        }
+        Some(at.clone())
+    };
+    let here = root(book.space(id)?);
+    (book.walk().into_iter()).find(|x| {
+        x != id
+            && (book.get(x)).is_some_and(|t| t.plan.as_deref() == Some(row))
+            && book.space(x).and_then(root) == here
+    })
 }
 
 pub fn set_status(book: &mut Book, id: &str, status: Status) -> Result<String> {
