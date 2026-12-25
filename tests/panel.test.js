@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, ago, answerArgs, answerLabel, answerOf, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, travel, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, ago, answerArgs, answerLabel, answerOf, asksIn, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, travel, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -311,6 +311,14 @@ test("the next question", () => {
   assert.deepEqual(nextAsk([], "x"), { id: null, waiting: 0 });
 });
 
+test("after an answer, the next question is the one below it", () => {
+  const at = (id, created, more = {}) => asked(id, { importance: "normal", created, ...more });
+  const spaces = [{ id: "s", tasks: [at("old", 1), at("done", 2, { answer: { option: 0 }, status: "done" }), at("new", 3), at("went", 4, { assumed: 0 })] }];
+  assert.equal(nextAsk(spaces, "done").id, "new");
+  spaces[0].tasks[2].answer = { option: 0 };
+  assert.equal(nextAsk(spaces, "new").id, "old", "one that was skipped comes before what was assumed");
+});
+
 // tide: a(b, high?(d)), low?, e   auth: old?, new?, went on with
 const asking = () => {
   const q = (id, importance, created, more = {}) => asked(id, { importance, created, title: `Task ${id}`, ...more });
@@ -319,6 +327,45 @@ const asking = () => {
     { id: "auth", name: "auth", parent: "tide", herdr: "h2", tasks: [q("new", "normal", 8), q("old", "normal", 2), q("went", "high", 1, { assumed: 0 })] },
   ];
 };
+
+test("what waits on you is at the top, and nowhere else", () => {
+  const spaces = asking();
+  const [tide, auth] = spaces;
+  assert.deepEqual(asksIn(spaces).map((a) => a.task.id), ["high", "old", "new", "low"]);
+  const all = rowsOf(spaces, { heads: true });
+  assert.equal(ids(all), "asks high d old new low tide a b e auth went");
+  assert.deepEqual(all.filter((r) => r.asks).map((r) => r.where), ["tide / Task a", undefined, "auth", "auth", "tide"]);
+  assert.deepEqual(all.filter((r) => r.count !== undefined).map((r) => r.count), [4, 3, 1], "each task counts once");
+  // A single space: its other tasks get a heading that can't be folded.
+  const one = rowsOf([tide], { folded: new Set(["tide"]) });
+  assert.equal(ids(one), "asks high d low tide a b e");
+  assert.deepEqual(one.filter((r) => r.asks).map((r) => r.where), ["Task a", undefined, ""]);
+  assert.deepEqual([one[4].name, one[4].only, one[4].kids], ["Tasks", true, 0]);
+  assert.equal(nearest([], one, "tide"), "high", "nor selected");
+  assert.equal(ids(rowsOf(spaces, { heads: true, folded: new Set(["asks", "a"]) })), "asks tide a e auth went");
+  assert.equal(ids(rowsOf(spaces, { heads: true, query: "task d", folded: new Set(["asks"]) })), "asks high d old", "also found by what is under it");
+  assert.equal(ids(rowsOf([tide], { query: "task b" })), "a b", "no question matches");
+  // Nobody waits in a closed space.
+  assert.equal(ids(rowsOf(spaces, { heads: true, closed: new Set(["tide"]) })), "asks old new tide a b high d low e auth went");
+  // Alone under a task, it leaves nothing to unfold there.
+  assert.equal(rowsOf([{ ...auth, tasks: [task("p", [auth.tasks[0]])] }]).find((r) => r.id === "p").kids, 0);
+});
+
+test("nothing is moved among what waits on you, or past it unseen", () => {
+  const spaces = asking();
+  const rows = rowsOf(spaces, { heads: true }); // asks high d old new low tide a b e auth went
+  const none = new Set();
+  for (let i = 0; i < 6; i++) for (const part of [0.1, 0.5, 0.9]) assert.equal(landing(rows, i, part, 1, none), null);
+  assert.deepEqual(landing(rows, 6, 0.1, 0, none), { mode: "line", space: "tide", parent: null, before: "a", depth: 0, after: 6 });
+  // "low" is between a and e, where nobody sees it.
+  const members = spaces;
+  const move = (id, how, closed = none) => keyMove(spaces, members, closed, id, how)?.join(" ") ?? null;
+  assert.equal(move("a", "down"), "move a --after e");
+  assert.equal(move("e", "nest"), "move e --under a");
+  assert.equal(move("e", "up", new Set(["tide"])), "move e --before low", "in a closed space it shows");
+  assert.equal(moveArgs(spaces, "a", { space: "tide", parent: null, before: "e" }), null, "it is there already");
+  assert.equal(nestDraft([{ id: "tide", tasks: [task("x"), spaces[0].tasks[1]] }], { space: "tide", parent: null, after: null }, "nest").parent, "x");
+});
 
 test("a text and its pictures", () => {
   const name = (n) => `${String(n).repeat(16)}-800x200.png`;

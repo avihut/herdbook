@@ -929,6 +929,103 @@ test("going from one question to the next", async () => {
   assert.equal(panel.place.open, other);
 });
 
+test("what waits on you is at the top until it is answered", async () => {
+  const up = JSON.parse(cli("--space", "s2", "add", "Sign-in")).id;
+  cli("--space", "s2", "add", "Other");
+  cli("start", up);
+  const nested = ask("How long?", "--under", up, ...LASTING);
+  const urgent = ask("Which hash?", "--importance", "high");
+  await reread();
+  const order = () => panel.rows().map((r) => r.task?.title ?? r.name ?? r.id).join(", ");
+  assert.equal(order(), "asks, Which hash?, How long?, Tasks, Sign-in, Other");
+  assert.match(words(), /Waiting on you 2 .*Which hash\? .*How long\? Sign-in {2}· {2}builder asks, 2 options .*Tasks 2 /);
+
+  // It sorts itself, so its rows stay and nothing goes between them.
+  panel.select(nested);
+  const before = picture();
+  for (const k of ["alt-up", "tab", "shift-tab"]) {
+    panel.note = null;
+    await press(k);
+    assert.match(words(), /sorted by importance/, k);
+  }
+  assert.equal(picture(), before);
+  await press("enter");
+  await type("New\n");
+  await press("escape");
+  assert.equal(order(), "asks, Which hash?, How long?, Tasks, Sign-in, Other, New", "a new task goes to the others");
+  panel.select(nested);
+  await press("shift-enter");
+  await type("Ask support\n");
+  await press("escape");
+  assert.match(order(), /How long\?, Ask support, Tasks/);
+
+  // The arrow keys pass the heading that nothing can be done with.
+  panel.select(up);
+  await press("up");
+  assert.equal(panel.at().task.title, "Ask support");
+  await press("down");
+  assert.equal(panel.place.task, up);
+  await press("left", "left");
+  assert.equal(panel.place.task, up);
+
+  // More important comes first. A question is shown before n leaves it.
+  panel.select(nested);
+  await press("p");
+  assert.match(order(), /^asks, How long\?, Ask support, Which hash\?/, "both are, and it is older");
+  await press("n");
+  assert.equal(panel.place.open, nested);
+
+  // Answered, it is back in its place, also when that is folded.
+  await press("escape");
+  panel.fold(up, true);
+  panel.select(nested);
+  await press("2", "cmd-enter");
+  await press("escape");
+  assert.equal(order(), "asks, Which hash?, Tasks, Sign-in, How long?, Ask support, Other, New");
+  assert.equal(panel.place.task, nested);
+  await press("n");
+  assert.equal(panel.place.open, urgent);
+
+  // Folded, it says how many there are, and n opens it.
+  await press("escape", "home");
+  assert.equal(panel.place.task, "asks");
+  await press("enter");
+  assert.match(order(), /^asks, Tasks/);
+  assert.match(words(), /Waiting on you 1 /);
+  await press("o");
+  assert.match(order(), /^asks, Which/);
+  await press("left", "n");
+  await press("escape");
+  assert.match(order(), /^asks, Which/);
+  cli("answer", urgent, "Any");
+  await reread();
+  assert.match(order(), /^Sign-in, /, "with nothing left, the group is gone");
+});
+
+test("a question can be dragged to a chat, and nowhere else", async () => {
+  const id = ask("How long?");
+  const other = JSON.parse(cli("--space", "s2", "add", "Other")).id;
+  cli("--space", "s2", "add", "Last");
+  await reread();
+  const bounds = { x: 100, y: 50, width: 360, height: 600 };
+  const drag = async (what, over) => {
+    drawn(`task-${what}`).on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, now());
+    const move = () => drawn("body").on.on_window_mouse_move({ pressed_button: "left", position: { x: 200, y: 90 }, bounds }, now());
+    move();
+    drawn(over).on.on_mouse_move({ local_position: { x: 50, y: 27 }, bounds: { ...bounds, height: 30 } }, now());
+    move();
+    const text = words();
+    drawn("body").on["on_window_mouse_up:left"]({}, now());
+    await settle();
+    return text;
+  };
+  const before = picture();
+  assert.match(await drag(id, `task-${other}`), /Drop it on a chat to mention it/);
+  assert.match(words(), /sorted by importance/);
+  for (const over of [`task-${id}`, "head-asks"]) await drag(other, over);
+  assert.equal(picture().replace("*", ""), before.replace("*", ""));
+});
+
 const PANES = [{ pane: "p1", terminal: "t7", tab: "b1", zoomed: false }, { pane: "p2", mod: "herdbook", tab: "b1" }];
 const BESIDE = { pane: "p3", mod: "herdbook-read", tab: "b1" };
 

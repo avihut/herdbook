@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, ago, answerArgs, answerLabel, answerOf, assumed, closedSpaces, cut, each, fade, find, fitted, gist, guess, herdrSpaces, initial, inView, isAsked, isHead, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, travel, visit, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, ago, answerArgs, answerLabel, answerOf, ASKS, assumed, closedSpaces, cut, each, fade, find, fitted, gist, guess, herdrSpaces, initial, inView, isAsked, isHead, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, travel, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -234,12 +234,9 @@ export default class Herdbook extends View {
       this.finding = false;
       this.query.set_value("");
     }
-    this.unfold(space);
+    this.unwrap(id);
     let done = task.status === "done";
-    for (let up = this.get(id).parent; up; up = this.get(up.id).parent) {
-      this.unfold(up.id);
-      done ||= up.status === "done";
-    }
+    for (let up = this.get(id).parent; up; up = this.get(up.id).parent) done ||= up.status === "done";
     if (done && this.hideDone) this.toggleDone();
     const seen = this.place.scope !== "plan" && this.shown().some((s) => s.id === space);
     const where = seen ? {} : { scope: space === this.place.space ? "space" : this.members().some((s) => s.id === space) ? "project" : "all" };
@@ -561,7 +558,9 @@ export default class Herdbook extends View {
 
   // The next one that waits on you, anywhere in this project.
   nextAsk(cx) {
-    const { id } = nextAsk(this.members().filter((s) => !this.closed().has(s.id)), this.place.task);
+    const { task, open } = this.place;
+    const unseen = this.up(task) && !open && !this.pane(READER); // selected, but not read yet
+    const { id } = unseen ? { id: task } : nextAsk(this.members().filter((s) => !this.closed().has(s.id)), task);
     if (!id) return this.tell(cx, "Nothing is waiting on you");
     if (this.finding) this.unfilter();
     if (!this.shown().some((s) => s.id === this.get(id).space) || this.place.scope === "plan") this.go(cx, { scope: this.get(id).space === this.place.space ? "space" : "project" });
@@ -639,7 +638,10 @@ export default class Herdbook extends View {
     if (this.edit?.id && !this.get(this.edit.id)) this.edit = null;
     if (this.drag && !this.get(this.drag.id)) this.drag = null;
     if (this.place.open && !this.there(this.place.open)) this.place.open = null;
-    this.place.task = nearest(before, this.rows(), this.place.task);
+    // Answered, it goes back to its place, and that may be folded.
+    const { task } = this.place;
+    if (before.find((r) => r.id === task)?.asks && this.get(task) && !this.rows().some((r) => r.id === task)) this.unwrap(task);
+    this.place.task = nearest(before, this.rows(), task);
     this.counts(); // worked out here, a draw doesn't have to
   }
 
@@ -777,11 +779,24 @@ export default class Herdbook extends View {
 
   // Opens what it is folded into, and selects it.
   reveal(id) {
-    const at = this.get(id);
-    if (!at) return;
-    this.unfold(at.space);
-    for (let up = at.parent; up; up = this.get(up.id).parent) this.unfold(up.id);
+    if (!this.get(id)) return;
+    this.unwrap(id);
     if (this.rows().some((r) => r.id === id)) this.select(id);
+  }
+
+  // Is it at the top, with what waits on you, and not where it is kept? The
+  // tasks of a closed space all stay where they are.
+  up(id) {
+    const at = this.get(id);
+    return Boolean(at) && waits(at.task) && !this.closed().has(at.space);
+  }
+
+  unwrap(id) {
+    for (let at = this.get(id); ; at = this.get(at.parent.id)) {
+      if (this.up(at.task.id)) return this.unfold(ASKS);
+      if (!at.parent) return this.unfold(at.space);
+      this.unfold(at.parent.id);
+    }
   }
 
   fold(id, on = !this.folded.has(id)) {
@@ -826,6 +841,7 @@ export default class Herdbook extends View {
 
   move(cx, id, how) {
     if (how === "nest" || how === "unnest" ? false : this.filtered(cx)) return;
+    if (this.up(id)) return this.sorted(cx);
     this.act(cx, () => {
       const args = keyMove(this.spaces, this.place.scope === "space" ? [] : this.members(), this.closed(), this.real(id), how);
       if (how === "nest" && args) this.unfold(args.at(-1));
@@ -840,6 +856,8 @@ export default class Herdbook extends View {
     this.tell(cx, "Clear the filter to rearrange tasks");
     return true;
   }
+
+  sorted(cx) { this.tell(cx, "What waits on you is sorted by importance (p), then by age"); }
 
   // ---- typing
 
@@ -1045,13 +1063,14 @@ export default class Herdbook extends View {
     const id = open && !planKey(open) && this.get(open) ? open : row?.kind === "task" ? row.id : null;
     const to = (j) => rows[j] && this.select(rows[j].id);
     const onTask = (f) => () => { if (id) f(id); };
-    const down = () => to(i < 0 ? 0 : Math.min(rows.length - 1, i + 1));
-    const up = () => to(Math.max(0, i - 1));
+    const go = (j, by) => to(rows[j]?.only ? j + by : j);
+    const down = () => go(i < 0 ? 0 : Math.min(rows.length - 1, i + 1), 1);
+    const up = () => go(Math.max(0, i - 1), -1);
     const out = () => {
       if (this.place.open) return this.travel(cx, "back");
       if (row?.open && row.kids && !this.finding) return this.fold(row.id, true);
       const parent = rows.findLastIndex((r, j) => j < i && (isHead(r) ? !isHead(row) : r.depth < row?.depth));
-      if (parent >= 0) to(parent);
+      if (parent >= 0 && !rows[parent].only) to(parent);
     };
     const into = () => {
       if (!row) return;
@@ -1061,7 +1080,9 @@ export default class Herdbook extends View {
     const add = (sub) => () => {
       const space = row?.space ?? this.shown()[0]?.id ?? this.place.space;
       if (!space) return;
+      if (row?.kind === ASKS && !open) return this.fold(ASKS);
       if (!id) return this.draft(cx, { space, parent: null, after: null });
+      if (!sub && this.up(id)) return this.draft(cx, { space: this.get(id).space, parent: null, after: null }); // that group sorts itself
       this.draft(cx, sub ? { space, parent: id, after: null } : { space, parent: this.get(id).parent?.id ?? null, after: id });
     };
     const zoom = () => {
@@ -1084,13 +1105,13 @@ export default class Herdbook extends View {
       ...Object.fromEntries([...Array(9).keys()].map((i) => [String(i + 1), onAsk((id) => this.choose(cx, id, i))])),
       "cmd-enter": onAsk((id) => this.send(cx, id)), n: () => this.nextAsk(cx),
       down, j: down, up, k: up, left: out, h: out, right: into, l: into,
-      home: () => to(0), end: () => to(rows.length - 1),
+      home: () => to(0), end: () => go(rows.length - 1, -1),
       enter: add(false), "shift-enter": add(true),
       space: onTask((id) => this.finish(cx, id)), s: onTask((id) => this.startStop(cx, id)), e: onTask((id) => this.rename(cx, id)),
       tab: onTask((id) => this.move(cx, id, "nest")), "shift-tab": onTask((id) => this.move(cx, id, "unnest")),
       "alt-up": onTask((id) => this.move(cx, id, "up")), "alt-down": onTask((id) => this.move(cx, id, "down")),
       m: onTask((id) => this.moveTo(id)), a: onTask((id) => this.assign(id)), p: onTask((id) => this.importance(cx, id)),
-      o: () => (id ? read() : row && this.go(cx, { scope: "space", space: row.space })),
+      o: () => (id ? read() : row?.kind === ASKS ? this.fold(ASKS) : row && this.go(cx, { scope: "space", space: row.space })),
       c: onTask((id) => this.look(id)),
       backspace: onTask((id) => this.remove(cx, id)), delete: onTask((id) => this.remove(cx, id)),
       "cmd-z": () => this.step(cx, "undo"), "cmd-shift-z": () => this.step(cx, "redo"), "alt-cmd-z": () => this.step(cx, "undo", true),
@@ -1137,7 +1158,7 @@ export default class Herdbook extends View {
     if (e.click_count === 2) return this.rename(cx, row.id);
     this.place.task = row.id;
     const x = (e.local_position?.x ?? 0) / this.zoom();
-    this.drag = { id: row.id, x: e.position.x, y: e.position.y, grab: x - gutter(row.depth) };
+    this.drag = { id: row.id, asks: row.asks, x: e.position.x, y: e.position.y, grab: x - gutter(row.depth) };
     this.refer(cx, row.id);
     cx.notify();
   }
@@ -1153,7 +1174,7 @@ export default class Herdbook extends View {
     if (!d.on) {
       if (Math.hypot(e.position.x - d.x, e.position.y - d.y) < 5 * zoom) return;
       d.on = true;
-      d.fixed = this.filtering(); // it can only go to a chat
+      d.fixed = d.asks || this.filtering(); // it can only go to a chat
       d.moving = new Set();
       const walk = (t) => { d.moving.add(t.id); t.kids.forEach(walk); };
       walk(this.get(d.id).task);
@@ -1216,7 +1237,7 @@ export default class Herdbook extends View {
     this.drag = null;
     if (!d?.on) return;
     if (d.out) this.toChat(cx);
-    else if (d.fixed) this.filtered(cx);
+    else if (d.fixed && !this.filtered(cx)) this.sorted(cx);
     const { to, id } = d;
     if (to) {
       if (to.parent) this.unfold(to.parent);
@@ -1494,7 +1515,7 @@ export default class Herdbook extends View {
     const editing = this.edit?.id === id;
     const done = task.status === "done";
     const busy = this.slow && this.acting.has(id);
-    const text = gist(task) || this.fromPlan(row);
+    const text = [row.where, gist(task) || this.fromPlan(row)].filter(Boolean).join("  ·  ");
     return h_flex().id(`task-${id}`).relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).on_size_change((size) => this.measured(id, size))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
       .on_mouse_down("left", (e, cx) => { if (!editing) this.press(e, cx, row); })
@@ -1600,17 +1621,30 @@ export default class Herdbook extends View {
       .hover((s) => s.bg(t.border).text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx)).child(icon(name, name === "plus" ? 14 : 12, t.muted));
   }
 
+  asks(row, t) {
+    return h_flex().id(`head-${ASKS}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).on_size_change((size) => this.measured(ASKS, size))
+      .when(Boolean(this.drag?.on), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, ASKS)))
+      .on_mouse_down("left", (e, cx) => { this.place.task = ASKS; this.list.focus(); if (e.click_count === 2) this.fold(ASKS); cx.notify(); })
+      .child(this.arrow(row, t))
+      .child(this.surface(row, t).items_center()
+        .child(div().size(18).flex_none().flex().items_center().justify_center().rounded(5).bg(fade(amber(t), "26")).text_size(11.5).font_bold().text_color(amber(t)).child("?"))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child("Waiting on you"))
+        .child(this.pill(row.count, t)));
+  }
+
   space(row, t, first) {
     const { to, on: dragging } = this.drag ?? {};
     const space = this.spaces.find((s) => s.id === row.id);
     return h_flex().id(`space-${row.id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, row.id)))
-      .on_mouse_down("left", (_e, cx) => { this.place.task = row.id; this.list.focus(); cx.notify(); })
-      .child(this.arrow(row, t))
+      .on_mouse_down("left", (_e, cx) => { if (!row.only) this.place.task = row.id; this.list.focus(); cx.notify(); })
+      .when(!row.only, (el) => el.child(this.arrow(row, t)))
       .child(this.surface(row, t).items_center().when(row.gone, (el) => el.opacity(0.55))
-        .child(this.letter(`letter-${row.id}`, space, t))
-        .child(div().id(`go-${row.id}`).min_w(0).truncate().font_semibold().cursor_pointer().hover((s) => s.opacity(0.75)).tooltip(`Only ${row.name}`).on_mouse_down("left", stop)
-          .on_click((_e, cx) => { this.list.focus(); this.go(cx, { scope: "space", space: row.id }); }).child(row.name))
+        .children(row.only ? [div().pl(5).font_semibold().child(row.name)] : [
+          this.letter(`letter-${row.id}`, space, t),
+          div().id(`go-${row.id}`).min_w(0).truncate().font_semibold().cursor_pointer().hover((s) => s.opacity(0.75)).tooltip(`Only ${row.name}`).on_mouse_down("left", stop)
+            .on_click((_e, cx) => { this.list.focus(); this.go(cx, { scope: "space", space: row.id }); }).child(row.name),
+        ])
         .when(row.gone, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child("closed")))
         .child(div().flex_1())
         .child(this.pill(row.count, t))
@@ -1939,7 +1973,7 @@ export default class Herdbook extends View {
     if (this.place.open) return this.reading(t);
     const rows = (this.drawn = withDraft(this.rows(), this.edit?.draft));
     if (!rows.length) return this.empty(t);
-    const kinds = { space: (row) => this.space(row, t, row === rows[0]), head: (row) => this.head(row, t, row === rows[0]), draft: (row) => this.draftRow(row, t), plan: (row) => this.planRow(row, t), task: (row) => this.task(row, t) };
+    const kinds = { [ASKS]: (row) => this.asks(row, t), space: (row) => this.space(row, t, row === rows[0]), head: (row) => this.head(row, t, row === rows[0]), draft: (row) => this.draftRow(row, t), plan: (row) => this.planRow(row, t), task: (row) => this.task(row, t) };
     const draw = (row) => kinds[row.kind](row);
     let range = this.view(rows, 300);
     const target = this.target ? rows.findIndex((r) => r.id === this.target) : -1;
