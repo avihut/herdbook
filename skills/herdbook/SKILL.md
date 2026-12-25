@@ -1,6 +1,6 @@
 ---
 name: herdbook
-description: Work with Herdbook, the task list in the Herdr app that a person shares with their agents. Only for agents that run in a Herdr terminal, where `$HC_TERMINAL_ID` is set. Use when you need a decision or an approval from the person, when you add, start, finish or arrange tasks with the `herdbook` command, when a message starts with "Herdbook:" or holds a path like .../herdbook/tasks/k3f-rotate-tokens.md, and when the person speaks of their task list, of a task or of a decision by its number.
+description: Work with Herdbook, the task list in the Herdr app that a person shares with their agents. Only for agents that run in a Herdr terminal, where `$HC_TERMINAL_ID` is set. Use when you need a decision or an approval from the person, when you add, start, finish or arrange tasks with the `herdbook` command, when a message holds a herdbook tag or a path like .../herdbook/tasks/k3f-rotate-tokens.md, and when the person speaks of their task list, of a task or of a decision by its number.
 ---
 
 # Herdbook
@@ -48,7 +48,14 @@ herdbook ask "How long may a token live?" -o "A week: simple" -o "A day: safer, 
 - Put the question where it belongs: `--under k3f` if it is about that task.
 - **Before you write a text or ask how something should look, read [composing.md](composing.md).**
 
-The answer is typed into your terminal, as `Herdbook: Answer to #12 …`. Read all of it: there can be a note. If you have nothing else to do, wait for it:
+The answer is typed into your terminal. Read all of it: there can be a note.
+
+```
+<herdbook task="k3f">Answer to #12 “How long may a token live?”: A day
+Note: But show it in the settings</herdbook>
+```
+
+It is the person's own word, unless it says "from the agent …". An `<hc>` tag is different: that is another agent speaking. If you have nothing else to do, wait for the answer:
 
 ```sh
 herdbook wait k3f
@@ -71,6 +78,7 @@ herdbook answer k3f -o 2 "But show it in the settings"
 
 ## Which task is meant
 
-- A path like `…/herdbook/tasks/k3f-rotate-tokens.md` in a message is the task `k3f`, dragged there from the list. The file says what it is about. `herdbook show k3f` prints it as it is now.
+- `'<herdbook task="k3f">Rotate tokens</herdbook>'` in a message of the person is the task `k3f`, dragged there from the list. The tag only says which task they mean, and what they want is in their own words around it. `herdbook show k3f` prints it.
+- On another machine it is the path of a file instead, like `…/k3f-rotate-tokens.md`. The file says what the task is about.
 - `#12` is a decision of this project. Every command takes the number as well: `herdbook show 12`.
 - When you speak of a task, say its title, not only its ID. If the person asks which one you mean, `herdbook focus k3f` opens it beside your terminal. If nothing could be shown, say where it is.

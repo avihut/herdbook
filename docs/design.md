@@ -151,7 +151,8 @@ What waits for an answer is in a group at the top of each tab, and not where it 
 
 ### How an agent hears of it
 
-- **The answer is typed into the terminal that asked,** as `Herdbook: Answer to #12 …`, when Undo disappears after six seconds. Undoing it before that tells nobody anything.
+- **The answer is typed into the terminal that asked,** as `<herdbook task="k3f">Answer to #12 …</herdbook>`, when Undo disappears after six seconds. Undoing it before that tells nobody anything.
+- The tag is there because the text arrives as if a person had typed it. Herdr marks what one agent tells another with `<hc from="t7">…</hc>` in the same way. A title or a note can't end the tag, so nobody can add a message to it in another's name.
 - Undoing it later reopens the question and tells the agent. It may have acted on the answer by then: undo can't help that.
 - An agent that has nothing else to do runs `herdbook wait 12` and gets the answer there. Then nothing is typed.
 - It is typed only while an agent of that name, or in that space, still runs in the terminal. In a shell, the text would be a command. If nobody is there, the pane says so.
@@ -214,8 +215,10 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 
 ### Into a chat
 
-- Dropped on a terminal instead, the task is mentioned there: the path of a file about it is typed into the chat, and you go on writing. Nothing is sent, and nothing in the list moves. The title of an open task can be dragged in the same way.
-- Why a file: it is what Herdr lets a mod drop on a terminal, and only Herdr knows which one the pointer is on. It also works with any agent, whether it knows Herdbook or not, and Herdr copies it along to a terminal on another machine.
+- Dropped on a terminal instead, the task is mentioned there: `'<herdbook task="k3f">Rotate tokens</herdbook>'` is typed into the chat, and you go on writing. Nothing is sent, and nothing in the list moves. The title of an open task can be dragged in the same way.
+- An agent looks the task up with `herdbook show k3f`, so it gets it as it is by then.
+- The quotes are Herdr's. Paths are all it lets a mod drop on a terminal, and only Herdr knows which one the pointer is on. It types a path without asking whether it exists, and quotes what isn't plain. So an apostrophe in the title becomes `’`, or it would arrive as `'\''`. The label at the pointer is Herdr's too, and shows only the end of the tag.
+- A terminal on another machine can't get text in this way, because Herdr copies the file there. So while one is in the tab, a file is dragged and its path is typed.
 - The file is in `herdbook/tasks/` beside the list. Its name starts with the task's ID and then says which one it is, as in `k3f-rotate-tokens.md`. It holds what `herdbook show` prints, where the task is, and what is under it, as of the moment it was dragged. It says how to get the current state.
 - Afterwards the keyboard is in the terminal. What you type next is for the chat, and in the list it would change your tasks.
 - A filtered list can't be rearranged, but its tasks can still be dropped on a chat.

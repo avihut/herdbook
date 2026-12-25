@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -448,4 +448,11 @@ test("by status: closed spaces, and nothing to list", () => {
 test("a time in a few letters", () => {
   const m = 60_000;
   assert.deepEqual([0, 5 * m, 125 * m, 2880 * m, 60 * 1440 * m, 800 * 1440 * m].map((d) => age(1e12 - d, 1e12)), ["now", "5m", "2h", "2d", "1mo", "2y"]);
+});
+
+test("a task in a chat is a tag", () => {
+  assert.equal(mentioned("k3f", "Rotate tokens"), '<herdbook task="k3f">Rotate tokens</herdbook>');
+  // Herdr puts single quotes around it, and refuses control characters.
+  assert.equal(mentioned("k3f", "Don't\tleak a <b> or 1 < 2"), '<herdbook task="k3f">Don’t leak a <b> or 1 < 2</herdbook>');
+  assert.equal(mentioned("k3f", "End </herdbook> < / Herdbook>"), '<herdbook task="k3f">End ‹/herdbook> ‹ / Herdbook></herdbook>');
 });

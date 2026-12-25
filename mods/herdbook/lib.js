@@ -815,6 +815,11 @@ export function prose(text) {
 
 export const linksIn = (text) => [...new Set(prose(text).flatMap((part) => (typeof part === "string" ? [] : part.flatMap((l) => l.atoms.flatMap((a) => a.runs.flatMap((r) => r.url ?? []))))))];
 
+// A task as a chat gets it: a tag like the ones Herdr puts around what agents tell
+// each other. Herdr sets it in single quotes, as it would a path with spaces, and
+// would take a title apart at an apostrophe. A title can't end the tag.
+export const mentioned = (id, title) => `<herdbook task="${id}">${title.replace(/\p{Cc}+/gu, " ").replace(/'/g, "’").replace(/<(?=[\s/]*herdbook)/gi, "‹")}</herdbook>`;
+
 // An address as one reads it. That it isn't encrypted stays visible.
 export const address = (url) => url.replace(/^https:\/\//, "").replace(/^([^/]+)\/$/, "$1");
 export const cut = (text, most) => ([...text].length > most ? `${[...text].slice(0, most).join("").trimEnd()}…` : text);

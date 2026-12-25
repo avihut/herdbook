@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, ASKS, assumed, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, herdrSpaces, initial, INTO, inView, isAsked, isHead, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, ASKS, assumed, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, herdrSpaces, initial, INTO, inView, isAsked, isHead, keyMove, landing, left, linksIn, mentioned, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -1421,17 +1421,24 @@ export default class Herdbook extends View {
 
   // ---- mentioning a task in a chat
 
-  // Dropped on a terminal, a file's path is typed there, without Enter. That is
-  // all Herdr can drop, and only Herdr knows which terminal the pointer is on. So
-  // there is a file that says which task it is, and any agent can read it.
+  // Only Herdr knows which terminal the pointer is on, and all it can drop there
+  // is paths. It types them without Enter and doesn't ask whether they exist, so
+  // the tag goes as one. To another machine it copies the file, so there it has to
+  // be one: it says which task it is, and an agent there can read it.
   mention(id) {
-    const { file } = this.get(id)?.task ?? {};
-    return file ? [`${folder()}/herdbook/tasks/${file}`] : null;
+    const { file, title } = this.get(id)?.task ?? {};
+    if (!file) return null;
+    return [this.far ? `${folder()}/herdbook/tasks/${file}` : mentioned(id, title)];
   }
 
-  // Writes it as the task is now. It is pressed before it can be dropped.
+  // Before anything is dropped, the pointer is on it and then it is pressed.
+  reach() { this.far = panes().some((p) => p.tab === this.tab() && p.terminal?.includes("/")); }
+
+  // Writes the file as the task is now.
   refer(cx, id) {
-    if (!this.mention(id)) return;
+    this.reach();
+    cx.notify();
+    if (!this.far || !this.mention(id)) return;
     cx.spawn(async (cx) => {
       try { await this.call(["refer", id]); } catch (e) {
         this.tell(cx, `It can't be mentioned in a chat: ${e.message}`, { bad: true });
@@ -1807,6 +1814,7 @@ export default class Herdbook extends View {
   hovered(on, cx, id) {
     if (on ? this.over === id : this.over !== id) return;
     this.over = on ? id : null;
+    if (on) this.reach();
     cx.notify();
   }
 

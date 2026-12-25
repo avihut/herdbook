@@ -365,7 +365,22 @@ test("a task is dragged into a chat", async () => {
   const move = async (x) => { drawn("body").on.on_window_mouse_move({ pressed_button: "left", position: { x, y: 90 }, bounds }, now()); await settle(); };
   const release = async () => { drawn("body").on["on_window_mouse_up:left"]({}, now()); await settle(); };
 
-  // Herdr types the path where it is dropped, so the file has to be there by then.
+  const tag = `<herdbook task="${made}">Rotate tokens</herdbook>`;
+  assert.deepEqual(row().$drag_paths, [tag]);
+  press_();
+  await settle();
+  assert.equal(existsSync(path), false, "nobody needs a file");
+  await release();
+  // Herdr copies what is dropped to another machine, so there it is a file, and it
+  // has to be there by then. A tab you don't see doesn't matter.
+  host.panes = [{ pane: "p1", tab: "b2", terminal: "m/t9" }];
+  drawn(`row-${made}`).on.on_hover(true, now());
+  await settle();
+  assert.deepEqual(row().$drag_paths, [tag]);
+  drawn(`row-${made}`).on.on_hover(false, now());
+  host.panes = [{ pane: "p1", tab: "b1", terminal: "m/t9" }];
+  drawn(`row-${made}`).on.on_hover(true, now());
+  await settle();
   assert.deepEqual(row().$drag_paths, [path]);
   const before = picture();
   handle().focus();
@@ -418,6 +433,12 @@ test("a task is dragged into a chat", async () => {
   drawn("title").on["on_window_mouse_up:left"]({ position: { x: 20, y: 60 }, bounds }, now());
   await new Promise((go) => setTimeout(go, 80));
   assert.deepEqual(host.ran, [["pane.focus", { terminal: "t7" }]]);
+  // Without one of another machine, it is a tag again.
+  host.panes = [{ pane: "p1", tab: "b1", terminal: "t7" }];
+  drawn("title").on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 } }, now());
+  await settle();
+  assert.deepEqual(drawn("title").$drag_paths, [tag]);
+  host.panes = [];
 });
 
 test("assigning and moving with the menus", async () => {

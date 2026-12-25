@@ -688,11 +688,16 @@ fn an_answer_goes_to_the_agent_that_asked() {
     herdr.you(&["undo"]);
     herdr.until("taken back", |h| h.sent().lines().count() > 1);
     let sent = herdr.sent();
+    let id = &asked.split_once('^').unwrap().1[..3];
     assert_eq!(
         sent.lines().collect::<Vec<_>>(),
         [
-            "|send -- t2 Herdbook: Answer to #1 “How long?”: A day",
-            "|send -- t2 Herdbook: The answer to #1 “How long?” was taken back. Wait for a new one.",
+            format!(
+                "|send -- t2 <herdbook task=\"{id}\">Answer to #1 “How long?”: A day</herdbook>"
+            ),
+            format!(
+                "|send -- t2 <herdbook task=\"{id}\">The answer to #1 “How long?” was taken back. Wait for a new one.</herdbook>"
+            ),
         ]
     );
 }
@@ -716,7 +721,8 @@ fn nothing_is_typed_where_no_agent_is() {
 #[test]
 fn an_agent_that_is_busy_hears_it_later() {
     let herdr = Herdr::new();
-    herdr.run(Some("t2"), &ASK);
+    let asked = herdr.run(Some("t2"), &ASK);
+    let id = &asked.split_once('^').unwrap().1[..3];
     herdr.program("hc", "exit 9");
     herdr.you(&["answer", "1", "Two weeks"]);
     herdr.until("later", |h| h.told() == "later");
@@ -724,7 +730,9 @@ fn an_agent_that_is_busy_hears_it_later() {
     herdr.until("told", |h| h.told() == "told");
     assert_eq!(
         herdr.sent(),
-        "send -- t2 Herdbook: Answer to #1 “How long?”: Two weeks\n"
+        format!(
+            "send -- t2 <herdbook task=\"{id}\">Answer to #1 “How long?”: Two weeks</herdbook>\n"
+        )
     );
 }
 
