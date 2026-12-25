@@ -10,6 +10,24 @@ const task = (title, kids = [], more = {}) => ({
 });
 const long = task("Keep the old token valid for 30 seconds, so two requests that refresh at the same moment both work", [task("Pick a name for the setting", [], { importance: "low" }), task("Cap it at five minutes")], { status: "doing", assignee: "auth/builder", importance: "high" });
 const decision = task("Choose what people see when their session ends", [], { assignee: "you", body: "## The options\n\n1. A dialog over the page\n2. The **sign-in page**, and back afterwards\n\n```sh\nherdbook done t1\n```" });
+const ask = (title, options, more = {}) => task(title, [], { created_by: "auth/builder", ask: { num: 12 + n, by: "auth/builder", from: { id: "t2", space: "s2" }, options: options.map(([title, text = null]) => ({ title, text })), recommended: null }, assumed: null, answer: null, ...more });
+const lasting = [["A week", "Simple, and a stolen one is of use for a week at most"], ["A day", "Needs the refresh route, which is half done"], ["Until they sign out", "What people expect from an app they use every day, with a list of their devices in the settings where each of them can be signed out"]];
+const question = ask("How long may a token live before people have to sign in again?", lasting, { body: "Tokens **expire**, and people sign in again when they do.\n\n- The mobile app asks for a week\n- Support hears about it every day" });
+question.ask.recommended = 1;
+const went = ask("Which hash for the stored tokens?", [["SHA-256", "Fast, and the tokens are random anyway"], ["Argon2"]], { assumed: 0 });
+const open = ask("What should the sign-in page say?", []);
+const urgent = ask("May the old servers go tonight?", [["Yes"], ["Not yet"]], { importance: "high" });
+const answered = ask("Where do the logs go?", [["A file"], ["The collector", "Another service to keep running"]], { status: "done", finished: now - 2 * MIN, finished_by: "you", told: "soon", answer: { option: 1, choice: "The collector", text: "Only the refused ones", by: "you" } });
+// The copies these name aren't there. Their place is, and that is what counts.
+const shot = (n, size) => `${String(n).repeat(16)}-${size}.png`;
+const drawnOptions = ask("Where does the warning go?", [["A line under the title", "It moves everything below it"], ["A button in the row"], ["Only on its page"]], { body: `Today it shows nowhere:\n\n![The page as it is, with the warning missing](${shot(1, "1600x500")})\n\n- On a phone ![](${shot(2, "1170x2532")})\n- And elsewhere` });
+drawnOptions.ask.options.forEach((o, i) => { if (i < 2) o.picture = shot(i + 3, "800x288"); });
+const deep = task("Say which ones failed while the laptop was asleep, and why each of them did, in a list that can be copied and sent to somebody who may know more about it");
+const nested = task("Uploads", [task("When they fail", [task("Retry them", [deep])])]);
+const reading = task("Read how others renew a session", [], { body: "Start with [the standard](https://tokens.example/standard), section **6**, and then:\n\n1. `refresh` in [the guide everybody on the team should have read](https://docs.example/guide)\n2. https://news.example/a/story/with/a/long/address/that/does/not/fit/on/one/line\n\n| a | b |\n|---|---|\n| 1 | 2 |" });
+const pages = [["https://tokens.example/standard", { title: "The token standard", text: "How an application gets access, and how it keeps it", picture: shot(9, "1200x630") }], ["https://docs.example/guide", undefined], ["https://news.example/a/story/with/a/long/address/that/does/not/fit/on/one/line", null]];
+const linked = (v) => { withAsks(v, { open: reading.id, task: reading.id }); v.linked = `${reading.changed} ${reading.body}`; v.previews = new Map(pages); };
+const asks = [question, went, open, answered, drawnOptions, reading];
 const first = task("Replace session cookies with tokens", [task("Issue tokens on sign-in", [], { status: "done", finished: now - 30 * MIN, finished_by: "auth/builder" }), task("Rotate tokens on refresh", [long, task("Log every rejected rotation")]), task("Drop the cookie middleware")]);
 const book = [
   { id: "tide", name: "tidewater", parent: null, herdr: "s1", tasks: [task("Reply to the storage vendor"), task("Write the migration guide")] },
@@ -44,22 +62,46 @@ const many = Array.from({ length: 300 }, (_, i) => task(`Task number ${i + 1}`))
 export const live = {
   spaces: [["s1", "tidewater"], ["s2", "auth-rewrite", true], ["s3", "docs"], ["s4", "image-pipeline"]].map(([id, name, active = false]) => ({ id, name, machine: null, active, tabs: [] })),
   machines: [{ name: null, layout: "ready" }],
-  agents: [{ space: "s2", space_name: "auth-rewrite", pane_name: "builder", app: "codex" }, { space: "s4", space_name: "image-pipeline", pane_name: null, app: "claude-code" }],
+  agents: [{ address: "t2", space: "s2", space_name: "auth-rewrite", pane_name: "builder", app: "codex" }, { space: "s4", space_name: "image-pipeline", pane_name: null, app: "claude-code" }],
   shared: { "space.colors": { s1: "ansi4", s2: "ansi3", s4: "#8b7cf6" }, "space-hierarchy": { "": { parents: { s2: "s1", s3: "s1" } } } },
 };
 
 // Every state starts from here.
 export function set(view, name) {
+  live.shared["herdbook.unsent"] = {};
+  if (look[name]) return look[name](view);
   Object.assign(view, {
     spaces: book, error: null, synced: "", stale: false, active: "s2", busy: 0, slow: false, acting: new Set(), streak: { n: 0, at: 0 },
-    edit: null, menu: null, drag: null, note: null, finding: false, hideDone: false, folded: new Set(), trail: { past: [], future: [] },
+    edit: null, menu: null, drag: null, note: null, finding: false, hideDone: false, byStatus: false, sort: "importance", lift: true, allDone: false, folded: new Set(), trail: { past: [], future: [] },
     place: { space: "auth", scope: "space", task: first.id, open: null },
     planDone: false, aside: null, want: "space", plans: new Map([["tide", { id: null, groups: null }]]), texts: new Map(),
     kept: {}, read() {}, checkPlans() {}, // nothing is read while these are drawn
   });
   view.query.set_value("");
-  states[name](view);
+  Object.assign(view, { pair: undefined, saying: null, writing: false, wanted: null });
+  (states[name] ?? pane[name])(view);
 }
+
+const withAsks = (view, more = {}) => {
+  view.spaces = book.map((s) => (s.id === "auth" ? { ...s, tasks: [...asks, ...s.tasks] } : s));
+  Object.assign(view.place, { task: question.id }, more);
+};
+// One is under a task that is in progress, as most of them are.
+const withNested = (view) => {
+  withAsks(view);
+  const parent = task("Sessions that end when they should", [open, task("Tell people beforehand")], { status: "doing" });
+  view.spaces = view.spaces.map((s) => (s.id === "auth" ? { ...s, tasks: [parent, ...s.tasks.filter((t) => t !== open)] } : s.id === "tide" ? { ...s, tasks: [...s.tasks, urgent] } : s));
+};
+const byStatus = (view, more = {}) => {
+  withNested(view);
+  const finished = ["Set up the test server", "Read the old code", "List every route", "Ask for the certificates", "Move the settings", "Name the service"]
+    .map((title, i) => task(title, [], { status: "done", finished: now - (i + 1) * 300 * MIN, finished_by: i % 2 ? "you" : "auth/builder" }));
+  view.spaces = view.spaces.map((s) => (s.id === "auth" ? { ...s, tasks: [...s.tasks, ...finished] } : s));
+  view.byStatus = true;
+  view.place.task = long.id;
+  Object.assign(view.place, more);
+};
+const changed = (view, old, more) => { view.spaces = view.spaces.map((s) => ({ ...s, tasks: s.tasks.map((t) => (t === old ? { ...t, ...more } : t)) })); };
 
 const dragging = (view, to) => {
   view.place.scope = "project";
@@ -79,9 +121,9 @@ export const states = {
   "all done": (v) => { v.place.space = "docs"; v.spaces = book.map((s) => (s.id === "docs" ? { ...s, tasks: [{ ...first, status: "done", kids: [] }] } : s)); v.hideDone = true; },
   filtering: (v) => { v.finding = true; v.query.set_value("token"); },
   "nothing found": (v) => { v.finding = true; v.query.set_value("zebra"); },
-  "a new task": (v) => { v.edit = { draft: { space: "auth", parent: first.id, after: null } }; },
-  "saving a new task": (v) => { v.edit = { draft: { space: "auth", parent: null, after: decision.id } }; v.slow = true; v.acting = new Set([decision.id]); },
-  "editing a title": (v) => { v.place.task = long.id; v.edit = { id: long.id }; v.field.set_value(long.title); },
+  "a new task": (v) => { v.edit = { draft: { space: "auth", parent: first.id, after: null }, on: "title", text: "" }; },
+  "saving a new task": (v) => { v.edit = { draft: { space: "auth", parent: null, after: decision.id }, on: "title", text: "" }; v.slow = true; v.acting = new Set([decision.id]); },
+  "editing a title": (v) => { v.place.task = long.id; v.edit = { id: long.id, on: "title", text: "" }; v.field.set_value(long.title); v.notes.set_value("Its first line shows here\nand this one doesn't"); },
   "finishing, slowly": (v) => { v.slow = true; v.acting = new Set([long.id]); },
   "a line to drop on": (v) => dragging(v, (rows) => ({ mode: "line", space: "auth", parent: first.id, before: null, depth: 1, after: rows.findIndex((r) => r.id === decision.id) - 1 })),
   "a task to drop into": (v) => dragging(v, (rows) => ({ mode: "into", space: "auth", parent: decision.id, before: null, row: rows.findIndex((r) => r.id === decision.id) })),
@@ -112,4 +154,45 @@ export const states = {
   "its row is gone": (v) => atPlan(v, { scope: "space", open: withTask[1].tasks.at(-1).id }),
   "its plan is on its way": (v) => { atPlan(v, { scope: "space", open: fromPlan.id }); v.plans.clear(); },
   "nothing to read": (v) => { v.place.open = long.id; },
+  "questions": (v) => withAsks(v),
+  "questions, one of them in the pane": (v) => { withAsks(v); v.pair = "here"; },
+  "answering in the panel": (v) => withAsks(v, { open: question.id }),
+  "a text with links": linked,
+  "options with pictures": (v) => withAsks(v, { open: drawnOptions.id, task: drawnOptions.id }),
+  "a long title, far down": (v) => { v.spaces = book.map((s) => (s.id === "auth" ? { ...s, tasks: [nested] } : s)); Object.assign(v.place, { open: deep.id, task: deep.id }); },
+  "the same in all spaces": (v) => { states["a long title, far down"](v); v.place.scope = "all"; },
+  "a question's menu": (v) => { withAsks(v); v.actions(question.id); },
+};
+
+// The same for the pane beside an agent.
+const reads = (id, more) => (v) => { withAsks(v); v.wanted = id; more?.(v); };
+export const pane = {
+  "pane: loading": (v) => { v.spaces = null; },
+  "pane: nothing selected": reads(null),
+  "pane: a question": reads(question.id),
+  "pane: an option chosen": reads(question.id, () => { live.shared["herdbook.unsent"] = { [question.id]: { choice: "Until they sign out", text: "But show it in the settings" } }; }),
+  "pane: went on without an answer": reads(went.id),
+  "pane: another option than that": reads(went.id, () => { live.shared["herdbook.unsent"] = { [went.id]: { choice: "Argon2" } }; }),
+  "pane: in your own words": reads(open.id),
+  "pane: sending": reads(question.id, (v) => v.acting.add(question.id)),
+  "pane: answered": reads(answered.id),
+  "pane: nobody there": reads(answered.id, (v) => changed(v, answered, { told: "missed" })),
+  "pane: closed without an answer": reads(question.id, (v) => changed(v, question, { status: "done", finished: now })),
+  "pane: an error": reads(question.id, (v) => { v.note = { text: "“How long…” has an answer already", bad: true }; }),
+  "pane: options with pictures": reads(drawnOptions.id),
+  "pane: a text with links": (v) => { linked(v); v.wanted = reading.id; },
+  "pane: finishing, slowly": reads(long.id, (v) => { v.slow = true; v.acting.add(long.id); }),
+  "pane: a task": reads(decision.id),
+  "pane: a task without a text": reads(long.id),
+  "pane: a row of the plan": (v) => { atPlan(v); v.wanted = planId("tide", "S1.2"); },
+  "pane: the plan is on its way": (v) => { atPlan(v); v.wanted = planId("tide", "S1.2"); v.plans.clear(); },
+};
+
+// What the large view is given, and what it shows then.
+const all = drawnOptions.ask.options.flatMap((o, option) => (o.picture ? [{ file: o.picture, label: o.title, width: 800, height: 288, option }] : []));
+const given = { list: "herdbook", folder: "memory/herdbook", id: drawnOptions.id, title: drawnOptions.title, all, open: true, size: { width: 1400, height: 700 } };
+export const look = {
+  "look: side by side": (v) => Object.assign(v, given, { at: null, options: all }),
+  "look: one is chosen": (v) => { look["look: side by side"](v); live.shared["herdbook.unsent"] = { [drawnOptions.id]: { choice: "A button in the row" } }; },
+  "look: one of them": (v) => Object.assign(v, given, { at: 1, options: all }),
 };

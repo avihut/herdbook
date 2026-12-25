@@ -1,0 +1,112 @@
+// The pane beside an agent: one task, or one row of the plan, with everything
+// there is to read and to decide. It shows what is selected in the list, and
+// what belongs to the list it passes on. Everything else it does as the list
+// does: panel.js is a copy of that mod's main.js, made by scripts/panel.sh.
+import { div } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { focused, run, shared, theme } from "herdr";
+import Herdbook, { NAME, READER } from "./panel.js";
+import { planKey } from "./lib.js";
+
+const WIDTH = 440;
+const PASSED_ON = ["up", "down", "j", "k", "n", "o", "[", "]"]; // keys that are about the list
+
+export default class Reader extends Herdbook {
+  init(props, cx) {
+    super.init(props, cx);
+    this.synced = ""; // telling which spaces there are is up to the list
+    this.stale = true;
+  }
+
+  tick(cx) {
+    if (this.stale && !this.error) this.read(cx);
+    // Other tabs have a list of their own.
+    const { tab, id } = shared(`${NAME}.open`) ?? {};
+    if (id && tab === this.tab()) this.wanted = id;
+    const { place } = this;
+    const plan = planKey(this.wanted);
+    const space = plan?.top ?? this.get(this.wanted)?.space;
+    if (space && this.spaces?.some((s) => s.id === space)) {
+      Object.assign(place, { space, scope: plan ? "plan" : "space" });
+      this.checkPlans(cx);
+    }
+    place.open = this.spaces && this.wanted && this.there(this.wanted) ? this.wanted : null;
+    this.fill();
+    this.previewed(cx);
+    this.share(cx, "writing", Boolean(this.writing)); // nothing may take its place then
+  }
+
+  // ---- what the list does
+
+  ask(what, id) { run(`${NAME}.${what} ${id}`); }
+  go(_cx, { task }) { this.ask("go", task); }
+  adopt(_cx, id) { this.ask("adopt", id); }
+  toPlan(_cx, task) { this.ask("plan", task.id); }
+  nextAsk() { this.ask("key", "n"); }
+  enter(_cx, id) { this.ask("go", id); }
+  beside() { return false; }
+
+  // Not `close`: Herdr calls that when the pane is gone.
+  leave(cx) {
+    const pane = this.pane(READER);
+    if (pane) run("pane.close", { pane });
+    run(`${NAME}.focus`);
+    cx.notify();
+  }
+
+  commands(cx) {
+    const id = this.asking();
+    const { open } = this.place;
+    const task = open && !planKey(open) ? open : null;
+    return {
+      ...Object.fromEntries(PASSED_ON.map((k) => [k, () => this.ask("key", k)])),
+      ...(id ? { ...Object.fromEntries([...Array(9).keys()].map((i) => [String(i + 1), () => this.choose(cx, id, i)])), "cmd-enter": () => this.send(cx, id) } : {}),
+      ...(task ? { c: () => this.look(task) } : {}),
+      ...(task && !id ? { space: () => this.finish(cx, task), s: () => this.startStop(cx, task) } : {}),
+      "cmd-z": () => this.step(cx, "undo"), "cmd-shift-z": () => this.step(cx, "redo"),
+      escape: () => this.leave(cx),
+    };
+  }
+
+  // ---- drawing
+
+  // No way back to the list: it is right there.
+  path(id) {
+    const [[name], ...more] = super.path(id);
+    return [[name, (cx) => this.leave(cx)], ...more];
+  }
+
+  head(t) {
+    const { open } = this.place;
+    const close = this.iconButton("close", "close", "Close", t, (cx) => this.leave(cx));
+    return div().relative().flex_none().child(open ? this.heading(open, t, close) : h_flex().h(42).pr(8).justify_end().items_center().border_b(1).border_color(t.border).child(close))
+      .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t.accent)); // as the row in the list
+  }
+
+  body(t) {
+    if (this.error && !this.spaces) return this.failed(t);
+    if (this.place.open) return this.reading(t);
+    const plan = planKey(this.wanted);
+    const coming = !this.spaces || (plan && !this.plans.get(plan.top)?.groups);
+    if (coming || (this.wanted && this.busy)) return this.loading(t);
+    return this.message(t, "Nothing to read here", ["Select a task in the list."]);
+  }
+
+  loading(t) {
+    return v_flex().id("loading").flex_1().px(16).py(16).gap(12).accessibility_label("Loading the task").children([[250, 13], [130, 9], [330, 10], [300, 10], [210, 10]].map(([w, h]) => this.bar(w, t, h)));
+  }
+
+  sized({ width }) {
+    this.width = width;
+    this.fit(READER, "Task", width, WIDTH);
+  }
+
+  render(cx) {
+    this.tick(cx);
+    const t = theme();
+    return v_flex().id(READER).on_size_change((size, cx) => { this.sized(size); cx.notify(); }).size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.list)
+      .on_key_down((e, cx) => this.key(e, cx)).on_mouse_down("left", () => this.list.focus())
+      .child(this.head(t)).child(v_flex().id("body").flex_1().min_h(0).child(this.body(t)))
+      .when(Boolean(this.note?.bad), (el) => el.child(this.foot(t)));
+  }
+}

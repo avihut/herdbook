@@ -1,0 +1,54 @@
+// `herdbook focus`: an agent points at a task, and you see it beside its
+// terminal. This sees to it that a list is there, and closes itself. The list
+// does the rest, see `pointed` in its main.js.
+import { View, div } from "gpui-kit";
+import { appHome, closeOverlay, focused, panes, props, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
+import { DIR } from "./config.js";
+import { inLayout } from "./place.js";
+
+const NAME = "herdbook"; // a development copy has another one
+
+export default class Focus extends View {
+  init(_props, cx) {
+    const overlay = props()?.overlay;
+    if (!overlay) return; // herdr-app check
+    cx.spawn(async () => {
+      const file = `${DIR ?? `${appHome()}/memory`}/herdbook/focus.json`;
+      let text, wish, answer;
+      try {
+        text = await readTextFile(file);
+        wish = JSON.parse(text);
+        answer = wish.answer ? null : place(wish);
+      } finally {
+        closeOverlay(overlay); // before the agent hears anything: the next one to ask would close this, and see nothing
+      }
+      if (answer) await writeTextFile(file, JSON.stringify({ ...wish, answer }), text);
+    });
+  }
+  render() { return div(); }
+}
+
+// Returns what the agent has to know, or nothing if the list will say it. All of
+// it happens at once, so no key that you press can end up in the new pane.
+function place(wish) {
+  const all = panes();
+  const from = all.find((p) => p.terminal === wish.terminal);
+  if (!from) return "nowhere";
+  const { tab } = from;
+  const side = inLayout(NAME);
+  const list = all.find((p) => p.tab === tab && p.mod === NAME);
+  const full = all.find((p) => p.tab === tab && p.zoomed);
+  if (!side && full && full !== list) return "zoomed";
+
+  const here = focused();
+  const others = Object.entries(shared(`${NAME}.wish`) ?? {}).filter(([id]) => all.some((p) => p.tab === id));
+  setShared(`${NAME}.wish`, { ...Object.fromEntries(others), [tab]: { ...wish, alone: !side && !list } });
+  if (side) {
+    if (here?.tab === tab && !side.shown) side.show();
+  } else if (!list) {
+    setShared(`${NAME}.fit`, { ...shared(`${NAME}.fit`), [tab]: from.pane });
+    run("pane.split", { direction: "right", pane: from.pane, mod: NAME });
+    if (here) run("pane.focus", here.pane ? { pane: here.pane } : { terminal: here.terminal });
+  }
+  return here?.tab === tab ? null : "tab";
+}

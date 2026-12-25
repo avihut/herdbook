@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, closedSpaces, firstLine, find, guess, herdrSpaces, inView, keyMove, landing, left, moveArgs, nearest, nestDraft, ago, past, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, rowsOf, travel, visit, waitsFor, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, ago, answerArgs, answerLabel, answerOf, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, travel, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -255,4 +255,110 @@ test("where a plan may be: folders on this computer, the top space's first", () 
   assert.deepEqual(planFolders(project(book(), "auth", ["h1", "h2", "h3"]), live), ["/a", "/b"]);
   assert.deepEqual(planFolders(project(book(), "other"), live), []);
   assert.deepEqual(planFolders(project(book(), "auth"), []), []);
+});
+
+// ---- decisions
+
+const asked = (id, more = {}) => ({
+  id, title: id, body: null, status: "todo", kids: [], assumed: null, answer: null,
+  ask: { num: 1, by: "auth/builder", from: { id: "t7", space: "s2" }, options: [{ title: "A", text: null }, { title: "B", text: null }], recommended: 1 }, ...more,
+});
+
+test("what an answer would be", () => {
+  const open = asked("q");
+  assert.equal(answerOf(open, {}), null, "a recommendation is not a choice");
+  assert.equal(answerOf(open, { choice: "C", text: " \n" }), null, "an option that is gone");
+  assert.deepEqual(answerOf(open, { choice: "B", text: " x " }), { option: 1, text: "x" });
+  assert.deepEqual(answerArgs("q", { option: 1, text: "x" }), ["answer", "q", "--option", "2", "--", "x"]);
+  assert.deepEqual(answerArgs("q", { option: null, text: "-x" }), ["answer", "q", "--", "-x"]);
+  assert.equal(answerLabel(open, answerOf(open, { choice: "A" })), "Send answer");
+
+  const went = asked("q", { assumed: 0 });
+  assert.equal(answerLabel(went, answerOf(went, {})), "Keep “A”");
+  assert.equal(answerLabel(went, answerOf(went, { choice: "A", text: "x" })), "Keep “A”");
+  assert.equal(answerLabel(went, answerOf(went, { choice: "B" })), "Change to “B”");
+  // Words alone are an answer of their own, and not a note to what it went on with.
+  assert.deepEqual(answerOf(went, { text: "Neither" }), { option: null, text: "Neither" });
+  assert.equal(answerLabel(went, answerOf(went, { text: "Neither" })), "Send answer");
+});
+
+test("what the list says about a question", () => {
+  assert.equal(gist(asked("q")), "builder asks, 2 options");
+  assert.equal(gist(asked("q", { ask: { ...asked("q").ask, options: [] } })), "builder asks");
+  assert.equal(gist(asked("q", { assumed: 1 })), "builder went with “B”");
+  assert.equal(gist(asked("q", { status: "done", answer: { option: 0, choice: "A", text: "x" } })), "→ A");
+  assert.equal(gist(asked("q", { status: "done", answer: { option: null, choice: null, text: "\n# Both\nof them" } })), "→ Both");
+  assert.equal(gist(asked("q", { status: "done", body: "It was closed" })), "It was closed");
+});
+
+test("where an answer is", () => {
+  const at = (told, more = { status: "done", answer: { option: 0 } }) => whereabouts(asked("q", { ...more, told }), true);
+  assert.deepEqual(["soon", "later", "told", "missed", undefined].map((told) => at(told)), ["Going to builder in a moment", "Waiting until builder can hear it", "builder knows", "builder isn't there any more, and wasn't told", ""]);
+  assert.equal(at(undefined, {}), "Goes back to builder");
+  assert.equal(at("soon", {}), "builder will hear that it is open again");
+  assert.equal(whereabouts(asked("q"), false), "builder isn't running any more");
+  for (const more of [{}, { status: "done", answer: { option: 0 }, told: "missed" }]) assert.equal(whereabouts(asked("q", { ask: { ...asked("q").ask, from: null }, ...more }), false), "builder will look for the answer itself");
+  assert.equal(at("told", { status: "done" }), "builder knows", "closed without an answer");
+  assert.equal(whereabouts(asked("q", { status: "done", ask: { ...asked("q").ask, from: null } }), false), "");
+});
+
+test("the next question", () => {
+  const spaces = [{ tasks: [asked("went", { assumed: 0 }), asked("one"), { ...asked("plain"), ask: null, kids: [asked("two")] }] }, { tasks: [asked("done", { status: "done" }), asked("three")] }];
+  const order = [];
+  for (let at = null, i = 0; i < 5; i++) order.push((at = nextAsk(spaces, at).id));
+  assert.deepEqual(order, ["one", "two", "three", "went", "one"]);
+  assert.equal(nextAsk(spaces, null).waiting, 3);
+  assert.deepEqual(nextAsk([], "x"), { id: null, waiting: 0 });
+});
+
+// tide: a(b, high?(d)), low?, e   auth: old?, new?, went on with
+const asking = () => {
+  const q = (id, importance, created, more = {}) => asked(id, { importance, created, title: `Task ${id}`, ...more });
+  return [
+    { id: "tide", name: "tide", parent: null, herdr: "h1", tasks: [task("a", [task("b"), q("high", "high", 9, { kids: [task("d")] })]), q("low", "low", 1), task("e")] },
+    { id: "auth", name: "auth", parent: "tide", herdr: "h2", tasks: [q("new", "normal", 8), q("old", "normal", 2), q("went", "high", 1, { assumed: 0 })] },
+  ];
+};
+
+test("a text and its pictures", () => {
+  const name = (n) => `${String(n).repeat(16)}-800x200.png`;
+  const at = (n, label = "") => ({ file: name(n), label, width: 800, height: 200 });
+  const drawn = (text) => pieces(text).map((p) => (p.file ? `<${p.file[0]}${p.label}>` : p));
+  assert.deepEqual(pieces(`![One](${name(1)})`), [at(1, "One")]);
+  assert.deepEqual(pictureOf(name(1), " One "), at(1, "One"));
+  assert.deepEqual(drawn(`Before:\n![a](${name(1)})\nAfter:\n\n![](${name(2)}) ![c [d]](${name(3)})\n\nEnd\n`), ["Before:", "<1a>", "After:", "<2>", "<3c [d]>", "End"]);
+  // Inside a list or a table it waits for the end of it.
+  assert.deepEqual(drawn(`- Now ![it](${name(1)})\n- Then\n\nMore`), ["- Now it\n- Then", "<1it>", "More"]);
+  // A name that isn't a copy's is text, and so is code.
+  const text = "See ![x](https://x.y/a.png), ![y](../1111111111111111-8x8.png)\n\n```\n\n![z](" + name(1) + ")\n```";
+  assert.deepEqual(drawn(text), [text]);
+  for (const no of ["x.png", `a/${name(1)}`, `${name(1)}?`, "1111111111111111-8x8.svg", null]) assert.equal(pictureOf(no), null);
+  assert.deepEqual(pieces(null), []);
+  assert.deepEqual(fitted(at(1), 400, 420), { w: 400, h: 100 });
+  assert.deepEqual(fitted(at(1), 2000, 420), { w: 800, h: 200 });
+  assert.deepEqual(fitted({ width: 1000, height: 2000 }, 400, 420), { w: 210, h: 420 });
+  assert.equal(firstLine(`![](${name(1)})\nText`), "Text");
+  assert.equal(firstLine(`![Before](${name(1)})`), "Before");
+  assert.equal(gist({ body: `![](${name(1)})` }), "Picture");
+});
+
+test("text that can be read on a color", () => {
+  assert.equal(readable("#3766a8", "#000", "#ffffff"), "#ffffff");
+  assert.equal(readable("#e9a23bff", "#fff", "#000000"), "#000000");
+  assert.equal(fade("#abc", "26"), "#aabbcc26");
+});
+
+test("texts with links are drawn word by word", () => {
+  assert.equal(firstLine("\n- See [the **page**](https://x.y) and [1]\nMore"), "See the page and [1]");
+  const flat = (text) => prose(text).map((p) => (typeof p === "string" ? p : p.map((l) => `${l.mark ?? ""}${l.depth}:${l.atoms.map((a) => a.runs.map((r) => (r.url ? `<${r.text}>` : r.as ? `${r.as}(${r.text})` : r.text)).join("+") + (a.space ? " " : "")).join("|")}`)));
+  assert.deepEqual(flat("See [it](https://x.y), **all** of `a b`."), [["0:See |<it>+, |bold(all) |of |code(a b)+."]]);
+  assert.deepEqual(flat("- a\n  - <https://x.y/(z)>.\n2. b\n   https://x.y/c, d"), [["•0:a", "•1:<https://x.y/(z)>+.", "2.0:b |<https://x.y/c>+, |d"]]);
+  assert.deepEqual(flat("# A\n[b](https://x.y)\n\nc"), ["# A", ["0:<b>"], "c"]);
+  // Long words may be cut. A short link is in one piece.
+  assert.deepEqual(flat(`[a link of four words](https://x.y) ${"w".repeat(40)} https://x.y/${"z".repeat(20)}/a-page`), [[`0:<a link of four words> |${"w".repeat(36)}|wwww |<https://x.y/${"z".repeat(20)}/a->|<page>`]]);
+  // Nothing that would come out different, and nothing that isn't a link.
+  for (const s of ["No links", "```\nhttps://x.y\n\nhttps://x.y\n```", "`https://x.y`", "> https://x.y", "| https://x.y |", "[a][1] https://x.y\n\n[1]: https://x.y", "- https://x.y\n\n  more", "    https://x.y", "**https://x.y**", "שלום https://x.y", "[a](file:///b) https://x.y", "a  \nhttps://x.y", "&amp; https://x.y"]) assert.deepEqual(prose(s), [s], s);
+  assert.deepEqual(linksIn("[a](https://x.y) https://x.y http://z.w/!"), ["https://x.y", "http://z.w/"]);
+  assert.deepEqual(["https://x.y/", "https://x.y/z/", "http://x.y"].map(address), ["x.y", "x.y/z/", "http://x.y"]);
+  assert.equal(cut("abc def", 4), "abc…");
 });

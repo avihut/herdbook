@@ -24,6 +24,9 @@ try {
   writeFileSync(join(temp, "jsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2023", lib: ["ES2023"], module: "ES2022", moduleResolution: "bundler", checkJs: true, strict: false, skipLibCheck: true, noEmit: true } }));
   for (const mod of readdirSync(mods)) {
     cpSync(join(mods, mod), join(temp, mod), { recursive: true });
+    if (mod === "herdbook-read") for (const [from, to] of [["main.js", "panel.js"], ["lib.js", "lib.js"], ["config.js", "config.js"]]) cpSync(join(mods, "herdbook", from), join(temp, mod, to)); // as scripts/panel.sh does
+    if (mod === "herdbook-look") cpSync(join(mods, "herdbook/lib.js"), join(temp, mod, "lib.js"));
+    if (mod === "herdbook-focus") for (const file of ["herdbook/config.js", "herdbook-toggle/place.js"]) cpSync(join(mods, file), join(temp, mod, file.split("/")[1]));
     const main = join(temp, mod, "main.js");
     const source = readFileSync(main, "utf8").replace(/^  (\w+)\((.*)\) \{$/gm, (line, name, args) =>
       `  ${name}(${args.replace(/\bcx\b/, typed("cx", "Context")).replace(/^e\b/, EVENTS[name] ? typed("e", EVENTS[name]) : "e")}) {`);

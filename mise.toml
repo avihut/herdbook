@@ -86,10 +86,11 @@ depends = ["install"]
 run = 'scripts/panel.sh herdbook "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/herdbook"'
 
 [tasks."panel:dev"]
-description = "Put a development build of the panel in the Herdr app, in a window and with a list of its own"
+description = "Put a development build of the panel in the Herdr app, in a pane and with a list of its own"
 depends = ["build"]
-run = 'scripts/panel.sh herdbook-dev "$PWD/target/debug/herdbook" "$PWD/.cache/memory"'
+# Inside the app's folder, or it could draw no pictures.
+run = 'scripts/panel.sh herdbook-dev "$PWD/target/debug/herdbook" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/memory/herdbook-dev"'
 
 [tasks."panel:remove"]
 description = "Take the panel out of the Herdr app. Your tasks stay"
-run = 'cd "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods" && rm -rf herdbook herdbook-toggle herdbook-dev'
+run = 'cd "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods" && rm -rf herdbook herdbook-read herdbook-look herdbook-focus herdbook-toggle herdbook-dev herdbook-dev-read herdbook-dev-look herdbook-dev-focus herdbook-dev-toggle ../memory/herdbook-dev'

@@ -1,6 +1,6 @@
 // Stands in for gpui-kit and gpui-base: elements remember what they were given.
 class Element {
-  constructor(id) { this.id_ = id; this.kids = []; this.on = {}; this.text = ""; }
+  constructor(id) { this.id_ = id; this.kids = []; this.on = {}; this.text = ""; this.card = null; }
   id(id) { this.id_ = id; return this; }
   when(yes, f) { return yes ? f(this) : this; }
   child(c) { return this.children([c]); }
@@ -12,6 +12,8 @@ class Element {
     return this;
   }
   hover(f) { f(element()); return this; }
+  trigger(el) { return this.child(el); }
+  content(el) { this.card = el; return this; }
 }
 const proxy = { get(target, name, self) {
   if (name in target || typeof name === "symbol") return target[name];
@@ -22,9 +24,13 @@ export const element = (id) => new Proxy(new Element(id), proxy);
 export class View {}
 export const div = () => element();
 export const svg = () => element();
+export const image = (path) => { const el = element(); el.path = path; return el; };
 export const v_flex = () => element();
 export const h_flex = () => element();
 export const Button = { new: (id) => element(id) };
+export const HoverCard = { new: (id) => element(id) };
+// Its content is drawn above everything else, and only while there is any.
+export const Popup = { new(id, trigger) { const el = element(id).child(trigger); el.content = (menu) => el.child(menu); return el; } };
 export const TextView = { markdown: (id) => element(id) };
 export const ScrollHandle = { new: () => ({ scroll_to_item() {}, offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 368, height: 600 }) }) };
 

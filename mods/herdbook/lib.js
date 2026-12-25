@@ -93,6 +93,64 @@ export function progress(task) {
   return { all, finished };
 }
 
+// ---- decisions
+
+// A question nobody has answered, and that isn't closed either.
+export const isAsked = (task) => Boolean(task?.ask) && !task.answer && !done(task);
+// The option its asker went on with, while you can still change it.
+export const assumed = (task) => (isAsked(task) && task.assumed !== null ? task.ask.options[task.assumed] : null);
+
+// Goes through what waits on you, and after that through what was assumed.
+export function nextAsk(spaces, from) {
+  const [waiting, went] = [[], []];
+  for (const s of spaces) each(s.tasks, (t) => { if (isAsked(t)) (assumed(t) ? went : waiting).push(t.id); });
+  const all = [...waiting, ...went];
+  return { id: all[(all.indexOf(from) + 1) % all.length] ?? null, waiting: waiting.length };
+}
+
+// What would be sent now: an option, a text or both. null: nothing yet.
+export function answerOf(task, { choice = null, text = "" } = {}) {
+  const note = text.trim();
+  const picked = task.ask.options.findIndex((o) => o.title === choice);
+  const option = picked >= 0 ? picked : note ? null : task.assumed;
+  return option === null && !note ? null : { option, text: note };
+}
+
+export const answerArgs = (id, { option, text }) => ["answer", id, ...(option === null ? [] : ["--option", String(option + 1)]), ...(text ? ["--", text] : [])];
+
+// What the button says.
+export function answerLabel(task, answer) {
+  const went = assumed(task);
+  if (!went || !answer || answer.option === null) return "Send answer";
+  return answer.option === task.assumed ? `Keep “${went.title}”` : `Change to “${task.ask.options[answer.option].title}”`;
+}
+
+// The second line of a task in the list.
+export function gist(task) {
+  const { ask, answer } = task;
+  if (answer) return `→ ${answer.choice ?? firstLine(answer.text)}`;
+  if (!isAsked(task)) return firstLine(task.body) || (pieces(task.body).length ? "Picture" : "");
+  const went = assumed(task);
+  const n = ask.options.length;
+  return went ? `${short(ask.by)} went with “${went.title}”` : `${short(ask.by)} ${ask.by === "you" ? "ask" : "asks"}${n ? `, ${n} option${n > 1 ? "s" : ""}` : ""}`;
+}
+
+// Where an answer is now. `running`: whether the asker still is.
+export function whereabouts(task, running) {
+  const { by, from } = task.ask;
+  const who = short(by);
+  if (by === "you") return "";
+  if (!from) return done(task) && !task.answer ? "" : `${who} will look for the answer itself`;
+  if (isAsked(task)) {
+    if (task.told === "soon" || task.told === "later") return `${who} will hear that it is open again`;
+    return running ? `Goes back to ${who}` : `${who} isn't running any more`;
+  }
+  return {
+    soon: `Going to ${who} in a moment`, later: `Waiting until ${who} can hear it`,
+    missed: `${who} isn't there any more, and wasn't told`, told: `${who} knows`,
+  }[task.told] ?? "";
+}
+
 // How many tasks are left to do.
 export function left(spaces) {
   let n = 0;
@@ -389,7 +447,7 @@ export const guess = (row, room) => {
   const it = row.task ?? row.item;
   if (!it || isHead(row)) return 38;
   const lines = Math.max(1, Math.ceil((it.title.length * 6.7) / Math.max(60, room)));
-  const second = row.task ? it.body || it.plan : it.id || it.gist || it.labels.length || it.needs.length;
+  const second = row.task ? it.body || it.plan || it.ask : it.id || it.gist || it.labels.length || it.needs.length;
   return 14 + lines * 18 + (second ? 17 : 0);
 };
 
@@ -413,6 +471,17 @@ export function travel(trail, from, to, exists) {
   return null;
 }
 
+// ---- colors
+
+// "#rrggbb", also from "#rgb" or a color with an alpha.
+const solid = (hex) => (hex.length < 7 ? hex.replace(/[^#]/g, "$&$&") : hex).slice(0, 7);
+export const fade = (color, alpha) => solid(color) + alpha;
+const light = (hex) => [1, 3, 5].map((i) => parseInt(solid(hex).slice(i, i + 2), 16) / 255)
+  .reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4), 0);
+const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+// The one of these colors that reads best on `back`.
+export const readable = (back, ...colors) => colors.reduce((best, c) => (contrast(back, c) > contrast(back, best) ? c : best));
+
 // ---- words
 
 export function ago(at, now) {
@@ -425,18 +494,174 @@ export function ago(at, now) {
 }
 
 // "Finish “X”" happened: "Finished “X”".
-const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted" };
-export const past = (label) => label.replace(/^\w+/, (w) => PAST[w] ?? w);
+const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept" };
+export const past = (label) => label.replace(/^Change the/, "Changed the").replace(/^\w+/, (w) => PAST[w] ?? w);
 
 // "auth/builder" is the builder in the space auth.
-export const initial = (who) => ([...(who === "you" ? "Y" : who.split("/").pop())][0] ?? "?").toUpperCase();
+export const short = (who) => (who === "you" ? "You" : who.split("/").pop());
+export const initial = (who) => ([...short(who)][0] ?? "?").toUpperCase();
+
+// ---- pictures
+
+// Only a copy that the command made and named is ever drawn: see pictures.rs.
+const KEPT = "[0-9a-f]{16}-(\\d{1,5})x(\\d{1,5})\\.(?:png|jpg)";
+const CAPTION = "((?:(?!\\]\\().)*)";
+const shown = new RegExp(`!\\[${CAPTION}\\]\\((${KEPT})\\)`, "g");
+const named = new RegExp(`^${KEPT}$`);
+const captions = new RegExp(`!\\[${CAPTION}\\]\\([^)]*\\)`, "g");
+
+export function pictureOf(file, label = "") {
+  const size = named.exec(file ?? "");
+  return size && { file, label: label.trim(), width: Number(size[1]), height: Number(size[2]) };
+}
+
+// A text in the order it is drawn: pieces of Markdown, and pictures. One with a
+// line of its own comes right there. Any other comes after its paragraph, list
+// or table, with its caption left in its place.
+export function pieces(body) {
+  const out = [];
+  let text = [];
+  let waiting = [];
+  let fence = null;
+  const flush = () => {
+    if (text.some((l) => l.trim())) out.push(text.join("\n").replace(/^\n+|\s+$/g, ""));
+    out.push(...waiting);
+    text = [];
+    waiting = [];
+  };
+  for (const line of (body ?? "").split("\n")) {
+    const mark = /^\s*(```|~~~)/.exec(line)?.[1];
+    if (mark && (!fence || fence === mark)) fence = fence ? null : mark;
+    const here = fence || mark ? [] : [...line.matchAll(shown)].map(([, label, file]) => pictureOf(file, label));
+    const rest = here.length ? line.replace(shown, "$1") : line;
+    const alone = here.length && !line.replace(shown, "").trim();
+    if (alone || (!fence && !line.trim() && waiting.length)) flush();
+    if (alone) out.push(...here);
+    else {
+      text.push(rest);
+      waiting.push(...here);
+    }
+  }
+  flush();
+  return out;
+}
+
+// The size it is drawn in: as large as it is, if there is room.
+export function fitted({ width, height }, room, most) {
+  const k = Math.min(1, room / width, most / height);
+  return { w: Math.max(1, Math.round(width * k)), h: Math.max(1, Math.round(height * k)) };
+}
 
 // The first line of a text, without its Markdown marks.
 export const firstLine = (body) =>
-  (body ?? "").split("\n").map((l) => l.replace(/^[\s#>*+-]+|[*_`]+/g, "").trim()).find(Boolean) ?? "";
+  (body ?? "").split("\n").map((l) => l.replace(captions, "$1").replace(/\[([^\[\]]+)\]\([^\s()]+\)/g, "$1").replace(/^[\s#>*+-]+|[*_`]+/g, "").trim()).find(Boolean) ?? "";
 
 // Takes every image apart into "!" and a link, since showing one may fetch it.
 // Only the two characters that start one matter, not where it leads: whoever
 // reads the address may disagree with the app about it. The space keeps code
 // such as `vec! [1, 2]` right.
 export const withoutImages = (body) => body.replace(/!(?=\[)/g, "! ");
+
+// ---- links
+
+const PART = "[^\\s()<>\"`|\\]\\\\]*";
+const WEB = `https?:\\/\\/${PART}(?:\\(${PART}\\)${PART})*`;
+// Code, a link in each of its three forms, bold and italic.
+const inline = new RegExp(["`([^`]+)`", `\\[([^\\[\\]]+)\\]\\((${WEB})\\)`, `<(${WEB})>`, `(${WEB})`, "\\*\\*([^*]+)\\*\\*", "(?<!\\w)\\*([^*\\s](?:[^*]*[^*\\s])?)\\*(?!\\w)"].join("|"), "g");
+// Markdown that isn't read here, and scripts that run from right to left.
+const odd = /[`[\]<*|\\]|__|(?:^|\W)_\w|&#?\w+;|~~|https?:|[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+const item = /^( *)([-*+]|\d{1,3}[.)]) +(?=\S)/;
+const LONG = 36; // letters that are kept on one line
+
+function runs(text) {
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(inline)) {
+    out.push({ text: text.slice(at, m.index) });
+    at = m.index + m[0].length;
+    const [, code, label, to, angled, bare, bold, italic] = m;
+    const url = to ?? angled ?? bare?.replace(/[.,;:!?'*_]+$/, "");
+    if (bare) at -= bare.length - url.length;
+    if (url) out.push({ text: label?.replace(/[`*]/g, "") ?? url, url });
+    else out.push(code ? { text: code, as: "code" } : { text: bold ?? italic, as: bold ? "bold" : "italic" });
+  }
+  out.push({ text: text.slice(at) });
+  return out.some((r) => !r.url && r.as !== "code" && odd.test(r.text)) ? null : out;
+}
+
+// Long words and addresses, cut where it disturbs least.
+function slices(word) {
+  if (word.length <= LONG) return word ? [word] : [];
+  const out = [""];
+  for (const part of word.match(/[^/?&=_-]*[/?&=_-]*/g).flatMap((p) => p.match(new RegExp(`.{1,${LONG}}`, "gu")) ?? [])) {
+    if (out.at(-1).length + part.length > LONG) out.push("");
+    out[out.length - 1] += part;
+  }
+  return out.filter(Boolean);
+}
+
+// Cuts them where a line may end. What stays together is a list of runs.
+function atoms(runs) {
+  const out = [{ runs: [], space: false }];
+  for (const run of runs) {
+    let parts = run.text.replace(/\s+/g, " ").split(" ");
+    // So that a short link is one thing to point at.
+    if (run.url || run.as === "code") parts = parts.filter(Boolean).reduce((all, w) => (all.length && all.at(-1).length + w.length < LONG ? [...all.slice(0, -1), `${all.at(-1)} ${w}`] : [...all, w]), []);
+    parts.forEach((part, i) => {
+      if (i) { out.at(-1).space = true; out.push({ runs: [], space: false }); }
+      slices(part).forEach((text, j) => {
+        if (j) out.push({ runs: [], space: false });
+        out.at(-1).runs.push({ ...run, text });
+      });
+    });
+  }
+  return out.filter((a) => a.runs.length);
+}
+
+// A paragraph or a list with a link in it. Null for anything else.
+function linked(block) {
+  if (!/https?:/.test(block) || block.length > 2000 || /^ {4}|\t| {2,}\n/.test(block)) return null;
+  const out = [];
+  for (const line of block.split("\n")) {
+    const m = item.exec(line);
+    if (!m && /^\s*(?:[#>|]|={2,}\s*$|-{2,}\s*$)/.test(line)) return null;
+    if (m || !out.length) out.push({ depth: m ? m[1].length >> 1 : 0, mark: m ? (/\d/.test(m[2]) ? m[2] : "•") : null, text: line.slice(m?.[0].length ?? 0) });
+    else out.at(-1).text += ` ${line.trim()}`;
+  }
+  const read = out.map(({ text, ...line }) => ({ ...line, runs: runs(text) }));
+  if (read.some((l) => !l.runs) || !read.some((l) => l.runs.some((r) => r.url))) return null;
+  return read.map(({ runs, ...line }) => ({ ...line, atoms: atoms(runs) }));
+}
+
+// The app can't tell that the pointer is on a link inside a text. So what has
+// links in it is taken apart here, to be drawn word by word. The rest stays
+// Markdown, and so does everything that would come out different.
+export function prose(text) {
+  if (!/https?:/.test(text) || /^ {0,3}\[[^\]]+\]:/m.test(text)) return [text];
+  const blocks = [[]];
+  let fence = null;
+  for (const line of text.split("\n")) {
+    const mark = /^\s*(```|~~~)/.exec(line)?.[1];
+    const head = !fence && /^#{1,6} /.test(line);
+    if (head || (!fence && !line.trim())) blocks.push([]);
+    if (mark && (!fence || fence === mark)) fence = fence ? null : mark;
+    if (fence || line.trim()) blocks.at(-1).push(line);
+    if (head) blocks.push([]);
+  }
+  const out = [];
+  const all = blocks.filter((b) => b.length).map((b) => b.join("\n"));
+  all.forEach((block, i) => {
+    // What is indented after it belongs to it.
+    const lines = /^\s/.test(all[i + 1] ?? "") ? null : linked(block);
+    if (lines) out.push(lines);
+    else if (typeof out.at(-1) === "string") out.push(`${out.pop()}\n\n${block}`);
+    else out.push(block);
+  });
+  return out;
+}
+
+export const linksIn = (text) => [...new Set(prose(text).flatMap((part) => (typeof part === "string" ? [] : part.flatMap((l) => l.atoms.flatMap((a) => a.runs.flatMap((r) => r.url ?? []))))))];
+
+// An address as one reads it. That it isn't encrypted stays visible.
+export const address = (url) => url.replace(/^https:\/\//, "").replace(/^([^/]+)\/$/, "$1");
+export const cut = (text, most) => ([...text].length > most ? `${[...text].slice(0, most).join("").trimEnd()}…` : text);
