@@ -506,7 +506,7 @@ fn run(cli: Cli) -> Result<String> {
     }
     let mut store = Store::open(&dir.join("herdbook.db"))?;
     if matches!(cli.command, Cmd::Deliver) {
-        tell::deliver(&mut store)?;
+        tell::deliver(&mut store, &shelf)?;
         return Ok(String::new());
     }
     let now = tell::now()?;
@@ -662,7 +662,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             return Ok(out);
         }
         Cmd::Wait { id, timeout } => {
-            let Some((fate, text)) = tell::wait(store, &id, &at.by(), timeout)? else {
+            let Some((fate, text)) = tell::wait(store, shelf, &id, &at.by(), timeout)? else {
                 return Ok(out);
             };
             if cli.json {

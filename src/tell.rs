@@ -2,28 +2,29 @@
 //!
 //! What it was last told is kept in the database, beside the list and not in
 //! it, so undo can't change it. After every change the two are compared. What
-//! differs is sent once the change has stood for a while, by a program of its
-//! own: the panel may be closed by then, and the answer may not have come from
-//! there.
+//! differs is sent at once, by a program of its own: it can take a while to get
+//! through, and the panel may be closed by then.
 
 use crate::book::{Answer, Status, Task, Terminal};
 use crate::herdr;
 use crate::ops;
+use crate::pictures::Shelf;
 use crate::store::{Result, Store};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::fs::{File, TryLockError};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// How long a change has to stand before anybody hears of it: as long as the
-/// panel offers Undo.
-pub const WAIT: i64 = 6_000;
 /// While one program sends, others leave it alone for this long. `hc send` can
 /// take a minute, when there is an unfinished draft in the terminal.
 pub const LEASE: i64 = 180_000;
 /// Until what couldn't be sent is tried again.
-const RETRY: i64 = 10_000;
+const RETRY: i64 = 2_000;
+/// How long who asked gets to take the answer itself, if it waits for it. It
+/// looks far more often than that.
+pub const GRACE: i64 = 3_000;
 /// A courier gives up after this. The next one takes over what is left.
 const PATIENCE: i64 = 600_000;
 
@@ -166,10 +167,10 @@ pub fn now() -> Result<i64> {
 }
 
 /// Sends what is due, until nothing is left.
-pub fn deliver(store: &mut Store) -> Result<()> {
+pub fn deliver(store: &mut Store, shelf: &Shelf) -> Result<()> {
     let start = now()?;
     while now()? - start < PATIENCE {
-        if let Some(message) = store.claim(now()?)? {
+        if let Some(message) = store.claim(now()?, |id| waited(shelf, id))? {
             let sent = match &message.text {
                 Some(text) => send(&message, text),
                 None => Sent::Yes,
@@ -234,14 +235,47 @@ fn tagged(task: &str, text: &str) -> String {
     out + "</herdbook>"
 }
 
+/// Held by who asked for as long as it waits for the answer. It ends with the
+/// program, however that ends.
+struct Ear(PathBuf, #[allow(dead_code)] File);
+
+fn ear(shelf: &Shelf, id: &str) -> PathBuf {
+    shelf.folder().join(format!("wait-{id}.lock"))
+}
+
+impl Ear {
+    fn new(shelf: &Shelf, id: &str) -> Result<Self> {
+        std::fs::create_dir_all(shelf.folder())?;
+        let path = ear(shelf, id);
+        let file = File::create(&path)?;
+        file.lock_shared()?;
+        Ok(Self(path, file))
+    }
+}
+
+impl Drop for Ear {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn waited(shelf: &Shelf, id: &str) -> bool {
+    File::open(ear(shelf, id)).is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
 /// Waits until a question is answered or closed, and says how.
 pub fn wait(
     store: &mut Store,
+    shelf: &Shelf,
     id: &str,
     by: &str,
     timeout: Option<u64>,
 ) -> Result<Option<(Fate, String)>> {
     let start = now()?;
+    let book = store.book()?;
+    let asked = (book.get(id).and_then(|t| t.ask.as_ref())).is_some_and(|ask| ask.by == by);
+    // Then nothing is typed into its terminal as well.
+    let _ear = asked.then(|| Ear::new(shelf, id)).transpose()?;
     let mut seen = None;
     let mut due = None;
     loop {
@@ -261,13 +295,13 @@ pub fn wait(
         }) {
             return Ok(None);
         }
-        sleep(Duration::from_millis(250));
+        sleep(Duration::from_millis(100));
     }
 }
 
 pub enum Heard {
     Settled(Fate, String),
-    /// Nothing yet. If something is on its way, this is when to look again.
+    /// Nothing yet. If somebody is just saying it, this is when to look again.
     At(Option<i64>),
     Unknown,
 }

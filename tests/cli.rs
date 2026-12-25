@@ -679,11 +679,8 @@ fn an_answer_goes_to_the_agent_that_asked() {
     assert_eq!(herdr.told(), Value::Null);
 
     // Sent by whoever comes along, but not in that one's name.
-    let start = std::time::Instant::now();
     herdr.run(Some("t3"), &["--as", "you", "answer", "1", "--option", "2"]);
-    assert_eq!(herdr.told(), "soon");
     herdr.until("an answer", |h| !h.sent().is_empty());
-    assert!(start.elapsed().as_secs() >= 5, "there was no time for undo");
     herdr.until("told", |h| h.told() == "told");
     herdr.you(&["undo"]);
     herdr.until("taken back", |h| h.sent().lines().count() > 1);
@@ -750,6 +747,12 @@ fn an_agent_can_wait_for_the_answer() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    // It has to be listening, or the answer is typed instead.
+    let ear = herdr.dir.path().join("herdbook");
+    herdr.until("listening", |_| {
+        (std::fs::read_dir(&ear).into_iter().flatten().flatten())
+            .any(|f| f.file_name().to_string_lossy().starts_with("wait-"))
+    });
     herdr.you(&["answer", "1", "-o", "1", "for now"]);
     let out = waiting.wait_with_output().unwrap();
     assert!(out.status.success());
@@ -763,6 +766,8 @@ fn an_agent_can_wait_for_the_answer() {
     assert_eq!(json["text"], text.trim_end());
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert_eq!(herdr.sent(), "", "it has it already");
+    let left = std::fs::read_dir(&ear).unwrap().flatten();
+    assert_eq!(left.count(), 0, "nothing stays behind");
 }
 
 #[test]

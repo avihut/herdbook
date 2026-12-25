@@ -151,9 +151,9 @@ What waits for an answer is in a group at the top of each tab, and not where it 
 
 ### How an agent hears of it
 
-- **The answer is typed into the terminal that asked,** as `<herdbook task="k3f">Answer to #12 …</herdbook>`, when Undo disappears after six seconds. Undoing it before that tells nobody anything.
+- **The answer is typed into the terminal that asked,** as `<herdbook task="k3f">Answer to #12 …</herdbook>`, at once. Herdr itself holds it for three seconds after the last key or click in that terminal, and longer while you have something unsent there.
 - The tag is there because the text arrives as if a person had typed it. Herdr marks what one agent tells another with `<hc from="t7">…</hc>` in the same way. A title or a note can't end the tag, so nobody can add a message to it in another's name.
-- Undoing it later reopens the question and tells the agent. It may have acted on the answer by then: undo can't help that.
+- Undoing it reopens the question and tells the agent. It may have acted on the answer by then: undo can't help that.
 - An agent that has nothing else to do runs `herdbook wait 12` and gets the answer there. Then nothing is typed.
 - It is typed only while an agent of that name, or in that space, still runs in the terminal. In a shell, the text would be a command. If nobody is there, the pane says so.
 - An agent that is busy with a question of its own hears it as soon as it can. Until then the pane says that it waits.

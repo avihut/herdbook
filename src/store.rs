@@ -431,18 +431,18 @@ impl Store {
     }
 
     /// Takes the next thing that is due. Until it is said, nobody else says
-    /// anything about the same question.
-    pub fn claim(&mut self, now: i64) -> Result<Option<Message>> {
+    /// anything about the same question. An asker who waits takes it itself.
+    pub fn claim(&mut self, now: i64, waited: impl Fn(&str) -> bool) -> Result<Option<Message>> {
         let tx = self.write()?;
-        let next: Option<Id> = tx
-            .query_row(
-                "select task from told where due <= ?1 and coalesce(busy, 0) <= ?1
-                 order by due limit 1",
-                [now],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(id) = next else { return Ok(None) };
+        let due: Vec<(Id, i64)> = tx
+            .prepare(
+                "select task, due from told where due <= ?1 and coalesce(busy, 0) <= ?1
+                 order by due",
+            )?
+            .query_map([now], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        let next = (due.into_iter()).find(|(id, due)| now - due >= tell::GRACE || !waited(id));
+        let Some((id, _)) = next else { return Ok(None) };
         tx.execute(
             "update told set busy = ? where task = ?",
             params![now + tell::LEASE, id],
@@ -472,7 +472,7 @@ impl Store {
             tx.execute(
                 "update told set due = ?, trouble = ? where task = ?",
                 params![
-                    more.then_some(now + tell::WAIT),
+                    more.then_some(now),
                     matches!(sent, Sent::Missed).then_some("missed"),
                     id
                 ],
@@ -498,18 +498,13 @@ impl Store {
             return Ok(text.map_or(Heard::At(None), |text| Heard::Settled(fate, text)));
         };
         let asker = message.name == by;
-        let due: Option<i64> = tx.query_row(
-            "select max(due, coalesce(busy, 0)) from told where task = ?",
-            [id],
-            |r| r.get(0),
-        )?;
-        // Who waits for it gets it just before it would be sent.
-        let due = due.map(|due| if asker { due - EARLY } else { due });
+        let busy: Option<i64> =
+            tx.query_row("select busy from told where task = ?", [id], |r| r.get(0))?;
         let Some(text) = message.whole else {
             return Ok(Heard::At(None));
         };
-        if due.is_some_and(|due| due > now) {
-            return Ok(Heard::At(due));
+        if busy.is_some_and(|busy| busy > now) {
+            return Ok(Heard::At(busy));
         }
         if asker {
             heard(&tx, id, &fate)?;
@@ -518,9 +513,6 @@ impl Store {
         Ok(Heard::Settled(fate, text))
     }
 }
-
-/// How long before it is sent, in milliseconds.
-const EARLY: i64 = 600;
 
 /// The asker knows this now.
 fn heard(db: &Connection, id: &str, fate: &Fate) -> Result<()> {
@@ -622,7 +614,7 @@ fn owe(tx: &Transaction, before: &Book, after: &Book, by: &str, now: i64) -> Res
             heard(tx, &id, &fate)?;
             continue;
         }
-        let due = message.text.is_some().then_some(now + tell::WAIT);
+        let due = message.text.is_some().then_some(now);
         tx.execute(
             "update told set due = ?, trouble = null where task = ?",
             params![due, id],

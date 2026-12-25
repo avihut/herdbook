@@ -224,7 +224,7 @@ fn askers_hear_the_last_word() {
         let mut round = |desk: &mut Desk, dice: &mut Dice, last: &mut HashMap<_, _>, busy: bool| {
             // Two programs at most send at the same time.
             if sending.len() < 2
-                && let Some(message) = desk.store.claim(desk.now).unwrap()
+                && let Some(message) = desk.store.claim(desk.now, |_| false).unwrap()
             {
                 sending.push(message);
             }
@@ -616,7 +616,7 @@ fn answer(store: &mut Store, now: i64, id: &str, option: usize) {
 
 /// What is due at this time, said without trouble.
 fn hears(store: &mut Store, now: i64) -> Option<String> {
-    let message = store.claim(now).unwrap()?;
+    let message = store.claim(now, |_| false).unwrap()?;
     store.told(&message, &Sent::Yes, now, 1).unwrap();
     message.text
 }
@@ -634,21 +634,20 @@ fn num(store: &Store, id: &str) -> i64 {
 }
 
 #[test]
-fn an_answer_is_told_once_it_has_stood() {
+fn an_answer_is_told_at_once() {
     let (mut store, _, id) = asked(None);
     assert_eq!(store.due().unwrap(), None, "asking tells nobody anything");
     answer(&mut store, 1_000, &id, 1);
     assert!(store.owes);
     assert_eq!(store.news().unwrap()[&id], "soon");
-    assert_eq!(hears(&mut store, 6_999), None);
-    // Taken back in time: it never hears of it.
-    store.undo("you", 5_000, false).unwrap();
+    // Taken back before anybody got to say it: it never hears of it.
+    store.undo("you", 1_000, false).unwrap();
     assert_eq!(hears(&mut store, 60_000), None);
     assert!(store.news().unwrap().is_empty());
 
     store.redo("you", 100_000, false).unwrap();
     assert_eq!(
-        hears(&mut store, 106_000).as_deref(),
+        hears(&mut store, 100_000).as_deref(),
         Some("Answer to #1 “Which one?”: Two")
     );
     assert_eq!(store.news().unwrap()[&id], "told");
@@ -656,12 +655,12 @@ fn an_answer_is_told_once_it_has_stood() {
 
     store.undo("you", 1_000_000, false).unwrap();
     assert_eq!(
-        hears(&mut store, 1_006_000).as_deref(),
+        hears(&mut store, 1_000_000).as_deref(),
         Some("The answer to #1 “Which one?” was taken back. Wait for a new one.")
     );
     answer(&mut store, 2_000_000, &id, 0);
     assert_eq!(
-        hears(&mut store, 2_006_000).as_deref(),
+        hears(&mut store, 2_000_000).as_deref(),
         Some("Answer to #1 “Which one?”: One")
     );
 }
@@ -795,12 +794,14 @@ fn who_waits_for_an_answer_gets_no_message() {
     };
     assert_eq!(heard(&mut store, "auth/builder", 2), None);
     answer(&mut store, 1_000, &id, 1);
-    assert_eq!(heard(&mut store, "auth/builder", 2_000), None, "too early");
     // Another one may listen. The asker is told all the same.
-    assert_eq!(heard(&mut store, "auth/reviewer", 6_900), None);
-    assert!(heard(&mut store, "auth/reviewer", 7_000).is_some());
+    assert!(heard(&mut store, "auth/reviewer", 1_000).is_some());
+    // It waits, so it is left to take the answer itself, unless it is stuck.
+    let waits = |of: &str| of == id;
+    assert!(store.claim(1_000, waits).unwrap().is_none());
+    assert_eq!(store.due().unwrap(), Some(1_000), "but not forgotten");
     assert_eq!(
-        heard(&mut store, "auth/builder", 6_500).as_deref(),
+        heard(&mut store, "auth/builder", 1_100).as_deref(),
         Some("Answer to #1 “Which one?”: Two")
     );
     assert_eq!(hears(&mut store, 60_000), None);
@@ -808,43 +809,65 @@ fn who_waits_for_an_answer_gets_no_message() {
         heard(&mut store, "auth/builder", 60_000).is_some(),
         "asked again"
     );
+
+    store.undo("you", 70_000, false).unwrap();
+    assert!(
+        store
+            .claim(70_000 + tell::GRACE - 1, waits)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.claim(70_000 + tell::GRACE, waits).unwrap().is_some());
+    // Somebody is saying it, so it isn't said here as well.
+    assert_eq!(
+        heard(&mut store, "auth/builder", 70_001 + tell::GRACE),
+        None
+    );
 }
 
 #[test]
 fn trouble_is_shown_and_tried_again() {
     let (mut store, _, id) = asked(None);
     answer(&mut store, 0, &id, 1);
-    let message = store.claim(6_000).unwrap().unwrap();
-    assert!(store.claim(6_000).unwrap().is_none(), "one at a time");
+    let message = store.claim(0, |_| false).unwrap().unwrap();
+    assert!(
+        store.claim(0, |_| false).unwrap().is_none(),
+        "one at a time"
+    );
     store.told(&message, &Sent::Later, 6_100, 500).unwrap();
     assert_eq!(store.news().unwrap()[&id], "later");
-    let message = store.claim(6_600).unwrap().unwrap();
+    let message = store.claim(6_600, |_| false).unwrap().unwrap();
     store.told(&message, &Sent::Missed, 6_700, 500).unwrap();
     assert_eq!(store.news().unwrap()[&id], "missed");
     assert_eq!(store.due().unwrap(), None);
 
     // Whoever sends can be stopped in the middle of it.
     store.undo("you", 10_000, false).unwrap();
-    assert!(store.claim(16_000).unwrap().is_some());
-    assert!(store.claim(17_000).unwrap().is_none());
-    assert_eq!(store.due().unwrap(), Some(16_000 + tell::LEASE));
-    assert!(store.claim(16_000 + tell::LEASE).unwrap().is_some());
+    assert!(store.claim(10_000, |_| false).unwrap().is_some());
+    assert!(store.claim(11_000, |_| false).unwrap().is_none());
+    assert_eq!(store.due().unwrap(), Some(10_000 + tell::LEASE));
+    assert!(
+        store
+            .claim(10_000 + tell::LEASE, |_| false)
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
 fn a_change_while_it_is_being_told_is_told_next() {
     let (mut store, _, id) = asked(None);
     answer(&mut store, 0, &id, 1);
-    let message = store.claim(6_000).unwrap().unwrap();
+    let message = store.claim(6_000, |_| false).unwrap().unwrap();
     store.undo("you", 6_500, false).unwrap();
     store.told(&message, &Sent::Yes, 7_000, 1).unwrap();
     assert!(hears(&mut store, 13_000).unwrap().contains("taken back"));
 
     // But another title is no reason to say it twice.
     answer(&mut store, 20_000, &id, 1);
-    let message = store.claim(26_000).unwrap().unwrap();
+    let message = store.claim(26_000, |_| false).unwrap().unwrap();
     retitle(&mut store, "you", 26_500, &id, "Which of them?");
-    assert!(store.claim(40_000).unwrap().is_none());
+    assert!(store.claim(40_000, |_| false).unwrap().is_none());
     store.told(&message, &Sent::Yes, 41_000, 1).unwrap();
     assert_eq!(hears(&mut store, 100_000), None);
 }
