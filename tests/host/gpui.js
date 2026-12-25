@@ -53,8 +53,15 @@ const state = { new: () => {
   const self = focusable({
     value: () => value, set_value(v) { value = v; }, set_auto_grow() {}, selected_range: () => ({ start: value.length, end: value.length }), set_selected_range() {},
     on(event, f) { self.handlers[event] = f; return true; },
-    // Typing, a character at a time, as the app does it.
-    type(text) { for (const c of text) { value += c; self.handlers.change?.({}, focus.cx); } },
+    // Typing, a character at a time, as the app does it. Enter is also told by
+    // itself, with the keys that were held.
+    type(text, held = {}) {
+      for (const c of text) {
+        value += c;
+        self.handlers.change?.({}, focus.cx);
+        if (c === "\n") self.handlers.submit?.({ secondary: false, shift: false, ...held }, focus.cx);
+      }
+    },
     paste(text) { value += text; self.handlers.change?.({}, focus.cx); },
   });
   return self;

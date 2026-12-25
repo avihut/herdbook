@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, ago, answerArgs, answerLabel, answerOf, asksIn, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, travel, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -408,4 +408,20 @@ test("texts with links are drawn word by word", () => {
   assert.deepEqual(linksIn("[a](https://x.y) https://x.y http://z.w/!"), ["https://x.y", "http://z.w/"]);
   assert.deepEqual(["https://x.y/", "https://x.y/z/", "http://x.y"].map(address), ["x.y", "x.y/z/", "http://x.y"]);
   assert.equal(cut("abc def", 4), "abc…");
+});
+
+test("a text that is short enough is written below its title", () => {
+  assert.equal(brief({ body: null }), "");
+  assert.equal(brief({ body: "Why\n- one" }), "Why\n- one");
+  assert.equal(brief({ body: "a\n".repeat(7) }), null);
+  assert.equal(brief({ body: "long ".repeat(100) }), null);
+  assert.equal(brief({ body: "![It](7a656ca2d7f3c278-800x290.png)" }), null);
+  assert.equal(brief({ body: "Why", ask: { options: [] } }), null);
+});
+
+test("sending with Enter doesn't leave a line break behind", () => {
+  assert.equal(unbroken("on\ne", 3, ["on\ne", "one"]), "one", "it was said to have changed");
+  assert.equal(unbroken("on\ne", 3, ["one", "on"]), "one", "or not yet");
+  assert.equal(unbroken("one", 2, ["one", "on"]), "one");
+  assert.equal(unbroken("a\nb", 3, ["a\nb", "a\n"]), "a\nb", "one that was meant stays");
 });

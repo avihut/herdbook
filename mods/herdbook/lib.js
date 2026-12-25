@@ -351,10 +351,10 @@ export function withDraft(rows, draft) {
 }
 
 // Shows a task where its draft was, before the command has saved it.
-export function putTask(spaces, { space, parent, after }, id, title) {
+export function putTask(spaces, { space, parent, after }, id, title, body = null) {
   const up = parent ? find(spaces, parent)?.task : null;
   const list = up?.kids ?? spaces.find((s) => s.id === space)?.tasks;
-  const task = { id, title, body: null, status: "todo", assignee: null, importance: "normal", kids: [] };
+  const task = { id, title, body, status: "todo", assignee: null, importance: "normal", kids: [] };
   const at = list?.findIndex((t) => t.id === after) ?? -1;
   list?.splice(at < 0 ? list.length : at + 1, 0, task);
   return [...spaces];
@@ -367,9 +367,23 @@ export function nestDraft(spaces, draft, how) {
   return above ? { space, parent: above, after: null } : draft;
 }
 
-export function addArgs({ space, parent, after }, title) {
+export function addArgs({ space, parent, after }, title, text) {
   const place = after ? ["add", "--after", after] : parent ? ["add", "--under", parent] : ["--space", space, "add"];
-  return [...place, "--", title];
+  return [...place, ...(text ? [`--text=${text}`] : []), "--", title];
+}
+
+// The text that can be written below a title in the list, or null. A question
+// says there who asks. A long text, or one with pictures, needs the pane.
+export function brief({ ask, body }) {
+  const text = body ?? "";
+  return ask || text.length > 400 || text.split("\n").length > 6 || pieces(text).some((p) => p.file) ? null : text;
+}
+
+// The text without the line that ⌘↩ has just started in it. `was`: what it said
+// before, `at`: where the cursor is.
+export function unbroken(text, at, was) {
+  const before = text.slice(0, Math.max(0, at - 1)) + text.slice(at);
+  return text[at - 1] === "\n" && was.includes(before) ? before : text;
 }
 
 // Where a release would land. `i`: the row under the pointer, `frac`: how far

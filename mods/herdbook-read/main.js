@@ -48,10 +48,18 @@ export default class Reader extends Herdbook {
 
   // Not `close`: Herdr calls that when the pane is gone.
   leave(cx) {
-    const pane = this.pane(READER);
-    if (pane) run("pane.close", { pane });
-    run(`${NAME}.focus`);
+    const close = () => {
+      const pane = this.pane(READER);
+      if (pane) run("pane.close", { pane });
+      run(`${NAME}.focus`);
+    };
+    this.commit(cx, false);
+    if (this.writing) this.list.focus(); // or a pane that stays would have its keys in a field that is gone
     cx.notify();
+    if (!this.busy) return close();
+    // What was written is saved first. If that fails the pane stays, to say so.
+    const { note } = this;
+    this.queue(cx, async () => { if (this.note === note || !this.note?.bad) close(); });
   }
 
   commands(cx) {
@@ -62,7 +70,7 @@ export default class Reader extends Herdbook {
       ...Object.fromEntries(PASSED_ON.map((k) => [k, () => this.ask("key", k)])),
       ...(id ? { ...Object.fromEntries([...Array(9).keys()].map((i) => [String(i + 1), () => this.choose(cx, id, i)])), "cmd-enter": () => this.send(cx, id) } : {}),
       ...(task ? { c: () => this.look(task) } : {}),
-      ...(task && !id ? { space: () => this.finish(cx, task), s: () => this.startStop(cx, task) } : {}),
+      ...(task && !id ? { space: () => this.finish(cx, task), s: () => this.startStop(cx, task), e: () => this.compose(cx, task) } : {}),
       "cmd-z": () => this.step(cx, "undo"), "cmd-shift-z": () => this.step(cx, "redo"),
       escape: () => this.leave(cx),
     };
@@ -96,7 +104,8 @@ export default class Reader extends Herdbook {
     return v_flex().id("loading").flex_1().px(16).py(16).gap(12).accessibility_label("Loading the task").children([[250, 13], [130, 9], [330, 10], [300, 10], [210, 10]].map(([w, h]) => this.bar(w, t, h)));
   }
 
-  sized({ width }) {
+  sized({ width, height }) {
+    this.height = height;
     this.width = width;
     this.fit(READER, "Task", width, WIDTH);
   }

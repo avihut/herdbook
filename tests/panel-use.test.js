@@ -738,7 +738,7 @@ test("a row becomes a task, and they know each other", async () => {
     assert.equal(panel.at().task.title, "Rotate tokens");
     assert.match(words(), /S1.2 {2}Keep the old one for a moment/, "its line is the plan's");
     await press("s", "o");
-    assert.match(words(), /^auth Rotate tokens Added .* docs\/plan.md, S1.2 open Show in plan .*In progress Mark as done space/);
+    assert.match(words(), /^auth Rotate tokens Added .* docs\/plan.md, S1.2 open Show in plan .*In progress Edit text e Mark as done space/);
     assert.doesNotMatch(words(), /No text yet/);
     await click("to-plan");
     assert.equal(panel.place.scope, "plan");
@@ -1264,14 +1264,14 @@ test("finishing what is open, and its place among the tasks", async () => {
   await reread();
   panel.select(id);
   await press("o");
-  assert.match(words(), /^auth \/ … \/ Retry them After the laptop was asleep Added .*To do Start s Mark as done space/);
+  assert.match(words(), /^auth \/ … \/ Retry them After the laptop was asleep Added .*To do Edit text e Start s Mark as done space/);
   assert.equal(drawn("between").$tooltip, "Uploads / When they fail");
   await click("start");
-  assert.match(words(), /In progress Mark as done/);
+  assert.match(words(), /In progress Edit text e Mark as done/);
   panel.hideDone = true; // the row goes from the list, and the task stays open
   await click("done");
   assert.equal(task(id).status, "done");
-  assert.match(words(), /Finished just now Reopen space/);
+  assert.match(words(), /Finished just now Edit text e Reopen space/);
   await press("space");
   assert.equal(task(id).status, "todo");
   await click("up-2");
@@ -1391,6 +1391,146 @@ test("a link shows what its page says about itself", async () => {
 // Everything a task says, by its title.
 const said = (title) => task(id(title)).body;
 const note = async (text, held) => { panel.notes.type(text, held); await settle(); };
+
+test("a description is added below the title while a task is made", async () => {
+  await press("enter");
+  assert.match(words(), /Add a description ⇧↩/);
+  panel.field.type("Rotate");
+  panel.field.type("\n", { shift: true }); // the title keeps no line break
+  await settle();
+  assert.match(words(), /Rotate ⌘↩/, "the field is below now");
+  await note("Because\n\n- of this");
+  await note("\n", { secondary: true });
+  assert.equal(said("Rotate"), "Because\n\n- of this");
+  assert.match(words(), /Rotate Because.*Add a description ⇧↩/, "and the next one can be typed");
+  await type("No more\n");
+  await press("escape");
+  assert.equal(said("No more"), null);
+  assert.doesNotMatch(words(), /Add a description/, "left empty, it goes away");
+  assert.equal(picture(), "Rotate No more*");
+});
+
+test("title and description are changed together, and undone together", async () => {
+  const a = cli("--space", "s2", "add", "--text", "Old", "--", "One") && JSON.parse(cli("list", "--all")).spaces.find((s) => s.name === "auth").tasks[0].id;
+  await press("cmd-shift-z"); // reads the list
+  panel.stale = true;
+  await settle();
+  panel.select(a);
+  await press("e");
+  assert.match(words(), /Old ⇧↩/);
+  panel.field.type("!");
+  drawn("to-text").on["on_mouse_down:left"]({}, now());
+  await settle();
+  assert.equal(panel.edit.on, "text", "a click goes there, and saves nothing yet");
+  assert.equal(task(a).title, "One");
+  await note(" and new");
+  await press("escape");
+  assert.equal(panel.edit.on, "title", "Escape drops nothing");
+  panel.list.focus(); // and leaving keeps it
+  await settle();
+  assert.deepEqual([task(a).title, task(a).body], ["One!", "Old and new"]);
+  await press("cmd-z");
+  assert.deepEqual([task(a).title, task(a).body], ["One", "Old"], "in one step");
+  await press("e");
+  drawn("to-text").on["on_mouse_down:left"]({}, now());
+  panel.notes.set_value("");
+  panel.list.focus();
+  await settle();
+  assert.deepEqual([task(a).title, task(a).body], ["One", null]);
+});
+
+test("what an agent writes meanwhile isn't replaced by a title", async () => {
+  await press("enter");
+  await type("One\n");
+  await press("escape", "e");
+  cli("edit", id("One"), "--text", "From the agent");
+  await type("!\n");
+  assert.equal(said("One!"), "From the agent");
+});
+
+test("a description without a title isn't lost", async () => {
+  await press("enter");
+  drawn("to-text").on["on_mouse_down:left"]({}, now());
+  await note("Look at this\nand that");
+  panel.list.focus();
+  await settle();
+  assert.equal(said("Look at this"), "and that");
+});
+
+test("Enter works even if the field doesn't tell of it", async () => {
+  await press("enter");
+  const { submit } = panel.field.handlers;
+  delete panel.field.handlers.submit;
+  await type("One\n");
+  await new Promise((go) => setTimeout(go, 70));
+  await settle();
+  panel.field.handlers.submit = submit;
+  await press("escape");
+  assert.equal(picture(), "One*");
+});
+
+test("a question and a long text aren't written in the list", async () => {
+  const q = ask("Which one?", "-o", "This: because");
+  cli("--space", "s2", "add", "--text", "a\n".repeat(9), "--", "Long");
+  panel.stale = true;
+  await settle();
+  for (const one of [q, id("Long")]) {
+    panel.select(one);
+    await press("e");
+    assert.ok(!drawn("to-text"));
+    panel.field.type("\n", { shift: true });
+    await settle();
+    assert.equal(panel.edit, null, "so ⇧↩ is done with the title");
+  }
+  panel.select(q);
+  panel.compose(now(), q);
+  assert.equal(panel.edit, null, "what a question says is the asker's");
+});
+
+test("a long text is written in the pane", async () => {
+  const long = "Why\n".repeat(12).trim();
+  cli("--space", "s2", "add", "--text", long, "--", "Long");
+  const { id } = JSON.parse(cli("list", "--all")).spaces.find((s) => s.name === "auth").tasks[0];
+  panel = new Reader();
+  panel.init(null, now());
+  host.shared["herdbook.open"] = { tab: panel.tab(), id };
+  await settle();
+  panel.list.focus();
+  await press("e");
+  assert.equal(panel.notes.value(), long);
+  assert.ok(drawn("whole") && drawn("save") && !drawn("done"));
+  assert.equal(host.shared["herdbook.writing"], true, "nothing takes its place meanwhile");
+  await note("\nMore");
+  await note("\n", { secondary: true });
+  assert.equal(task(id).body, `${long}\nMore`);
+  assert.ok(!drawn("whole") && drawn("done"));
+  await press("cmd-z");
+  assert.equal(task(id).body, long);
+  // Escape keeps it, and so does closing the pane.
+  await press("e");
+  await note(" 1");
+  await press("escape");
+  assert.equal(task(id).body, `${long} 1`);
+  await click("compose");
+  await note("2");
+  host.panes = [...PANES, BESIDE];
+  host.ran = [];
+  const closed = () => host.ran.some(([name]) => name === "pane.close");
+  host.missing = true;
+  panel.leave(now());
+  assert.ok(!closed(), "not before it is saved");
+  await settle();
+  assert.ok(!closed(), "and not if that fails");
+  host.missing = false;
+  panel.stale = true;
+  await settle();
+  assert.equal(panel.notes.value(), `${long} 12`, "and nothing is lost");
+  assert.ok(drawn("whole"));
+  panel.leave(now());
+  await settle();
+  assert.equal(task(id).body, `${long} 12`);
+  assert.ok(closed());
+});
 
 // What is listed, from top to bottom. A group's name comes with its count.
 const listed = () => panel.rows().map((r) => r.task?.title ?? (r.kind === "add" ? "+" : r.name ? `${r.name} ${r.count}:` : `${r.count} more`)).join(" ");
