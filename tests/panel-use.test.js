@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BIN, DIR } from "./host/use.js";
+import { BIN, DIR, HOLD, SENT } from "./host/use.js";
 const { focus, handle } = await import("./host/gpui.js");
 const { host } = await import("./host/herdr.js");
 const { default: Panel } = await import("../mods/herdbook/main.js");
@@ -94,6 +94,7 @@ before(() => {
   host.shared["space-hierarchy"] = { "": { parents: { s2: "s1", s3: "s1" } } };
 });
 beforeEach(async () => {
+  rmSync(HOLD, { force: true });
   for (const s of fresh()) for (const t of s.tasks) cli("remove", t.id);
   host.spaces.forEach((s) => (s.active = s.id === "s2"));
   Object.assign(host, { slow: 0, missing: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [], overlays: [], columns: 160, props: {}, home: null, focused: null, layout: null });
@@ -850,6 +851,11 @@ test("a plan on another machine isn't looked for", async () => {
 
 const LASTING = ["-o", "A week: simple", "-o", "A day: safer", "--recommend", "2"];
 
+// For what another program does in its own time.
+async function shows(what) {
+  for (let i = 0; i < 200 && !what.test(words()); i++) { await new Promise((go) => setTimeout(go, 50)); await reread(); }
+  assert.match(words(), what);
+}
 test("a question is answered in the list", async () => {
   const id = ask("How long?", ...LASTING);
   await reread();
@@ -863,14 +869,21 @@ test("a question is answered in the list", async () => {
   assert.match(words(), /Choose an option first/);
   await press("1", "1", "2");
   assert.equal(panel.unsent(id).choice, "A day");
+  writeFileSync(HOLD, "");
   await press("cmd-enter");
   assert.deepEqual(task(id).answer, { option: 1, choice: "A day", text: null, by: "you" });
   assert.equal(task(id).status, "done");
   assert.match(words(), /Answered just now .*Going to builder in a moment Take it back/);
   assert.deepEqual(host.shared["herdbook.unsent"], {});
+  rmSync(HOLD);
+  await shows(/builder knows Take it back/);
+  writeFileSync(HOLD, "");
   await click("take-back");
   assert.equal(task(id).answer, null);
-  assert.match(words(), /Waiting on you .*Goes back to builder Send answer/, "it never heard of the answer");
+  assert.match(words(), /Waiting on you .*builder will hear that it is open again Send answer/);
+  rmSync(HOLD);
+  await shows(/Waiting on you .*Goes back to builder Send answer/);
+  assert.match(readFileSync(SENT, "utf8"), /Answer to #\d+ “How long\?”: A day<[^]*The answer to #\d+ “How long\?” was taken back/);
   await press("escape");
   assert.equal(panel.place.open, null);
   assert.ok(panel.list.is_focused());

@@ -19,7 +19,9 @@ delete process.env.HC_TERMINAL_ID;
 export const STUBS = mkdtempSync(join(tmpdir(), "herdbook-stubs-"));
 const stub = (name, script) => writeFileSync(join(STUBS, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
 stub("herdr-app", `echo '{"spaces":[{"id":"s2","name":"auth","tabs":[{"terminals":[{"terminal":"t7","app":"codex","name":"builder"}]}]}]}'`);
-stub("hc", `echo "$*" >> "${STUBS}/sent"`);
+// An answer is on its way for as long as HOLD is there.
+export const HOLD = join(STUBS, "hold"), SENT = join(STUBS, "sent");
+stub("hc", `while [ -e "${HOLD}" ]; do sleep 0.02; done; echo "$*" >> "${SENT}"`);
 // No test asks a site for anything. Told to, the command asks this one.
 process.env.HERDBOOK_PREVIEWS = "off";
 stub("curl", `printf 'HTTP/2 200\\r\\nContent-Type: text/html\\r\\n\\r\\n<title>Tokens, explained</title><meta name=description content="How they work">'`);
