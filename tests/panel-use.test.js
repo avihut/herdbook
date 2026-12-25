@@ -937,7 +937,7 @@ test("what waits on you is at the top until it is answered", async () => {
   const urgent = ask("Which hash?", "--importance", "high");
   await reread();
   const order = () => panel.rows().map((r) => r.task?.title ?? r.name ?? r.id).join(", ");
-  assert.equal(order(), "asks, Which hash?, How long?, Tasks, Sign-in, Other");
+  assert.equal(order(), "Waiting on you, Which hash?, How long?, Tasks, Sign-in, Other");
   assert.match(words(), /Waiting on you 2 .*Which hash\? .*How long\? Sign-in {2}· {2}builder asks, 2 options .*Tasks 2 /);
 
   // It sorts itself, so its rows stay and nothing goes between them.
@@ -952,7 +952,7 @@ test("what waits on you is at the top until it is answered", async () => {
   await press("enter");
   await type("New\n");
   await press("escape");
-  assert.equal(order(), "asks, Which hash?, How long?, Tasks, Sign-in, Other, New", "a new task goes to the others");
+  assert.equal(order(), "Waiting on you, Which hash?, How long?, Tasks, Sign-in, Other, New", "a new task goes to the others");
   panel.select(nested);
   await press("shift-enter");
   await type("Ask support\n");
@@ -971,7 +971,7 @@ test("what waits on you is at the top until it is answered", async () => {
   // More important comes first. A question is shown before n leaves it.
   panel.select(nested);
   await press("p");
-  assert.match(order(), /^asks, How long\?, Ask support, Which hash\?/, "both are, and it is older");
+  assert.match(order(), /^Waiting on you, How long\?, Ask support, Which hash\?/, "both are, and it is older");
   await press("n");
   assert.equal(panel.place.open, nested);
 
@@ -981,7 +981,7 @@ test("what waits on you is at the top until it is answered", async () => {
   panel.select(nested);
   await press("2", "cmd-enter");
   await press("escape");
-  assert.equal(order(), "asks, Which hash?, Tasks, Sign-in, How long?, Ask support, Other, New");
+  assert.equal(order(), "Waiting on you, Which hash?, Tasks, Sign-in, How long?, Ask support, Other, New");
   assert.equal(panel.place.task, nested);
   await press("n");
   assert.equal(panel.place.open, urgent);
@@ -990,13 +990,13 @@ test("what waits on you is at the top until it is answered", async () => {
   await press("escape", "home");
   assert.equal(panel.place.task, "asks");
   await press("enter");
-  assert.match(order(), /^asks, Tasks/);
+  assert.match(order(), /^Waiting on you, Tasks/);
   assert.match(words(), /Waiting on you 1 /);
   await press("o");
-  assert.match(order(), /^asks, Which/);
+  assert.match(order(), /^Waiting on you, Which/);
   await press("left", "n");
   await press("escape");
-  assert.match(order(), /^asks, Which/);
+  assert.match(order(), /^Waiting on you, Which/);
   cli("answer", urgent, "Any");
   await reread();
   assert.match(order(), /^Sign-in, /, "with nothing left, the group is gone");
@@ -1542,3 +1542,290 @@ const choose = async (label) => {
 };
 const ticked = () => panel.menu.items.filter((item) => item.on).map((item) => item.label);
 const added = (title, ...more) => JSON.parse(cli("--space", "s2", "add", ...more, "--", title)).id;
+
+test("the list by status, from the menu or with a key", async () => {
+  const up = added("Sign-in");
+  const a = added("Rotate", "--under", up);
+  added("Log", "--under", a);
+  added("Drop cookies", "--under", up);
+  cli("start", up);
+  cli("start", a);
+  cli("done", added("Issue", "--under", up));
+  ask("How long?", "--under", up, ...LASTING);
+  ask("Which hash?", ...LASTING, "--assume", "1");
+  await reread();
+  const outline = listed();
+  await click("view");
+  assert.deepEqual(ticked(), ["Outline, arranged by hand", "Outline: waiting on you at the top", "Finished tasks"]);
+  await choose("By status");
+  assert.equal(panel.menu, null);
+  // Of what is in progress only the deepest, and nothing that waits for what is under it.
+  assert.equal(listed(), "Waiting on you 1: How long? Assumed 1: Which hash? In progress 1: Rotate To do 2: Drop cookies Log + Done 1: Issue");
+  assert.match(words(), /Rotate Sign-in .*now/, "each says where it is kept, and since when");
+  await press("shift-v");
+  assert.deepEqual(ticked(), ["By status", "Sort by importance", "Outline: waiting on you at the top", "Finished tasks"]);
+  await press("escape");
+  const everything = () => { panel.viewMenu(); const { items } = panel.menu; panel.menu = null; return items.map((item) => item.label); };
+  const found = everything();
+  assert.equal(found.length, 7);
+
+  const again = new Panel();
+  again.init(null, now());
+  assert.equal(again.byStatus, true, "it is remembered");
+  await press("v");
+  assert.equal(listed(), outline);
+  assert.deepEqual(everything(), found, "the menu has the same in either view");
+  // Sorting is something the list by status does, so it goes there.
+  await press("shift-v", "2");
+  assert.equal(panel.menu, null);
+  assert.deepEqual([panel.byStatus, panel.sort], [true, "changed"]);
+  await press("shift-v", "v");
+  assert.equal(listed(), outline);
+  await press("shift-v", "d");
+  assert.equal(panel.hideDone, true);
+});
+
+test("the view button opens its menu and closes it", async () => {
+  added("A");
+  await reread();
+  const at = (x, y) => ({ position: { x, y }, click_count: 1, modifiers: {} });
+  // What the app tells for one press and its release: first what was pressed
+  // outside of, then the element itself. Once also the other way around.
+  const push = async (id, e, order = ["out", "down"]) => {
+    const [button, menu] = [drawn(id), drawn("menu")];
+    for (const what of order) what === "out" ? menu?.on.on_mouse_down_out?.(e, now()) : button.on["on_mouse_down:left"]?.(e, now());
+    await click(id, e);
+  };
+  for (const order of [["out", "down"], ["down", "out"]]) {
+    await push("view", at(300, 20), order);
+    assert.equal(panel.menu?.view, true);
+    assert.equal(drawn("sheet"), null, "not at the bottom");
+    assert.equal(panel.list.is_focused(), true, "its keys work");
+    panel.over = id("A");
+    assert.equal(drawn(`tools-${id("A")}`).$opacity, 0, "the rows behind it don't answer to the pointer");
+    await push("view", at(300, 20), order);
+    assert.equal(panel.menu, null, "the same button closes it");
+  }
+  await push("view", at(301, 22));
+  drawn("menu").on.on_mouse_down_out(at(40, 400), now());
+  assert.equal(panel.menu, null, "and so does a press anywhere else");
+  await push("view", at(301, 22));
+  assert.equal(panel.menu?.view, true, "after which it opens again");
+  await press("escape");
+  assert.equal(panel.menu, null);
+  await press("shift-v");
+  await push("filter", at(330, 20));
+  assert.deepEqual([panel.menu, panel.finding], [null, true], "another button closes it too");
+  panel.unfilter();
+  panel.actions(id("A"));
+  assert.ok(drawn("sheet"), "a task's menu is where it was");
+  await click("view");
+  assert.equal(panel.menu.view, true, "it takes the place of another menu");
+});
+
+test("what is important comes first, or what is new", async () => {
+  const wait = () => new Promise((go) => setTimeout(go, 3));
+  const up = added("Sign-in", "--importance", "high");
+  await wait();
+  for (const [title, ...more] of [["Under it", "--under", up], ["Low", "--importance", "low"], ["Old"], ["New"], ["High", "--importance", "high"]]) { added(title, ...more); await wait(); }
+  ask("First?");
+  await wait();
+  ask("Second?");
+  await wait();
+  await reread();
+  await press("v");
+  assert.equal(listed(), "Waiting on you 2: First? Second? To do 5: High Under it New Old Low +", "importance carries down, a little weaker");
+  assert.ok(drawn(`got-${id("Under it")}`));
+  assert.ok(drawn(`when-${id("Old")}`));
+  panel.width = 300;
+  assert.equal(drawn(`when-${id("Old")}`), null, "the title needs the room more");
+  panel.sort = "changed";
+  assert.ok(drawn(`when-${id("Old")}`), "unless it is what they are sorted by");
+  Object.assign(panel, { width: 400, sort: "importance" });
+  cli("edit", id("Low"), "Low!");
+  await reread();
+  await press("shift-v");
+  await choose("Sort by last changed");
+  assert.match(listed(), /^Waiting on you 2: Second\? First\? To do 5: Low! High New Old Under it/);
+  panel.select(id("New"));
+  await press("n");
+  assert.equal(panel.place.task, id("Second?"), "n goes in the same order");
+  await press("escape", "shift-v");
+  await choose("Sort by created");
+  assert.match(listed(), /To do 5: High New Old Low! Under it/);
+  panel.select(id("New"));
+  await press("alt-up");
+  assert.match(words(), /Sorted by created\. Press v for the outline/);
+  await press("tab");
+  assert.match(listed(), /To do 5: High New Old/, "nothing is arranged by hand");
+});
+
+test("what waits on you is at the top, or where it belongs", async () => {
+  const up = added("Sign-in");
+  added("Kid", "--under", up);
+  const q = ask("How long?", "--under", up, ...LASTING);
+  added("Last kid", "--under", up);
+  await reread();
+  assert.equal(listed(), "Waiting on you 1: How long? Tasks 3: Sign-in Kid Last kid");
+  panel.select(q);
+  await press("shift-v");
+  await choose("Outline: waiting on you at the top");
+  assert.equal(listed(), "Sign-in Kid How long? Last kid", "no group, and no other heading");
+  assert.equal(panel.place.task, q);
+  assert.match(words(), /n goes through them/);
+  panel.select(id("Kid"));
+  await press("n");
+  assert.equal(panel.place.task, q);
+  await press("escape", "alt-up");
+  assert.equal(picture(), "Sign-in (How long?* Kid Last kid)", "it can be moved there");
+  panel.select(id("Kid"));
+  await press("tab");
+  assert.equal(picture(), "Sign-in (How long? (Kid*) Last kid)", "and others go under it");
+  await press("shift-v");
+  assert.ok(!ticked().includes("Outline: waiting on you at the top"));
+  await choose("Outline: waiting on you at the top");
+  assert.match(listed(), /^Waiting on you 1: How long\? Kid Tasks/);
+  await press("v", "shift-v");
+  await choose("Outline: waiting on you at the top");
+  assert.match(words(), /In the outline \(v\), questions are now listed where they belong/);
+  assert.match(listed(), /^Waiting on you 1:/, "by status they have a group of their own");
+});
+
+test("adding tasks by status", async () => {
+  added("Old", "--importance", "high");
+  await reread();
+  await press("v");
+  await press("enter");
+  assert.equal(panel.drawn.map((r) => r.kind).join(" "), "group task draft", "where the line was");
+  await type("One\nTwo\n");
+  assert.equal(listed(), "To do 3: Old Two One +");
+  await type("\tThree");
+  assert.match(words(), /Sorted by importance/);
+  await type("\n");
+  await press("escape");
+  assert.equal(picture().replace("*", ""), "Old One Two Three", "in the outline they are in the order they were typed");
+  panel.select(id("One"));
+  await press("shift-enter");
+  assert.match(words(), /Under One/);
+  await type("Part\n\n"); // an empty one ends it
+  assert.equal(panel.edit, null);
+  assert.doesNotMatch(listed(), /One/, "now its part comes first");
+  assert.equal(picture().replace("*", ""), "Old One (Part) Two Three");
+  await click("another");
+  await press("escape");
+  await click("add-todo");
+  assert.ok(panel.edit.draft);
+  await press("escape");
+});
+
+test("finishing by status selects what is next", async () => {
+  for (const t of ["C", "B", "A"]) { added(t); await new Promise((go) => setTimeout(go, 3)); }
+  await reread();
+  await press("v");
+  assert.equal(listed(), "To do 3: A B C +");
+  panel.select(id("A"));
+  await press("space");
+  assert.equal(listed(), "To do 2: B C + Done 1: A");
+  assert.equal(panel.place.task, id("B"));
+  await press("space", "space");
+  assert.equal(listed(), "To do 0: + Done 3: C B A");
+  await press("cmd-z");
+  assert.equal(panel.place.task, id("C"), "undone, it is shown");
+  await press("s");
+  assert.equal(listed(), "In progress 1: C To do 0: + Done 2: B A");
+  assert.equal(panel.place.task, id("C"));
+  await press("d");
+  assert.equal(listed(), "In progress 1: C To do 0: +");
+});
+
+test("only the latest finished ones, until all are asked for", async () => {
+  for (let i = 1; i <= 8; i++) { cli("done", added(`T${i}`)); await new Promise((go) => setTimeout(go, 3)); }
+  const old = panel.spaces;
+  await reread();
+  assert.notEqual(old, panel.spaces);
+  await press("v");
+  assert.equal(listed(), "To do 0: + Done 8: T8 T7 T6 T5 T4 3 more");
+  await press("end", "enter");
+  assert.equal(listed(), "To do 0: + Done 8: T8 T7 T6 T5 T4 T3 T2 T1");
+  assert.equal(panel.place.task, id("T3"), "it goes on from there");
+  await press("v", "v");
+  assert.match(listed(), /3 more$/);
+  await click("row-more");
+  assert.match(listed(), /T1$/);
+  // Groups fold like spaces do.
+  panel.select("by:done");
+  await press("left");
+  assert.equal(listed(), "To do 0: + Done 8:");
+  panel.reveal(id("T8") ?? task(panel.spaces.find((s) => s.name === "auth").tasks[0].id).id);
+  assert.match(listed(), /Done 8: T8/);
+});
+
+test("dragging to another group changes the status", async () => {
+  const [a, b] = [added("A"), added("B")];
+  const q = ask("How long?");
+  await reread();
+  await press("v");
+  cli("start", b);
+  await reread();
+  const status = (id) => task(id).status;
+  const drag = async (what, over) => {
+    drawn(`task-${what}`).on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, now());
+    const bounds = { x: 100, y: 50, width: 360, height: 600 };
+    const move = () => drawn("body").on.on_window_mouse_move({ pressed_button: "left", position: { x: 200, y: 90 }, bounds }, now());
+    move();
+    drawn(over).on.on_mouse_move({ local_position: { x: 50, y: 15 }, bounds: { ...bounds, height: 30 } }, now());
+    move();
+    drawn("body").on["on_window_mouse_up:left"]({}, now());
+    await settle();
+  };
+  await drag(a, `task-${b}`);
+  assert.equal(status(a), "doing");
+  await drag(a, "head-by:todo");
+  assert.equal(status(a), "todo");
+  const changes = JSON.parse(cli("history")).length;
+  await drag(a, "head-by:todo");
+  await drag(a, "head-asks");
+  await drag(q, "head-by:todo");
+  assert.match(words(), /when you answer it/);
+  assert.equal(JSON.parse(cli("history")).length, changes, "nothing else is changed");
+  cli("done", b);
+  await reread();
+  await drag(a, `task-${b}`);
+  assert.equal(status(a), "done");
+  await drag(a, "head-by:todo");
+  assert.equal(status(a), "todo", "and back");
+});
+
+test("a task that isn't listed by status is shown in the outline", async () => {
+  const up = added("Sign-in");
+  const kid = added("Kid", "--under", up);
+  await reread();
+  await press("v");
+  assert.equal(listed(), "To do 1: Kid +");
+  panel.reveal(up);
+  assert.equal(panel.byStatus, true, "not if nobody asked for it");
+  panel.point(now(), { id: kid, by: "builder" });
+  assert.equal(panel.byStatus, true);
+  panel.point(now(), { id: up, by: "builder" });
+  await settle();
+  assert.equal(listed(), "Sign-in Kid");
+  assert.equal(panel.place.task, up);
+  assert.equal(localStorage.getItem("byStatus"), "true", "the next panel is by status again");
+});
+
+test("a filter finds everything by status too", async () => {
+  const up = added("Sign-in");
+  cli("done", added("Sign the kid in", "--under", up));
+  added("Other");
+  await reread();
+  await press("v", "/");
+  panel.query.set_value("sign");
+  assert.equal(listed(), "To do 1: Sign-in Done 1: Sign the kid in");
+  panel.query.set_value("zebra");
+  assert.match(words(), /No task matches/);
+  panel.unfilter();
+  await press(".", ".");
+  assert.equal(panel.place.scope, "all");
+  assert.match(words(), /New task in auth/, "elsewhere it says in which space");
+  assert.match(words(), /Other auth /);
+});

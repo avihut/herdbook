@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -424,4 +424,28 @@ test("sending with Enter doesn't leave a line break behind", () => {
   assert.equal(unbroken("on\ne", 3, ["one", "on"]), "one", "or not yet");
   assert.equal(unbroken("one", 2, ["one", "on"]), "one");
   assert.equal(unbroken("a\nb", 3, ["a\nb", "a\n"]), "a\nb", "one that was meant stays");
+});
+
+test("by status: closed spaces, and nothing to list", () => {
+  const at = (n, more = {}) => ({ importance: "normal", created: n, changed: n, finished: null, ...more });
+  const spaces = [
+    { id: "gone", name: "gone", tasks: [task("g", [], at(9)), task("q", [], at(1, { ask: { options: [] }, assumed: null, answer: null }))] },
+    { id: "here", name: "here", tasks: [task("a", [], at(1)), task("p", [], at(2, { ask: { options: [] }, assumed: null, answer: null }))] },
+  ];
+  const how = { heads: true, closed: new Set(["gone"]), space: "here" };
+  assert.equal(ids(statusRows(spaces, how)), "asks p q by:todo a g add", "what is closed comes last");
+  assert.equal(statusRows(spaces, how).find((r) => r.id === "g").gone, true);
+  assert.equal(ids(statusRows(spaces, { ...how, space: null })), "asks p q by:todo a g");
+  assert.equal(ids(statusRows(spaces, { ...how, folded: new Set(["asks", "by:todo"]) })), "asks by:todo");
+  assert.deepEqual(statusRows([{ id: "here", name: "here", tasks: [] }], how), [], "the empty list says so itself");
+  const over = [{ id: "here", name: "here", tasks: [task("x", [], at(1, { status: "done", finished: 5 }))] }];
+  assert.deepEqual(statusRows(over, { ...how, hideDone: true }), []);
+  assert.equal(ids(statusRows(over, how)), "by:todo add by:done x");
+  assert.equal(ids(withDraft(statusRows(over, how), { space: "here", parent: null, after: null })), "by:todo draft by:done x");
+  assert.equal(ids(withDraft(statusRows(over, { ...how, space: null }), { space: "here", parent: null, after: null })), "draft by:done x");
+});
+
+test("a time in a few letters", () => {
+  const m = 60_000;
+  assert.deepEqual([0, 5 * m, 125 * m, 2880 * m, 60 * 1440 * m, 800 * 1440 * m].map((d) => age(1e12 - d, 1e12)), ["now", "5m", "2h", "2d", "1mo", "2y"]);
 });

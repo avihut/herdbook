@@ -105,25 +105,32 @@ export const waits = (task) => isAsked(task) && !assumed(task);
 
 const RANK = { high: 0, normal: 1, low: 2 };
 const sooner = (a, b) => RANK[a.importance] - RANK[b.importance] || a.created - b.created;
+// What a list by status can be sorted by, and what that means for questions.
+export const SORTS = { importance: "importance", changed: "last changed", created: "created" };
+const LATEST = { changed: (a, b) => b.changed - a.changed, created: (a, b) => b.created - a.created };
 
 // What waits on you in these spaces: the important ones first, then the oldest.
 // `herdbook waiting` has the same order, see ops.rs.
-export function asksIn(spaces) {
+export function asksIn(spaces, sort = "importance") {
   const out = [];
   for (const space of spaces) each(space.tasks, (task, parent) => { if (waits(task)) out.push({ task, parent, space }); });
-  return out.sort((a, b) => sooner(a.task, b.task));
+  const by = LATEST[sort] ?? sooner;
+  return out.sort((a, b) => by(a.task, b.task));
 }
 
 // Goes through what waits on you, and after that through what was assumed. From
-// one that was just answered, it goes on with the one after it.
-export function nextAsk(spaces, from) {
-  const waiting = asksIn(spaces).map((a) => a.task);
+// one that was just answered, it goes on with the one after it. `sort`: how they
+// are sorted on screen, if those that were assumed are sorted too.
+export function nextAsk(spaces, from, sort) {
+  const by = LATEST[sort] ?? sooner;
+  const waiting = asksIn(spaces, sort).map((a) => a.task);
   const went = [];
   for (const s of spaces) each(s.tasks, (t) => { if (assumed(t)) went.push(t); });
+  if (sort) went.sort(by);
   const all = [...waiting, ...went];
   const at = all.findIndex((t) => t.id === from);
   const was = at < 0 && find(spaces, from)?.task;
-  const next = was?.answer && was.assumed === null ? waiting.find((t) => sooner(was, t) < 0) : all[at + 1];
+  const next = was?.answer && was.assumed === null ? waiting.find((t) => by(was, t) < 0) : all[at + 1];
   return { id: (next ?? all[0])?.id ?? null, waiting: waiting.length };
 }
 
@@ -181,17 +188,19 @@ export function left(spaces) {
 
 // The heading of what waits on you.
 export const ASKS = "asks";
+const WAITING = "Waiting on you";
 
 // shown: the spaces to list. heads: each gets a heading, as in a whole project.
 // `through` says, for each level to the left, whether its line runs past the row.
 // What waits on you is in a group of its own at the top, with what is under it,
-// and not where it is kept. Its rows say so: `asks`.
-export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = false, query = "", closed = new Set() } = {}) {
+// and not where it is kept. Its rows say so: `asks`. Without `lift` there is no
+// such group.
+export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = false, query = "", closed = new Set(), lift = true } = {}) {
   const rows = [];
   const words = wordsOf(query);
-  const asks = asksIn(shown.filter((s) => !closed.has(s.id)));
+  const asks = lift ? asksIn(shown.filter((s) => !closed.has(s.id))) : [];
   const up = new Set(asks.map((a) => a.task));
-  const hit = (t) => words.every((w) => t.title.toLowerCase().includes(w) || (t.assignee ?? "").toLowerCase().includes(w));
+  const hit = (t) => matches(t, words);
   // While filtering, a task stays if it matches or leads to one that does.
   const keep = (t) => (words.length ? hit(t) || inside(t.kids).length > 0 : !(hideDone && done(t)));
   const inside = (tasks) => tasks.filter((t) => !up.has(t) && keep(t));
@@ -205,8 +214,8 @@ export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = fa
   const first = asks.filter((a) => keep(a.task));
   if (first.length) {
     const open = words.length > 0 || !folded.has(ASKS);
-    rows.push({ kind: ASKS, id: ASKS, depth: 0, count: asks.length, kids: first.length, open });
-    if (open) for (const { task, parent, space } of first) put([task], 0, { space: space.id, gone: false, asks: true, where: [heads && space.name, parent?.title].filter(Boolean).join(" / ") });
+    rows.push({ kind: ASKS, id: ASKS, name: WAITING, depth: 0, count: asks.length, kids: first.length, open });
+    if (open) for (const { task, parent, space } of first) put([task], 0, { space: space.id, gone: false, asks: true, where: placeOf(heads && space, parent) });
   }
   for (const space of shown) {
     const gone = closed.has(space.id);
@@ -225,9 +234,12 @@ export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = fa
 }
 
 const wordsOf = (query) => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+const matches = (t, words) => words.every((w) => t.title.toLowerCase().includes(w) || (t.assignee ?? "").toLowerCase().includes(w));
+const placeOf = (space, parent) => [space && space.name, parent?.title].filter(Boolean).join(" / ");
 
-// A heading: of a space, of what waits on you, or of a section of the plan.
-export const isHead = (row) => row?.kind === "space" || row?.kind === "head" || row?.kind === ASKS;
+// A heading: of a space, of what waits on you or has some other status, or of a
+// section of the plan.
+export const isHead = (row) => row?.kind === "space" || row?.kind === "head" || row?.kind === ASKS || row?.kind === "group";
 
 // Adds what each row's tree lines need: `last`, nothing follows it on its level,
 // and `through`, for each level to the left, whether that line runs past it.
@@ -242,6 +254,71 @@ function lines(rows) {
     more[row.depth] = true;
   }
   return rows;
+}
+
+// ---- the list by status
+
+export const TODO = "by:todo";
+export const DONE = "by:done";
+const DOING = "by:doing";
+const WENT = "by:went";
+const GROUPS = [[ASKS, WAITING], [WENT, "Assumed"], [DOING, "In progress"], [TODO, "To do"], [DONE, "Done"]];
+export const groupOf = (task) => (done(task) ? DONE : waits(task) ? ASKS : isAsked(task) ? WENT : task.status === "doing" ? DOING : TODO);
+// The command that takes a task into a group. Where a question goes is up to its answer.
+export const INTO = { [DOING]: "start", [TODO]: "reopen", [DONE]: "done" };
+const FEW = 5; // finished ones, until all are asked for
+
+// One flat list of what can be acted on: something to do comes when all under it
+// is finished, and of nested tasks in progress only the deepest one does. What
+// was finished along with its parent isn't listed either. A filter looks at all.
+// Importance carries down, a little weaker: `got` is what a task has from above.
+// `space`: where new ones go, if they can.
+export function statusRows(shown, { sort = "importance", heads = false, folded = new Set(), hideDone = false, allDone = false, query = "", closed = new Set(), space = null } = {}) {
+  const words = wordsOf(query);
+  const finding = words.length > 0;
+  const pools = new Map(GROUPS.map(([id]) => [id, []]));
+  const busy = (t) => t.kids.some((k) => !done(k) && (k.status === "doing" || waits(k) || busy(k)));
+  const listed = { [DOING]: (t) => !busy(t), [TODO]: (t) => t.kids.every(done), [DONE]: (_t, parent) => !parent || !done(parent) };
+  for (const s of shown) {
+    const gone = closed.has(s.id);
+    const walk = (tasks, parent, above) => tasks.forEach((task) => {
+      const group = groupOf(task);
+      const own = task.importance;
+      const has = own === "normal" ? above : own;
+      if (finding ? matches(task, words) : listed[group]?.(task, parent) ?? true) {
+        const when = group === DONE ? task.finished ?? task.changed : sort === "created" || (isAsked(task) && sort === "importance") ? task.created : task.changed;
+        pools.get(group).push({
+          kind: "task", id: task.id, task, space: s.id, gone, group, depth: 0, kids: 0, open: false, hit: finding, when, where: placeOf(heads && s, parent),
+          got: has !== own && !isAsked(task) && group !== DONE ? has : null, rank: own === "high" ? 0 : has === "high" ? 1 : has === "low" ? 3 : 2,
+        });
+      }
+      walk(task.kids, task, has);
+    });
+    walk(s.tasks, null, "normal");
+  }
+  const latest = LATEST[sort];
+  const by = {
+    [DONE]: (a, b) => b.when - a.when,
+    ask: (a, b) => a.gone - b.gone || (latest ?? sooner)(a.task, b.task),
+    task: (a, b) => a.gone - b.gone || (latest ? 0 : a.rank - b.rank) || (latest ?? LATEST.changed)(a.task, b.task),
+  };
+  for (const [id, pool] of pools) pool.sort(id === DONE ? by[DONE] : id === ASKS || id === WENT ? by.ask : by.task);
+  const hidden = (id) => id === DONE && hideDone && !finding;
+  if (![...pools].some(([id, pool]) => pool.length && !hidden(id))) return [];
+  const rows = [];
+  for (const [id, name] of GROUPS) {
+    const all = pools.get(id);
+    const add = id === TODO && space && !finding;
+    if (hidden(id) || (!all.length && !add)) continue;
+    const open = finding || !folded.has(id);
+    rows.push({ kind: id === ASKS ? ASKS : "group", id, group: id, name, depth: 0, count: all.length, kids: all.length, open });
+    if (!open) continue;
+    const some = id === DONE && !allDone && !finding ? all.slice(0, FEW) : all;
+    rows.push(...some);
+    if (some.length < all.length) rows.push({ kind: "more", id: "more", group: id, depth: 0, count: all.length - some.length, kids: 0 });
+    if (add) rows.push({ kind: "add", id: "add", group: id, space, depth: 0, kids: 0, only: true });
+  }
+  return lines(rows);
 }
 
 // ---- the plan
@@ -341,6 +418,14 @@ export function planNews(was, now) {
 // or else the last one under its parent. Here it gets its row.
 export function withDraft(rows, draft) {
   if (!draft) return rows;
+  if (rows[0]?.group) {
+    // By status, it is at the end of what is to do, until it is sorted in.
+    const row = { kind: "draft", id: "draft", space: draft.space, group: TODO, depth: 0, kids: 0 };
+    const last = rows.findLastIndex((r) => r.group === TODO);
+    const past = rows.findIndex((r) => r.group === DONE);
+    const at = last >= 0 ? (rows[last].kind === "add" ? last : last + 1) : past >= 0 ? past : rows.length;
+    return lines([...rows.slice(0, at), row, ...rows.slice(at).filter((r) => r.kind !== "add")]);
+  }
   const anchor = rows.findIndex((r) => r.kind === "task" && r.id === (draft.after ?? draft.parent));
   const depth = anchor < 0 ? 0 : rows[anchor].depth + (draft.after ? 0 : 1);
   let i = anchor + 1;
@@ -354,16 +439,18 @@ export function withDraft(rows, draft) {
 export function putTask(spaces, { space, parent, after }, id, title, body = null) {
   const up = parent ? find(spaces, parent)?.task : null;
   const list = up?.kids ?? spaces.find((s) => s.id === space)?.tasks;
-  const task = { id, title, body, status: "todo", assignee: null, importance: "normal", kids: [] };
+  const now = Date.now();
+  const task = { id, title, body, created: now, changed: now, status: "todo", assignee: null, importance: "normal", kids: [] };
   const at = list?.findIndex((t) => t.id === after) ?? -1;
   list?.splice(at < 0 ? list.length : at + 1, 0, task);
   return [...spaces];
 }
 
-export function nestDraft(spaces, draft, how) {
+// `away`: which tasks aren't shown where they are kept, in this and the next ones.
+export function nestDraft(spaces, draft, how, away = waits) {
   const { space, parent, after } = draft;
   if (how === "unnest") return parent ? { space, parent: find(spaces, parent)?.parent?.id ?? null, after: parent } : draft;
-  const above = after ?? (parent ? find(spaces, parent)?.task.kids : spaces.find((s) => s.id === space)?.tasks)?.findLast((t) => !waits(t))?.id;
+  const above = after ?? (parent ? find(spaces, parent)?.task.kids : spaces.find((s) => s.id === space)?.tasks)?.findLast((t) => !away(t))?.id;
   return above ? { space, parent: above, after: null } : draft;
 }
 
@@ -434,24 +521,24 @@ export function landing(rows, i, frac, want, moving, space) {
 }
 
 // The command for a landing, or null where the task would stay in its place.
-export function moveArgs(spaces, id, to) {
+export function moveArgs(spaces, id, to, away = waits) {
   const from = find(spaces, id);
   if (!from || !to) return null;
   const siblings = to.parent ? find(spaces, to.parent)?.task.kids : spaces.find((s) => s.id === to.space)?.tasks;
   if (!siblings) return null;
-  if (siblings === from.siblings && (siblings.slice(from.at + 1).find((t) => !waits(t))?.id ?? null) === to.before) return null;
+  if (siblings === from.siblings && (siblings.slice(from.at + 1).find((t) => !away(t))?.id ?? null) === to.before) return null;
   if (to.before) return ["move", id, "--before", to.before];
   if (to.parent) return ["move", id, "--under", to.parent];
   return ["--space", to.space, "move", id]; // the end of its list
 }
 
 // What the keyboard's moves mean: the same as dragging, one step at a time.
-export function keyMove(spaces, members, closed, id, how) {
+export function keyMove(spaces, members, closed, id, how, away = waits) {
   const at = find(spaces, id);
   if (!at) return null;
   const { parent, space } = at;
   // Past what isn't shown there, or the task would seem to stay where it is.
-  const siblings = closed.has(space) ? at.siblings : at.siblings.filter((t) => t.id === id || !waits(t));
+  const siblings = closed.has(space) ? at.siblings : at.siblings.filter((t) => t.id === id || !away(t));
   const i = siblings.findIndex((t) => t.id === id);
   if (how === "nest") return i > 0 ? ["move", id, "--under", siblings[i - 1].id] : null;
   if (how === "unnest") return parent ? ["move", id, "--after", parent.id] : null;
@@ -480,7 +567,8 @@ export function nearest(before, rows, id) {
   if (at < 0) return first?.id ?? null;
   const after = before.slice(at + 1).find((r) => ids.has(r.id));
   const ahead = before.slice(0, at).reverse().find((r) => ids.has(r.id));
-  const same = (r) => r && !isHead(r) && r.depth === before[at].depth && r.space === before[at].space;
+  const { depth, space, group } = before[at];
+  const same = (r) => r && !isHead(r) && (group ? r.group === group : r.depth === depth && r.space === space);
   return (same(after) ? after : same(ahead) ? ahead : after ?? ahead ?? first)?.id ?? null;
 }
 
@@ -504,7 +592,7 @@ export const guess = (row, room) => {
   const it = row.task ?? row.item;
   if (!it || isHead(row)) return 38;
   const lines = Math.max(1, Math.ceil((it.title.length * 6.7) / Math.max(60, room)));
-  const second = row.task ? it.body || it.plan || it.ask : it.id || it.gist || it.labels.length || it.needs.length;
+  const second = row.task ? row.where || it.body || it.plan || it.ask : it.id || it.gist || it.labels.length || it.needs.length;
   return 14 + lines * 18 + (second ? 17 : 0);
 };
 
@@ -548,6 +636,14 @@ export function ago(at, now) {
   const [name, size] = units.findLast(([, size]) => s >= size);
   const n = Math.floor(s / size);
   return `${n} ${name}${n > 1 ? "s" : ""} ago`;
+}
+
+// The same in a few letters, for a row: "5m", "3h", "2d".
+export function age(at, now) {
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 60) return "now";
+  const [name, size] = [["m", 60], ["h", 3600], ["d", 86400], ["mo", 2629800], ["y", 31557600]].findLast(([, size]) => s >= size);
+  return `${Math.floor(s / size)}${name}`;
 }
 
 // "Finish “X”" happened: "Finished “X”".
