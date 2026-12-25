@@ -126,6 +126,7 @@ export const states = {
   "editing a title": (v) => { v.place.task = long.id; v.edit = { id: long.id, on: "title", text: "" }; v.field.set_value(long.title); v.notes.set_value("Its first line shows here\nand this one doesn't"); },
   "finishing, slowly": (v) => { v.slow = true; v.acting = new Set([long.id]); },
   "a line to drop on": (v) => dragging(v, (rows) => ({ mode: "line", space: "auth", parent: first.id, before: null, depth: 1, after: rows.findIndex((r) => r.id === decision.id) - 1 })),
+  "dragged out to a chat": (v) => { dragging(v, () => null); v.drag.out = true; },
   "a task to drop into": (v) => dragging(v, (rows) => ({ mode: "into", space: "auth", parent: decision.id, before: null, row: rows.findIndex((r) => r.id === decision.id) })),
   "a message": (v) => { v.note = { text: "Finished “Rotate tokens on refresh”", undo: true }; v.streak = { n: 5, at: now }; },
   "an error": (v) => { v.note = { text: "no task xyz", bad: true }; },

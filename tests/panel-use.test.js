@@ -348,6 +348,78 @@ test("dragging", async () => {
   assert.equal(panel.drag, null);
 });
 
+test("a task is dragged into a chat", async () => {
+  const made = JSON.parse(cli("--space", "s2", "add", "Rotate tokens")).id;
+  cli("--space", "s2", "add", "Other");
+  await reread();
+  const path = join(DIR, `herdbook/tasks/${made}-rotate-tokens.md`);
+  const written = async () => {
+    for (let i = 0; i < 50 && !existsSync(path); i++) await new Promise((go) => setTimeout(go, 4));
+    const text = readFileSync(path, "utf8");
+    rmSync(path);
+    return text;
+  };
+  const row = () => drawn(`task-${made}`);
+  const press_ = () => row().on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, now());
+  const bounds = { x: 100, y: 50, width: 360, height: 600 };
+  const move = async (x) => { drawn("body").on.on_window_mouse_move({ pressed_button: "left", position: { x, y: 90 }, bounds }, now()); await settle(); };
+  const release = async () => { drawn("body").on["on_window_mouse_up:left"]({}, now()); await settle(); };
+
+  // Herdr types the path where it is dropped, so the file has to be there by then.
+  assert.deepEqual(row().$drag_paths, [path]);
+  const before = picture();
+  handle().focus();
+  await settle(); // you were in the terminal
+  press_();
+  assert.match(await written(), new RegExp(`Rotate tokens  \\^${made}\\n\\nA task from Herdbook, in auth`));
+  await move(200);
+  assert.match(words(), /Drop it here to move it, or on a chat to mention it/);
+  await move(20);
+  assert.equal(panel.drag.to, null);
+  host.ran = [];
+  await release();
+  await new Promise((go) => setTimeout(go, 80));
+  assert.equal(picture(), before, "nothing moves");
+  // What you type next is for the chat. In the list, it would change your tasks.
+  assert.deepEqual(host.ran, [["pane.focus", { terminal: "t7" }]]);
+
+  // In a filtered list it can't be moved, but it can be mentioned.
+  await press("/");
+  panel.query.type("Rotate");
+  await settle();
+  press_();
+  await written();
+  await move(200);
+  assert.match(words(), /Drop it on a chat to mention it/);
+  await release();
+  assert.match(words(), /Clear the filter to rearrange tasks/);
+  press_();
+  await move(200);
+  await move(20);
+  panel.note = null;
+  await release();
+  assert.doesNotMatch(words(), /Clear the filter/);
+  await new Promise((go) => setTimeout(go, 80));
+
+  // The title of what is open can be dragged as well.
+  await press("escape");
+  await written();
+  panel.enter(now(), made);
+  await settle();
+  assert.deepEqual(drawn("title").$drag_paths, [path]);
+  drawn("title").on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 } }, now());
+  await written();
+  host.ran = [];
+  drawn("title").on["on_window_mouse_up:left"]({ position: { x: 150, y: 60 }, bounds }, now());
+  await new Promise((go) => setTimeout(go, 80));
+  assert.deepEqual(host.ran, [], "a click on it");
+  drawn("title").on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 } }, now());
+  panel.list.focus();
+  drawn("title").on["on_window_mouse_up:left"]({ position: { x: 20, y: 60 }, bounds }, now());
+  await new Promise((go) => setTimeout(go, 80));
+  assert.deepEqual(host.ran, [["pane.focus", { terminal: "t7" }]]);
+});
+
 test("assigning and moving with the menus", async () => {
   cli("--space", "s2", "add", "A");
   await reread();

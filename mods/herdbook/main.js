@@ -34,7 +34,7 @@ const KEYS = [
   ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Edit the title", "e  or  double-click"],
   ["Next question for you", "n"], ["Choose an option, send the answer", "1 2 3  ⌘↩"],
   ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"],
-  ["Open its text, or close it", "o"], ["See its pictures large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
+  ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["See its pictures large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
   ["Next tab", "."], ["Back and forward", "[  ]"], ["Filter", "/"], ["Hide finished tasks", "d"], ["Back to the terminal", "esc"],
 ];
 const PLAN_KEYS = [
@@ -56,6 +56,7 @@ const load = (key, other) => { try { return JSON.parse(localStorage.getItem(key)
 // Where pictures are, as the app names it: from its own folder on. A list that is
 // elsewhere has none to show.
 const shelf = () => (DIR ? (DIR.startsWith(`${appHome()}/`) ? `${DIR.slice(appHome().length + 1)}/herdbook` : null) : "memory/herdbook");
+const folder = () => DIR ?? `${appHome()}/memory`; // where the list is
 const amber = (t) => (t.is_dark ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
 const stop = (_e, cx) => cx.stop_propagation();
 
@@ -250,7 +251,7 @@ export default class Herdbook extends View {
   // What the agent hears. Only the first answer counts: it has gone on since.
   answer(cx, { at }, answer) {
     cx.spawn(async () => {
-      const file = `${DIR ?? `${appHome()}/memory`}/herdbook/focus.json`;
+      const file = `${folder()}/herdbook/focus.json`;
       const text = await readTextFile(file);
       const wish = JSON.parse(text);
       if (wish.at === at && !wish.answer) await writeTextFile(file, JSON.stringify({ ...wish, answer }), text).catch(() => {}); // the next one is there already
@@ -299,17 +300,16 @@ export default class Herdbook extends View {
   watch(cx) {
     if (this.watching) return;
     this.watching = true;
-    const folder = DIR ?? `${appHome()}/memory`;
     cx.spawn(async (cx) => {
       for (let read = true; ; ) {
         const since = Date.now();
-        const heard = watchFolder(folder).catch(() => []); // first, so nothing falls between this and reading
+        const heard = watchFolder(folder()).catch(() => []); // first, so nothing falls between this and reading
         if (read) {
           this.stale = true;
           cx.notify();
         }
         const paths = await heard;
-        read = !paths.length || paths.some((p) => p === folder || /\/herdbook\.db/.test(p));
+        read = !paths.length || paths.some((p) => p === folder() || /\/herdbook\.db/.test(p));
         if (!paths.length && Date.now() - since < RETRY) await new Promise((go) => cx.timer.after(RETRY, go));
       }
     });
@@ -833,8 +833,10 @@ export default class Herdbook extends View {
     }, { id, quiet: true, done: () => this.reveal(id) });
   }
 
+  filtering() { return this.finding && Boolean(this.query.value().trim()); }
+
   filtered(cx) {
-    if (!this.finding || !this.query.value().trim()) return false;
+    if (!this.filtering()) return false;
     this.tell(cx, "Clear the filter to rearrange tasks");
     return true;
   }
@@ -1136,6 +1138,7 @@ export default class Herdbook extends View {
     this.place.task = row.id;
     const x = (e.local_position?.x ?? 0) / this.zoom();
     this.drag = { id: row.id, x: e.position.x, y: e.position.y, grab: x - gutter(row.depth) };
+    this.refer(cx, row.id);
     cx.notify();
   }
 
@@ -1149,8 +1152,8 @@ export default class Herdbook extends View {
     const zoom = this.zoom();
     if (!d.on) {
       if (Math.hypot(e.position.x - d.x, e.position.y - d.y) < 5 * zoom) return;
-      if (this.filtered(cx)) { this.drag = null; return cx.notify(); }
       d.on = true;
+      d.fixed = this.filtering(); // it can only go to a chat
       d.moving = new Set();
       const walk = (t) => { d.moving.add(t.id); t.kids.forEach(walk); };
       walk(this.get(d.id).task);
@@ -1158,13 +1161,14 @@ export default class Herdbook extends View {
     }
     const { bounds: b, position: p } = e;
     d.at = { x: (p.x - b.x) / zoom, y: (p.y - b.y) / zoom, width: b.width / zoom, height: b.height / zoom };
-    if (p.x < b.x - 12 || p.x > b.x + b.width + 12 || p.y < b.y - 12 || p.y > b.y + b.height + 12) d.over = d.to = null;
+    d.out = p.x < b.x - 12 || p.x > b.x + b.width + 12 || p.y < b.y - 12 || p.y > b.y + b.height + 12;
+    if (d.out) d.over = d.to = null;
     cx.notify();
   }
 
   dragOver(e, cx, id) {
     const d = this.drag;
-    if (!d?.on) return;
+    if (!d?.on || d.fixed) return;
     const x = e.local_position.x / this.zoom();
     this.aim(cx, { id, part: e.local_position.y / e.bounds.height, want: Math.round((x - d.grab - LEAD) / STEP) });
   }
@@ -1211,6 +1215,8 @@ export default class Herdbook extends View {
     const d = this.drag;
     this.drag = null;
     if (!d?.on) return;
+    if (d.out) this.toChat(cx);
+    else if (d.fixed) this.filtered(cx);
     const { to, id } = d;
     if (to) {
       if (to.parent) this.unfold(to.parent);
@@ -1218,6 +1224,33 @@ export default class Herdbook extends View {
       this.act(cx, () => moveArgs(this.spaces, this.real(id), to), { id, done: () => this.reveal(id) });
     }
     cx.notify();
+  }
+
+  // ---- mentioning a task in a chat
+
+  // Dropped on a terminal, a file's path is typed there, without Enter. That is
+  // all Herdr can drop, and only Herdr knows which terminal the pointer is on. So
+  // there is a file that says which task it is, and any agent can read it.
+  mention(id) {
+    const { file } = this.get(id)?.task ?? {};
+    return file ? [`${folder()}/herdbook/tasks/${file}`] : null;
+  }
+
+  // Writes it as the task is now. It is pressed before it can be dropped.
+  refer(cx, id) {
+    if (!this.mention(id)) return;
+    cx.spawn(async (cx) => {
+      try { await this.call(["refer", id]); } catch (e) {
+        this.tell(cx, `It can't be mentioned in a chat: ${e.message}`, { bad: true });
+        cx.notify();
+      }
+    });
+  }
+
+  // What you type next is for the chat it was dropped on. In the list, it would
+  // change your tasks.
+  toChat(cx) {
+    cx.timer.after(50, () => { if (this.list.is_focused() && this.terminal) run("pane.focus", { terminal: this.terminal }); });
   }
 
   // ---- pieces
@@ -1313,6 +1346,7 @@ export default class Herdbook extends View {
     const few = all.length > 3 ? [all[0], null, all.at(-1)] : all; // the ones nearest to it, and the way back
     const slash = () => div().flex_none().text_color(t.dim).child("/");
     const { title } = planKey(id) ? this.row(id).item : this.get(id).task;
+    const file = this.mention(id);
     return v_flex().flex_none().pb(11).border_b(1).border_color(t.border)
       .child(h_flex().h(42).flex_none().pl(12).pr(8).gap(2).items_center()
         .child(h_flex().flex_1().min_w(0).items_center().text_size(12.5).children(few.flatMap((part, i) => [
@@ -1320,7 +1354,13 @@ export default class Herdbook extends View {
           part ? this.crumb(part, t, i ? `up-${i}` : "up") : div().id("between").flex_none().px(4).text_color(t.muted).tooltip(all.slice(1, -1).map(([label]) => label).join(" / ")).child("…"),
         ])))
         .children(buttons))
-      .child(div().id("title").max_h(168).overflow_y_scrollbar().px(16).text_size(15).line_height("21px").font_semibold().child(title));
+      .child(div().id("title").max_h(168).overflow_y_scrollbar().px(16).text_size(15).line_height("21px").font_semibold().child(title)
+        .when(Boolean(file), (el) => el.cursor_grab().tooltip("Drag it into a chat to mention it").drag_paths(file)
+          .on_mouse_down("left", (_e, cx) => { this.held = true; this.refer(cx, id); })
+          .on_window_mouse_up("left", ({ position: { x }, bounds: b }, cx) => {
+            if (this.held && b && (x < b.x || x > b.x + b.width)) this.toChat(cx);
+            this.held = false;
+          })));
   }
 
   header(t) {
@@ -1361,7 +1401,8 @@ export default class Herdbook extends View {
 
   foot(t) {
     const strip = (...children) => h_flex().h(28).flex_none().px(12).gap(12).items_center().border_t(1).border_color(t.border).text_size(11.5).text_color(t.muted).overflow_hidden().children(children);
-    const { note } = this;
+    const { note, drag } = this;
+    if (drag?.on) return strip(div().flex_1().min_w(0).truncate().child(drag.fixed ? "Drop it on a chat to mention it" : "Drop it here to move it, or on a chat to mention it"));
     if (this.slow) return strip(icon("spinner", 12, t.muted).spin(900), this.acting.size ? "Saving" : "Loading");
     if (note) {
       const { n } = this.streak;
@@ -1457,6 +1498,7 @@ export default class Herdbook extends View {
     return h_flex().id(`task-${id}`).relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).on_size_change((size) => this.measured(id, size))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
       .on_mouse_down("left", (e, cx) => { if (!editing) this.press(e, cx, row); })
+      .when(!editing && Boolean(task.file), (el) => el.drag_paths(this.mention(id)))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.actions(id); cx.notify(); })
       .children(this.lines(row, t))
       .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
@@ -1966,7 +2008,7 @@ export default class Herdbook extends View {
         .on_window_mouse_move((e, cx) => { if (this.drag) this.dragTo(e, cx); else if (e.pressed_button === "left") this.scrolled(cx); })
         .on_window_mouse_up("left", (_e, cx) => { if (this.drag) this.drop(cx); else this.scrolled(cx); })
         .child(this.body(t))
-        .when(Boolean(this.drag?.on && this.drag.at), (el) => el.child(this.ghost(t)))
+        .when(Boolean(this.drag?.on && this.drag.at && !this.drag.out), (el) => el.child(this.ghost(t)))
         .when(Boolean(this.menu), (el) => el.child(this.sheet(t))))
       .child(this.foot(t));
   }
