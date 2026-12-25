@@ -5,6 +5,7 @@ mod links;
 mod ops;
 mod pictures;
 mod plan;
+mod skill;
 mod store;
 mod tell;
 
@@ -237,6 +238,9 @@ enum Cmd {
         #[arg(long, value_name = "ID", hide = true)]
         have: Option<String>,
     },
+    /// Teach your agents to use the list
+    #[command(subcommand)]
+    Skill(Skill),
     /// Show the spaces, or add one
     Spaces {
         /// Add a space with this name
@@ -248,6 +252,24 @@ enum Cmd {
         /// Take over Herdr's spaces: a JSON array of {id, name, parent}
         #[arg(long, value_name = "JSON", conflicts_with = "add")]
         sync: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum Skill {
+    /// Install the skill for your agents, or bring it up to date
+    Install {
+        /// Another folder for skills: a project's, or that of an agent with one of its own [default: ~/.agents/skills, with links from Claude and Antigravity]
+        #[arg(long = "in", value_name = "FOLDER")]
+        folder: Option<PathBuf>,
+    },
+    /// Show what it says
+    Show,
+    /// Take it away again
+    Uninstall {
+        /// The folder it was installed in
+        #[arg(long = "in", value_name = "FOLDER")]
+        folder: Option<PathBuf>,
     },
 }
 
@@ -452,6 +474,18 @@ fn run(cli: Cli) -> Result<String> {
     } = cli.command
     {
         return show_plan(row, all, repo, have, cli.json);
+    }
+    if let Cmd::Skill(what) = cli.command {
+        let text = match what {
+            Skill::Install { folder } => skill::install(folder)?,
+            Skill::Show => skill::show(),
+            Skill::Uninstall { folder } => skill::uninstall(folder)?,
+        };
+        return Ok(if cli.json {
+            format!("{}\n", json!({ "text": text }))
+        } else {
+            text
+        });
     }
     let mut cli = cli;
     let dir = dir(cli.dir.take())?;
@@ -717,7 +751,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             );
         }
 
-        Cmd::Plan { .. } | Cmd::Links { .. } | Cmd::Fetch { .. } | Cmd::Deliver => {
+        Cmd::Plan { .. } | Cmd::Skill(_) | Cmd::Links { .. } | Cmd::Fetch { .. } | Cmd::Deliver => {
             unreachable!("handled above")
         }
         Cmd::Ask {

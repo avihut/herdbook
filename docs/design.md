@@ -4,8 +4,11 @@ How Herdbook should look and behave, and why. The [mock](mock/index.html) shows 
 
 ## The parts
 
-- **`herdbook`**, a command in Rust with SQLite built in. It holds every rule: what finishing means, the history, undo, messages to agents.
+- **`herdbook`**, a command in Rust with SQLite built in. It holds every rule: what finishing means, the history, undo, what agents are told.
 - **A mod for Herdr**, in plain JavaScript as Herdr runs it. It draws, handles keys and dragging, and calls the command. The one rule it keeps for itself is where a dragged task lands, because dragging can't wait for a program to start.
+- **A second mod for the pane** that shows one task. It is the first one with another view on top, so reading, undo and errors work the same in both.
+- **A third one** that shows pictures large.
+- **[A skill](../skills/herdbook/SKILL.md)** that teaches agents to use the command. See [Agents](#agents).
 
 A mod can't open a database, and its file functions can't append, lock or rename. So everything goes through the command, which agents use as well.
 
@@ -42,6 +45,7 @@ Called by a mod inside Herdr, an action on a short list takes 20 ms, and the pan
 | Field | Values | In the list |
 | --- | --- | --- |
 | Status | to do, in progress, done | the checkbox: empty, half filled, ticked |
+| Question | options, a recommendation, what its asker went on with, the answer | `?` or a dashed tick in the checkbox |
 | Assignee | you, or an agent: a role in a space | a round initial in the space's color |
 | Importance | high, normal, low | an arrow, nothing for normal |
 | Text | Markdown | a page icon and its first line |
@@ -103,22 +107,83 @@ Not there yet: plans on other machines, files in other places than `docs/plan.md
 - `herdbook plan` prints the open rows, `herdbook plan S1.2` one of them in full, and `herdbook add --plan S1.2` makes it a task.
 - An agent changes the list with the same command. Herdr says which agent is in which terminal, so its changes carry its name.
 - Its changes appear at once and are named, with their own Undo. They never move your selection, and wait while you type or drag.
+- **An agent can point at a task.** When you ask which one it means, it runs `herdbook focus ID`, and the task opens beside its terminal: in the list and the pane if they are there, otherwise in a list that opens for it. This is the one time an agent moves your selection. `[` goes back to where you were.
+  - Your keyboard stays where it is. While you type or drag in the list, it waits.
+  - Your tab never changes. If you are in another one, the task is there when you come back within the hour.
+  - The agent hears what became of it, so it can name the task in words if nothing could be shown. Nothing in the list changes, and there is nothing to undo.
 - **Assigning is a label.** Nothing is sent. An agent that wants to hear about its tasks runs `herdbook listen`, and the assign menu shows who is listening.
-- `herdbook ask` puts a decision in the list. Asking is opting in to its answer.
+- `herdbook ask` puts a decision in the list. Asking is opting in to its [answer](#decisions-and-bodies).
+- **A skill tells them how.** It is part of the command, so it always fits the version that is installed, and a test reads every example in it as a command. `herdbook skill install` puts it where most agents look, and links it for those with a folder of their own.
+
+### No headings
+
+Agents tend to add tasks as headings, such as "Waiting on you" or "Can wait", and to put the real ones under them. That breaks what nesting means: finishing a task finishes everything under it. What they are after is there already, as a status, an importance or a decision, and the list groups by it. So there are no sections, and the skill says what to use instead. What is left are topics, and those are for [labels](roadmap.md).
 
 ## Decisions and bodies
 
 A task's text opens in a pane beside the agent, not in a dialog. The list stays in reach, and the pane follows the selection.
 
 - The open task has a blue bar at its left edge, and the pane has the same bar.
-- A task with options is a decision. Its checkbox shows `?`, it counts as "Needs you", and the Tasks button shows how many are waiting.
-- `1` `2` `3` choose, `⌘↩` sends. Choosing does nothing until it is sent, one option can be recommended, and none is preselected. There is always a field for an answer that isn't on the list.
-- The answer goes to the agent when Undo disappears. Undoing it later reopens the question and tells the agent. The agent may have acted on it by then: undo can't help that.
-- Screenshots have a full-size view, side by side.
+- The pane is split off the terminal, to its right. If that has fewer than 145 columns, or there is none, the text takes the place of the list instead.
+- `o` opens and closes it. So does `esc`, in either of the two. The keyboard stays in the list, and keys that are about the list work in the pane as well.
+- At the top is where the task is: its space, and the tasks above it. Each of them opens. Below that is its title, in full however long it is, and nowhere else. Both stay while the text scrolls.
+- What can be done with it is at the bottom: "Mark as done" for a task, "Send answer" for a question.
 
-A text may come from an agent that read something it shouldn't trust. So nothing in it loads by itself: HTML is shown as text, images as links, and only web links open, when clicked.
+A question is a task, so it can be moved, nested and assigned like any other.
 
-Text is edited with Herdr's own Markdown editor. It styles what you type and keeps the marks visible. Editors that hide them, as Linear's does, are made for the web, and mods can't show web pages.
+- It has a number, counted per project and never given out twice. `#12` is how you and the agents speak of it.
+- Its checkbox shows `?` until it is answered. It can't be ticked off: `space` opens it. Finishing the task above closes it without an answer.
+- `1` `2` `3` choose, `⌘↩` sends, `n` goes to the next one. Choosing does nothing until it is sent, one option can be recommended, and none is preselected. There is always a field for a note, or for an answer that isn't on the list. What isn't sent yet is kept when you look at something else.
+- **Assumed:** an agent that can't wait goes on with one of its options and says which (`herdbook ask --assume 1`). Its checkbox has a dashed tick, and it doesn't count as waiting. You keep the choice or change it, and the agent hears either.
+- `herdbook waiting` lists what waits in the project. A button that opens the list can show how many there are.
+
+### Waiting on you
+
+What waits for an answer is in a group at the top of each tab, and not where it is kept: an agent is standing still because of it.
+
+- The important ones come first, then those that have waited longest. An agent says how important it is when it asks (`--importance high`), and `p` changes it. `n` and `herdbook waiting` have the same order.
+- The line under a question says which space and task it belongs to. What is under it comes along. Once it is answered, it is back in its place.
+- What was assumed stays in its place, since nobody waits for it. So do the questions of a closed space.
+- The group sorts itself, so nothing can be moved into it or within it. A question can still be dragged [into a chat](#into-a-chat).
+- It folds like a space. In a tab with a single space, the other tasks get a heading, "Tasks". Without open questions there is neither.
+- The View menu can switch the group off. Then questions stay where they are kept and can be moved like any task, and `n` still goes through them.
+- An option can have a [picture](#pictures). `c` shows them large, side by side or one at a time, and `1` `2` `3` choose there too.
+
+### How an agent hears of it
+
+- **The answer is typed into the terminal that asked,** as `Herdbook: Answer to #12 …`, when Undo disappears after six seconds. Undoing it before that tells nobody anything.
+- Undoing it later reopens the question and tells the agent. It may have acted on the answer by then: undo can't help that.
+- An agent that has nothing else to do runs `herdbook wait 12` and gets the answer there. Then nothing is typed.
+- It is typed only while an agent of that name, or in that space, still runs in the terminal. In a shell, the text would be a command. If nobody is there, the pane says so.
+- An agent that is busy with a question of its own hears it as soon as it can. Until then the pane says that it waits.
+- What each asker was last told is kept beside the list, not in it. So an undo can't make the list and the agent disagree: the two are compared after every change, and the difference is sent.
+- The message says when another agent answered, and not you.
+
+A text may come from an agent that read something it shouldn't trust. So reading it never loads anything: HTML is shown as text, the only images drawn are the copies described below, and only web links open, when clicked.
+
+### Pictures
+
+- A text names a file, as in `![The new page](shot.png)`, and an option gets one with `--picture 2=shot.png`. The command copies it into a folder beside the list, so it is still there when the agent's own file is gone. The app couldn't draw it from anywhere else either.
+- PNG and JPEG, up to 10 MB. A file that is missing or is something else is an error, and the agent hears of it at once.
+- A copy is named after what is in it and its size. So the same picture is there only once, and its place is kept while it is read. The panel draws nothing that has another name, and shows any other image as a link.
+- A picture is never drawn larger than it is. A click shows it large.
+
+### Links
+
+- Resting the pointer on a link shows a card: the title, the description and the picture that the page gives for this ([Open Graph](https://ogp.me)), and always the address it really leads to.
+- The pages are asked when a text is saved, by the command. Reading a text asks nobody, so a page can't learn that you did. The answer is kept beside the list. A page that said nothing is asked again at the earliest a day later, when a text with its link is saved.
+- Only public addresses are asked, at each step of a redirect: a text must not make this computer ask its own network. No cookies or passwords are sent, and a link that has a password in it is left out. Still, the site sees that somebody asked. `HERDBOOK_PREVIEWS=off` ends all of it.
+- Herdr doesn't tell a mod that the pointer is on a link inside a text. So paragraphs and lists with links are drawn word by word, and can't be selected with the mouse. Links in tables, quotes, headings and rows of the plan open as well, but have no card.
+
+### Writing them
+
+- **Below the title.** While you type a title there is a line under it, "Add a description". `⇧↩` or a click goes there, `↩` starts a new line, and `⌘↩` saves both, as one change. Left empty, it goes away. A title is quick to type and most tasks need no more, so the text never stands in the way.
+- **In the pane.** A text that is long or has pictures would push the list apart. Below its title there is only its first line, and `e` in the pane edits all of it. So does the button there.
+- **A question's text is the asker's.** Its title can be edited, and there is a field for the answer.
+- **Nothing that was written is lost by accident.** Clicking elsewhere saves it. `esc` goes back to the title, and in the pane it saves. A text without a title gets its first line as one. A long text that couldn't be saved stays in its field.
+- Only what you changed is saved, so an agent's newer text isn't replaced when you correct a title.
+
+It is a plain field for now. Next is Herdr's own Markdown editor. It styles what you type and keeps the marks visible. Editors that hide them, as Linear's does, are made for the web, and mods can't show web pages.
 
 ## History and undo
 
@@ -147,17 +212,37 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 - The label hangs below the pointer, so it never covers the line.
 - Resting on something folded opens it, and the edges scroll. Escape cancels.
 
+### Into a chat
+
+- Dropped on a terminal instead, the task is mentioned there: the path of a file about it is typed into the chat, and you go on writing. Nothing is sent, and nothing in the list moves. The title of an open task can be dragged in the same way.
+- Why a file: it is what Herdr lets a mod drop on a terminal, and only Herdr knows which one the pointer is on. It also works with any agent, whether it knows Herdbook or not, and Herdr copies it along to a terminal on another machine.
+- The file is in `herdbook/tasks/` beside the list. Its name starts with the task's ID and then says which one it is, as in `k3f-rotate-tokens.md`. It holds what `herdbook show` prints, where the task is, and what is under it, as of the moment it was dragged. It says how to get the current state.
+- Afterwards the keyboard is in the terminal. What you type next is for the chat, and in the list it would change your tasks.
+- A filtered list can't be rearranged, but its tasks can still be dropped on a chat.
+
 ## Keyboard
 
-Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one. `?` lists them all. What the keyboard does takes effect at once, without animation.
+Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits. `?` lists them all. What the keyboard does takes effect at once, without animation.
+
+## The outline, or by status
+
+Two views of the same list. The View menu, which opens below its button in the header (`⇧V`), switches between them, and so does `v`. The panel remembers which one it was, how it was sorted, and the other settings in that menu. The menu shows all of them in either view, and choosing how to sort goes to the list by status.
+
+- **The outline** is arranged by hand, and what a panel starts with.
+- **By status** is one flat list in groups: waiting on you, assumed, in progress, to do, done. Only those in use are there, and "To do" always is in a tab with a space of its own, since new tasks go there.
+- It lists what can be acted on. A task with others under it comes when those are finished, and of nested tasks in progress only the deepest is there. What was finished along with its parent isn't listed either. Questions always are, those of a closed space last. A filter looks at everything.
+- The line under a title says where the task belongs, and the time at its end when it was last changed, created or finished. In a narrow panel the time is there only if it is what the list is sorted by.
+- **Sorted by importance,** then by what changed last; or by last changed, or by created. Importance carries down: what is under something important comes right after what is important itself, with a paler arrow.
+- What is done is sorted by when it was finished, the latest five first, and more when asked. Finishing a task selects the next one, so a list can be gone through with `space`.
+- A list that sorts itself can't be arranged by hand, so moving and nesting are off there, and it says so. Dragging a task to another group changes its status. A question leaves its group when it is answered.
+- What an agent points at, and a row of the plan that became a task, have to be shown. If such a task isn't listed by status, the panel goes to the outline for it.
 
 ## Look
 
-- Nothing that appears on hover may make a line wrap differently, and neither may editing a title.
+- Nothing that appears on hover may make a line wrap differently, and neither may editing a title. The buttons of a row (edit it, new subtask) fade in where the pointer is, in a place that is always kept for them.
 - **Whatever waits, shows it.** Before the first list there are placeholder rows and counts. A change that takes longer than 200 ms turns its checkbox into a spinner. A new task is in the list at once and is saved behind it, so the next one can be typed right away.
 - Counts sit on a small surface of their own, so they don't read as part of the name.
 - Only the rows in view are drawn. A mod gets little time per frame, and a row costs up to a millisecond on a busy machine.
-- Two views of the same list, switched with `v`: the outline, arranged by hand, and by status, sorted by importance or time with what was finished last at the end.
 - Colors, tree lines and the focus border are Herdr's own. Checkboxes are square, because round marks already mean agent status there.
 
 ## References

@@ -1164,3 +1164,52 @@ fn a_task_as_a_file() {
         json!(name)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn the_skill_is_installed_and_taken_away() {
+    let dir = desk();
+    let home = TempDir::new().unwrap();
+    let at = |path: &str| home.path().join(path);
+    std::fs::create_dir_all(at(".gemini/config/skills/herdbook")).unwrap();
+    std::fs::create_dir(at(".claude")).unwrap();
+    let skill = |args: &[&str]| {
+        let mut c = command(&dir, &[&["skill"], args].concat());
+        let out = c.env("HOME", home.path()).output().unwrap();
+        (
+            out.status.success(),
+            String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let (ok, said) = skill(&["install"]);
+    assert!(ok && said.contains("Linked from"), "{said}");
+    assert!(
+        said.contains("something else: "),
+        "a skill of that name: {said}"
+    );
+    let linked = at(".claude/skills/herdbook/SKILL.md");
+    assert!(
+        std::fs::read_to_string(&linked)
+            .unwrap()
+            .contains("name: herdbook")
+    );
+
+    // Again, over what is there. What others put beside it stays.
+    std::fs::write(at(".agents/skills/herdbook/SKILL.md"), "old").unwrap();
+    std::fs::write(at(".agents/skills/herdbook/mine.md"), "mine").unwrap();
+    let (_, said) = skill(&["install"]);
+    assert!(!said.contains("Linked"), "{said}");
+    assert_ne!(std::fs::read_to_string(&linked).unwrap(), "old");
+    assert!(skill(&["uninstall"]).0);
+    assert!(std::fs::symlink_metadata(at(".claude/skills/herdbook")).is_err());
+    assert!(at(".agents/skills/herdbook/mine.md").exists());
+    assert!(at(".gemini/config/skills/herdbook").exists());
+    let (ok, said) = skill(&["uninstall"]);
+    assert!(!ok && said.contains("isn't installed"), "{said}");
+
+    // For one project or one agent, there are no links.
+    let one = at("project/.claude/skills");
+    let (ok, said) = skill(&["install", "--in", one.to_str().unwrap()]);
+    assert!(ok && !said.contains("Linked"), "{said}");
+    assert!(one.join("herdbook/composing.md").exists());
+}
