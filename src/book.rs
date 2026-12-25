@@ -22,13 +22,73 @@ pub enum Status {
     Done,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    clap::ValueEnum,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Importance {
     Low,
     #[default]
     Normal,
     High,
+}
+
+/// What makes a task a decision: a question, and who wants to know.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ask {
+    /// Counted per project and never given out twice, so it can be cited.
+    pub num: i64,
+    pub by: String,
+    /// Where the answer goes. None when nobody can be reached there.
+    pub from: Option<Terminal>,
+    /// Without any, the answer is in one's own words.
+    pub options: Vec<Choice>,
+    pub recommended: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Terminal {
+    pub id: String,
+    /// Herdr's id of the space it was in.
+    pub space: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub title: String,
+    pub text: Option<String>,
+    /// What it looks like: the name of a copy, see `pictures`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Answer {
+    pub option: Option<usize>,
+    /// What that option was called, should the question change later.
+    pub choice: Option<String>,
+    /// A note, or an answer that wasn't among the options.
+    pub text: Option<String>,
+    pub by: String,
+}
+
+impl Answer {
+    /// The answer in one line.
+    pub fn gist(&self) -> &str {
+        (self.choice.as_deref())
+            .or(self.text.as_deref())
+            .unwrap_or_default()
+    }
 }
 
 /// Every field but `id` is part of what undo compares, so a new field is
@@ -50,6 +110,24 @@ pub struct Task {
     /// plan keeps the text: this is only a link.
     #[serde(default)]
     pub plan: Option<String>,
+    #[serde(default)]
+    pub ask: Option<Ask>,
+    /// The option its asker went on with, without waiting for an answer.
+    #[serde(default)]
+    pub assumed: Option<usize>,
+    #[serde(default)]
+    pub answer: Option<Answer>,
+}
+
+impl Task {
+    /// A question that nobody has answered, and that isn't closed either.
+    pub fn open_question(&self) -> bool {
+        self.ask.is_some() && self.answer.is_none() && self.status != Status::Done
+    }
+
+    pub fn option(&self, i: Option<usize>) -> Option<&Choice> {
+        self.ask.as_ref()?.options.get(i?)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

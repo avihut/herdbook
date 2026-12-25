@@ -42,20 +42,28 @@ impl Desk {
         self.now += 1;
         let now = self.now;
         let space = Slot::Space(self.spaces[dice.roll(self.spaces.len())].clone());
+        let spaces = self.store.spaces().unwrap();
         let made = self.store.change(by, now, |book, next| {
             let all = book.walk();
             let some = |dice: &mut Dice| all.get(dice.roll(all.len().max(1))).cloned();
             let Some(id) = some(dice) else {
-                return ops::add(book, next()?, space, usize::MAX, "First", by, now);
+                return ops::add(book, next.id()?, space, usize::MAX, "First", by, now);
             };
             let slot = match some(dice) {
                 Some(id) if dice.roll(4) > 0 => Slot::Task(id),
                 _ => space,
             };
+            let on = book.get(&id).expect("walked").clone();
             match dice.roll(kinds) {
+                // A question isn't ticked off, it is answered.
+                2 | 3 if on.open_question() => {
+                    let option = (dice.roll(3) > 0).then(|| dice.roll(2));
+                    let text = option.is_none().then(|| format!("Answer {now}"));
+                    ops::answer(book, &id, option, text, by)
+                }
                 0 | 1 => ops::add(
                     book,
-                    next()?,
+                    next.id()?,
                     slot,
                     usize::MAX,
                     &format!("Task {now}"),
@@ -82,7 +90,14 @@ impl Desk {
                 }
                 8 | 9 => {
                     let index = dice.roll(4);
-                    ops::place(book, &id, slot, index)
+                    let was = book.space(&id).cloned().expect("walked");
+                    ops::place(book, &id, slot, index)?;
+                    ops::renumber(book, &spaces, next, &id, &was)?;
+                    Ok("Move".into())
+                }
+                12 | 13 if on.answer.is_none() && on.status != Status::Done => {
+                    let assumed = (dice.roll(3) == 0).then_some(0);
+                    ops::ask(book, &spaces, next, &id, question(by, assumed))
                 }
                 10 => ops::remove(book, &id),
                 // Several things in one change, as editing the list as text will do.
@@ -98,6 +113,22 @@ impl Desk {
             }
         });
         made.unwrap()
+    }
+
+    /// No project has two questions with the same number.
+    fn check_numbers(&self, session: u64) {
+        let book = self.book();
+        let mut seen = std::collections::HashSet::new();
+        for id in book.walk() {
+            if let Some(ask) = &book.get(&id).unwrap().ask {
+                let space = book.space(&id).unwrap().clone();
+                assert!(
+                    seen.insert((space, ask.num)),
+                    "session {session}: {}",
+                    ask.num
+                );
+            }
+        }
     }
 
     /// Takes back or brings back one change from anywhere, by anybody.
@@ -121,34 +152,133 @@ fn undo_reaches_the_start_and_redo_the_end() {
         let mut dice = Dice(seed);
         let mut desk = Desk::new(&mut dice);
         let mut past = vec![desk.book()];
+        let mut plucked = false;
         for _ in 0..80 {
             let changed = match dice.roll(8) {
-                0 => desk.pluck("you", &mut dice),
-                _ => desk.act("you", &mut dice, 12).is_some(),
+                0 if seed % 2 == 0 => {
+                    plucked = true;
+                    desk.pluck("you", &mut dice)
+                }
+                _ => desk.act("you", &mut dice, 14).is_some(),
             };
+            // Taking back only an old move leaves a question its number from
+            // there. `numbered` then finds two.
+            if !plucked {
+                desk.check_numbers(seed);
+            }
             if changed {
                 past.push(desk.book());
             }
         }
         changes += past.len() - 1;
         for (i, was) in past.iter().enumerate().rev().skip(1) {
-            let done = desk.store.undo("you", false).unwrap();
+            let done = desk.store.undo("you", 1, false).unwrap();
             assert_eq!(done.outcome.kept, 0, "session {seed}, undo to {i}");
             assert_eq!(&desk.book(), was, "session {seed}, undo to {i}");
         }
-        assert!(desk.store.undo("you", false).unwrap().labels.is_empty());
+        assert!(desk.store.undo("you", 1, false).unwrap().labels.is_empty());
         for (i, was) in past.iter().enumerate().skip(1) {
-            desk.store.redo("you", false).unwrap();
+            desk.store.redo("you", 1, false).unwrap();
             assert_eq!(&desk.book(), was, "session {seed}, redo to {i}");
         }
-        assert!(desk.store.redo("you", false).unwrap().labels.is_empty());
+        assert!(desk.store.redo("you", 1, false).unwrap().labels.is_empty());
         // The whole session had no pause, so it is one run.
-        desk.store.undo("you", true).unwrap();
+        desk.store.undo("you", 1, true).unwrap();
         assert_eq!(desk.book(), past[0], "session {seed}, all at once");
-        desk.store.redo("you", true).unwrap();
+        desk.store.redo("you", 1, true).unwrap();
         assert_eq!(Some(&desk.book()), past.last(), "session {seed}, and back");
     }
     assert!(changes > 3_000, "{changes}");
+}
+
+fn question(by: &str, assumed: Option<usize>) -> ops::Question {
+    ops::Question {
+        by: by.into(),
+        from: None,
+        options: ["One: first", "Two"]
+            .map(|o| ops::choice(o).unwrap())
+            .into(),
+        recommended: Some(0),
+        assumed,
+        num: None,
+    }
+}
+
+/// Whatever is answered, taken back, moved or deleted, and however long it
+/// takes to say it: in the end every asker knows what became of its question,
+/// and never heard the same thing twice in a row.
+#[test]
+fn askers_hear_the_last_word() {
+    let mut said = 0;
+    for seed in 200..260 {
+        let mut dice = Dice(seed);
+        let mut desk = Desk::new(&mut dice);
+        for slot in desk.spaces.clone().into_iter().map(Slot::Space) {
+            for _ in 0..4 {
+                let assumed = (dice.roll(3) == 0).then_some(0);
+                ask(&mut desk.store, &slot, "agent", 1, assumed);
+            }
+        }
+        let mut last: HashMap<Id, String> = HashMap::new();
+        let mut sending = Vec::new();
+        let mut round = |desk: &mut Desk, dice: &mut Dice, last: &mut HashMap<_, _>, busy: bool| {
+            // Two programs at most send at the same time.
+            if sending.len() < 2
+                && let Some(message) = desk.store.claim(desk.now).unwrap()
+            {
+                sending.push(message);
+            }
+            if !sending.is_empty() && (!busy || dice.roll(2) == 0) {
+                let message = sending.remove(0);
+                let sent = match dice.roll(6) {
+                    0 if busy => Sent::Later,
+                    _ => Sent::Yes,
+                };
+                if let (Sent::Yes, Some(text)) = (&sent, &message.text) {
+                    said += 1;
+                    let was = last.insert(message.task.clone(), text.clone());
+                    assert_ne!(was.as_ref(), Some(text), "session {seed}");
+                }
+                desk.store.told(&message, &sent, desk.now, 500).unwrap();
+            }
+        };
+        for _ in 0..120 {
+            match dice.roll(6) {
+                0 => {
+                    // It may have asked again, or answered itself.
+                    desk.act("agent", &mut dice, 14);
+                    last.clear();
+                }
+                1 => {
+                    desk.store.undo("you", desk.now, false).unwrap();
+                }
+                2 => {
+                    desk.pluck("you", &mut dice);
+                }
+                _ => {
+                    desk.act("you", &mut dice, 14);
+                }
+            }
+            desk.now += [10, 1_000, 8_000][dice.roll(3)];
+            round(&mut desk, &mut dice, &mut last, true);
+        }
+        for _ in 0..600 {
+            desk.now += 8_000;
+            round(&mut desk, &mut dice, &mut last, false);
+        }
+        assert_eq!(desk.store.due().unwrap(), None, "session {seed}");
+        let book = desk.book();
+        let asked: Vec<Id> = {
+            let mut q = desk.store.db.prepare("select task from told").unwrap();
+            let rows = q.query_map([], |r| r.get(0)).unwrap();
+            rows.map(std::result::Result::unwrap).collect()
+        };
+        for id in asked {
+            let left = message(&desk.store.db, &book, &id).unwrap().unwrap().text;
+            assert_eq!(left, None, "session {seed}");
+        }
+    }
+    assert!(said > 300, "{said}");
 }
 
 #[test]
@@ -164,19 +294,19 @@ fn undo_leaves_what_others_did() {
             if dice.roll(3) == 0 {
                 desk.act("agent", &mut dice, 3);
             } else {
-                desk.act("you", &mut dice, 12);
+                desk.act("you", &mut dice, 14);
             }
             if dice.roll(9) == 0 {
-                desk.store.undo("you", dice.roll(2) == 0).unwrap();
+                desk.store.undo("you", 1, dice.roll(2) == 0).unwrap();
             }
             if dice.roll(9) == 0 {
-                desk.store.redo("you", false).unwrap();
+                desk.store.redo("you", 1, false).unwrap();
             }
             if dice.roll(9) == 0 {
                 desk.pluck("you", &mut dice);
             }
         }
-        while !desk.store.undo("you", false).unwrap().labels.is_empty() {}
+        while !desk.store.undo("you", 1, false).unwrap().labels.is_empty() {}
         let book = desk.book();
         let left = book.walk();
         let by = |who| {
@@ -220,7 +350,7 @@ fn add(store: &mut Store, by: &str, now: i64, slot: Slot, title: &str) -> Id {
     let mut made = None;
     store
         .change(by, now, |book, next| {
-            let id = next()?;
+            let id = next.id()?;
             made = Some(id.clone());
             ops::add(book, id, slot, usize::MAX, title, by, now)
         })
@@ -249,7 +379,7 @@ fn a_later_change_by_an_agent_wins() {
     let id = add(&mut store, "agent", 1, space, "Old");
     retitle(&mut store, "you", 2, &id, "Mine");
     retitle(&mut store, "agent", 3, &id, "Theirs");
-    let done = store.undo("you", false).unwrap();
+    let done = store.undo("you", 1, false).unwrap();
     assert_eq!(done.outcome, Outcome { did: 0, kept: 1 });
     assert_eq!(store.book().unwrap().get(&id).unwrap().title, "Theirs");
 }
@@ -259,7 +389,7 @@ fn undoing_a_task_keeps_what_an_agent_put_under_it() {
     let (mut store, space) = one();
     let mine = add(&mut store, "you", 1, space.clone(), "Mine");
     let theirs = add(&mut store, "agent", 2, Slot::Task(mine.clone()), "Theirs");
-    store.undo("you", false).unwrap();
+    store.undo("you", 1, false).unwrap();
     let book = store.book().unwrap();
     assert!(book.get(&mine).is_none());
     assert_eq!(book.slot(&theirs), Some(&space));
@@ -278,7 +408,7 @@ fn undoing_moves_that_cross_never_makes_a_loop() {
     put("agent", &a, Slot::Task(b.clone()));
     put("you", &a, space.clone());
     put("agent", &b, Slot::Task(a.clone()));
-    store.undo("you", false).unwrap();
+    store.undo("you", 1, false).unwrap();
     let book = store.book().unwrap();
     assert_eq!(book.walk().len(), 2);
     assert_eq!(book.slot(&a), Some(&space));
@@ -288,14 +418,14 @@ fn undoing_moves_that_cross_never_makes_a_loop() {
 fn a_new_change_ends_redo_but_loses_nothing() {
     let (mut store, space) = one();
     let first = add(&mut store, "you", 1, space.clone(), "First");
-    store.undo("you", false).unwrap();
+    store.undo("you", 1, false).unwrap();
     add(&mut store, "you", 2, space, "Second");
-    assert!(store.redo("you", false).unwrap().labels.is_empty());
+    assert!(store.redo("you", 1, false).unwrap().labels.is_empty());
     assert!(!store.history().unwrap()[1].on);
     store.pluck("you", 3, 1, true).unwrap();
     assert!(store.book().unwrap().get(&first).is_some());
     assert!(store.history().unwrap().iter().all(|e| e.on));
-    store.undo("you", false).unwrap();
+    store.undo("you", 1, false).unwrap();
     assert!(store.book().unwrap().get(&first).is_none());
 }
 
@@ -317,15 +447,15 @@ fn undoing_what_somebody_already_took_back_changes_nothing() {
     let (mut store, space) = one();
     let id = add(&mut store, "agent", 1, space, "Task");
     store.pluck("you", 2, 1, false).unwrap();
-    assert!(store.undo("agent", false).unwrap().labels.is_empty());
-    store.undo("you", false).unwrap();
+    assert!(store.undo("agent", 1, false).unwrap().labels.is_empty());
+    store.undo("you", 1, false).unwrap();
     assert!(store.book().unwrap().get(&id).is_some());
     assert!(
         store.history().unwrap()[1].on,
         "the history agrees with the list"
     );
     // And the agent can undo it again.
-    store.undo("agent", false).unwrap();
+    store.undo("agent", 1, false).unwrap();
     assert!(store.book().unwrap().get(&id).is_none());
 }
 
@@ -335,9 +465,9 @@ fn a_run_ends_at_a_pause() {
     for at in [0, 20_000, 25_000, 33_000] {
         add(&mut store, "you", at, space.clone(), "Task");
     }
-    assert_eq!(store.undo("you", true).unwrap().labels.len(), 3);
+    assert_eq!(store.undo("you", 1, true).unwrap().labels.len(), 3);
     assert_eq!(store.book().unwrap().len(), 1);
-    assert_eq!(store.redo("you", true).unwrap().labels.len(), 3);
+    assert_eq!(store.redo("you", 1, true).unwrap().labels.len(), 3);
     assert_eq!(store.book().unwrap().len(), 4);
 }
 
@@ -395,23 +525,23 @@ fn a_list_from_the_first_version_still_opens() {
 
     // What was undone before comes back, and a change in the middle goes.
     assert_eq!(
-        store.redo("you", false).unwrap().labels,
+        store.redo("you", 1, false).unwrap().labels,
         ["Add “Undone again”"]
     );
-    assert_eq!(store.undo("you", false).unwrap().outcome.kept, 0);
+    assert_eq!(store.undo("you", 1, false).unwrap().outcome.kept, 0);
     store.pluck("you", 1, 12, false).unwrap();
     assert_eq!(
         store.book().unwrap().get("bsm").unwrap().title,
         "Not needed"
     );
-    store.undo("you", false).unwrap();
+    store.undo("you", 1, false).unwrap();
     assert_eq!(store.book().unwrap(), book);
 
     // Then everything, down to an empty list, and all the way back.
-    store.undo("auth/builder", true).unwrap();
-    store.undo("you", true).unwrap();
+    store.undo("auth/builder", 1, true).unwrap();
+    store.undo("you", 1, true).unwrap();
     assert_eq!(store.book().unwrap().len(), 0);
-    store.redo("you", true).unwrap();
+    store.redo("you", 1, true).unwrap();
     assert_eq!(
         store.book().unwrap().get("hrk").unwrap().importance,
         Importance::High
@@ -443,6 +573,379 @@ fn a_row_of_the_plan_is_one_task_per_project() {
         None,
         "another plan"
     );
-    store.undo("you", false).unwrap();
+    store.undo("you", 1, false).unwrap();
     assert_eq!(store.book().unwrap().get(&a).unwrap().plan, None);
+}
+
+/// Asks in a new list, and says which task it became.
+fn asked(assumed: Option<usize>) -> (Store, Slot, Id) {
+    let (mut store, space) = one();
+    let id = ask(&mut store, &space, "auth/builder", 1, assumed);
+    (store, space, id)
+}
+
+fn ask(store: &mut Store, slot: &Slot, by: &str, now: i64, assumed: Option<usize>) -> Id {
+    let spaces = store.spaces().unwrap();
+    let mut made = None;
+    store
+        .change(by, now, |book, fresh| {
+            let id = fresh.id()?;
+            made = Some(id.clone());
+            ops::add(
+                book,
+                id.clone(),
+                slot.clone(),
+                usize::MAX,
+                "Which one?",
+                by,
+                now,
+            )?;
+            ops::ask(book, &spaces, fresh, &id, question(by, assumed))
+        })
+        .unwrap();
+    made.unwrap()
+}
+
+fn answer(store: &mut Store, now: i64, id: &str, option: usize) {
+    store
+        .change("you", now, |book, _| {
+            ops::answer(book, id, Some(option), None, "you")
+        })
+        .unwrap();
+}
+
+/// What is due at this time, said without trouble.
+fn hears(store: &mut Store, now: i64) -> Option<String> {
+    let message = store.claim(now).unwrap()?;
+    store.told(&message, &Sent::Yes, now, 1).unwrap();
+    message.text
+}
+
+fn num(store: &Store, id: &str) -> i64 {
+    store
+        .book()
+        .unwrap()
+        .get(id)
+        .unwrap()
+        .ask
+        .as_ref()
+        .unwrap()
+        .num
+}
+
+#[test]
+fn an_answer_is_told_once_it_has_stood() {
+    let (mut store, _, id) = asked(None);
+    assert_eq!(store.due().unwrap(), None, "asking tells nobody anything");
+    answer(&mut store, 1_000, &id, 1);
+    assert!(store.owes);
+    assert_eq!(store.news().unwrap()[&id], "soon");
+    assert_eq!(hears(&mut store, 6_999), None);
+    // Taken back in time: it never hears of it.
+    store.undo("you", 5_000, false).unwrap();
+    assert_eq!(hears(&mut store, 60_000), None);
+    assert!(store.news().unwrap().is_empty());
+
+    store.redo("you", 100_000, false).unwrap();
+    assert_eq!(
+        hears(&mut store, 106_000).as_deref(),
+        Some("Answer to #1 “Which one?”: Two")
+    );
+    assert_eq!(store.news().unwrap()[&id], "told");
+    assert_eq!(hears(&mut store, 900_000), None, "and only once");
+
+    store.undo("you", 1_000_000, false).unwrap();
+    assert_eq!(
+        hears(&mut store, 1_006_000).as_deref(),
+        Some("The answer to #1 “Which one?” was taken back. Wait for a new one.")
+    );
+    answer(&mut store, 2_000_000, &id, 0);
+    assert_eq!(
+        hears(&mut store, 2_006_000).as_deref(),
+        Some("Answer to #1 “Which one?”: One")
+    );
+}
+
+#[test]
+fn a_choice_made_meanwhile_is_kept_or_changed() {
+    let (mut store, _, id) = asked(Some(0));
+    let task = store.book().unwrap().get(&id).unwrap().clone();
+    assert!(
+        task.open_question(),
+        "there is still something to say about it"
+    );
+    answer(&mut store, 1_000, &id, 0);
+    assert_eq!(
+        hears(&mut store, 7_000).as_deref(),
+        Some("Your choice stands, #1 “Which one?”: One")
+    );
+    store.undo("you", 10_000, false).unwrap();
+    assert_eq!(
+        hears(&mut store, 16_000).as_deref(),
+        Some(
+            "The answer to #1 “Which one?” was taken back. \
+             Your choice, “One”, stands until there is a new one."
+        )
+    );
+    answer(&mut store, 20_000, &id, 1);
+    assert_eq!(
+        hears(&mut store, 26_000).as_deref(),
+        Some("Changed, #1 “Which one?”: Two\nNot “One”, which you went on with.")
+    );
+}
+
+#[test]
+fn a_question_can_end_without_an_answer() {
+    let (mut store, space) = one();
+    let parent = add(&mut store, "you", 1, space, "All of it");
+    let id = ask(
+        &mut store,
+        &Slot::Task(parent.clone()),
+        "auth/builder",
+        2,
+        None,
+    );
+    let set = |store: &mut Store, now, id: &str, status| {
+        store.change("you", now, |book, _| ops::set_status(book, id, status))
+    };
+    let no = set(&mut store, 3, &id, Status::Done)
+        .unwrap_err()
+        .to_string();
+    assert!(no.contains("herdbook answer"), "{no}");
+    assert!(set(&mut store, 3, &id, Status::Doing).is_err());
+
+    set(&mut store, 10, &parent, Status::Done).unwrap();
+    assert_eq!(
+        hears(&mut store, 7_000).as_deref(),
+        Some("#1 “Which one?” was closed without an answer.")
+    );
+    set(&mut store, 10_000, &id, Status::Todo).unwrap();
+    assert_eq!(
+        hears(&mut store, 17_000).as_deref(),
+        Some("#1 “Which one?” is open again. Wait for an answer.")
+    );
+    store
+        .change("you", 20_000, |book, _| ops::remove(book, &id))
+        .unwrap();
+    assert_eq!(
+        hears(&mut store, 27_000).as_deref(),
+        Some("#1 “Which one?” was deleted without an answer.")
+    );
+}
+
+#[test]
+fn an_answer_outlives_what_happens_to_the_task() {
+    let (mut store, space) = one();
+    let parent = add(&mut store, "you", 1, space, "All of it");
+    let id = ask(
+        &mut store,
+        &Slot::Task(parent.clone()),
+        "auth/builder",
+        2,
+        None,
+    );
+    answer(&mut store, 10, &id, 1);
+    assert!(hears(&mut store, 7_000).is_some());
+    // Deleted and brought back: nothing new for who has the answer.
+    store
+        .change("you", 8_000, |book, _| ops::remove(book, &id))
+        .unwrap();
+    assert_eq!(hears(&mut store, 20_000), None);
+    store.undo("you", 21_000, false).unwrap();
+    assert_eq!(hears(&mut store, 30_000), None);
+
+    // Something new under it reopens it, with its answer.
+    add(&mut store, "you", 31_000, Slot::Task(id.clone()), "Do that");
+    let task = store.book().unwrap().get(&id).unwrap().clone();
+    assert!(task.status == Status::Todo && task.answer.is_some());
+    assert_eq!(hears(&mut store, 40_000), None);
+    // Reopening it asks again.
+    store
+        .change("you", 50_000, |book, _| {
+            ops::set_status(book, &id, Status::Todo)
+        })
+        .unwrap();
+    assert!(hears(&mut store, 57_000).unwrap().contains("taken back"));
+}
+
+#[test]
+fn answering_leaves_the_tasks_under_it() {
+    let (mut store, _, id) = asked(None);
+    let kid = add(
+        &mut store,
+        "you",
+        2,
+        Slot::Task(id.clone()),
+        "Write it down",
+    );
+    answer(&mut store, 3, &id, 0);
+    let book = store.book().unwrap();
+    assert_eq!(book.get(&id).unwrap().status, Status::Todo);
+    assert_eq!(book.get(&kid).unwrap().status, Status::Todo);
+    assert!(!book.get(&id).unwrap().open_question());
+}
+
+#[test]
+fn who_waits_for_an_answer_gets_no_message() {
+    let (mut store, _, id) = asked(None);
+    let heard = |store: &mut Store, by, now| match store.hear(&id, by, now).unwrap() {
+        Heard::Settled(_, text) => Some(text),
+        Heard::At(_) => None,
+        Heard::Unknown => panic!("unknown"),
+    };
+    assert_eq!(heard(&mut store, "auth/builder", 2), None);
+    answer(&mut store, 1_000, &id, 1);
+    assert_eq!(heard(&mut store, "auth/builder", 2_000), None, "too early");
+    // Another one may listen. The asker is told all the same.
+    assert_eq!(heard(&mut store, "auth/reviewer", 6_900), None);
+    assert!(heard(&mut store, "auth/reviewer", 7_000).is_some());
+    assert_eq!(
+        heard(&mut store, "auth/builder", 6_500).as_deref(),
+        Some("Answer to #1 “Which one?”: Two")
+    );
+    assert_eq!(hears(&mut store, 60_000), None);
+    assert!(
+        heard(&mut store, "auth/builder", 60_000).is_some(),
+        "asked again"
+    );
+}
+
+#[test]
+fn trouble_is_shown_and_tried_again() {
+    let (mut store, _, id) = asked(None);
+    answer(&mut store, 0, &id, 1);
+    let message = store.claim(6_000).unwrap().unwrap();
+    assert!(store.claim(6_000).unwrap().is_none(), "one at a time");
+    store.told(&message, &Sent::Later, 6_100, 500).unwrap();
+    assert_eq!(store.news().unwrap()[&id], "later");
+    let message = store.claim(6_600).unwrap().unwrap();
+    store.told(&message, &Sent::Missed, 6_700, 500).unwrap();
+    assert_eq!(store.news().unwrap()[&id], "missed");
+    assert_eq!(store.due().unwrap(), None);
+
+    // Whoever sends can be stopped in the middle of it.
+    store.undo("you", 10_000, false).unwrap();
+    assert!(store.claim(16_000).unwrap().is_some());
+    assert!(store.claim(17_000).unwrap().is_none());
+    assert_eq!(store.due().unwrap(), Some(16_000 + tell::LEASE));
+    assert!(store.claim(16_000 + tell::LEASE).unwrap().is_some());
+}
+
+#[test]
+fn a_change_while_it_is_being_told_is_told_next() {
+    let (mut store, _, id) = asked(None);
+    answer(&mut store, 0, &id, 1);
+    let message = store.claim(6_000).unwrap().unwrap();
+    store.undo("you", 6_500, false).unwrap();
+    store.told(&message, &Sent::Yes, 7_000, 1).unwrap();
+    assert!(hears(&mut store, 13_000).unwrap().contains("taken back"));
+
+    // But another title is no reason to say it twice.
+    answer(&mut store, 20_000, &id, 1);
+    let message = store.claim(26_000).unwrap().unwrap();
+    retitle(&mut store, "you", 26_500, &id, "Which of them?");
+    assert!(store.claim(40_000).unwrap().is_none());
+    store.told(&message, &Sent::Yes, 41_000, 1).unwrap();
+    assert_eq!(hears(&mut store, 100_000), None);
+}
+
+#[test]
+fn a_question_for_yourself_is_told_to_nobody() {
+    let (mut store, space) = one();
+    let id = ask(&mut store, &space, "you", 1, None);
+    answer(&mut store, 2, &id, 0);
+    assert_eq!(store.due().unwrap(), None);
+    assert!(matches!(
+        store.hear(&id, "you", 3).unwrap(),
+        Heard::Settled(..)
+    ));
+    let task = add(&mut store, "you", 4, space, "No question");
+    assert!(matches!(
+        store.hear(&task, "you", 5).unwrap(),
+        Heard::Unknown
+    ));
+}
+
+#[test]
+fn numbers_belong_to_a_project_and_are_not_used_again() {
+    let mut store = Store::in_memory().unwrap();
+    let top = store.add_space("tidewater", None).unwrap();
+    let auth = Slot::Space(store.add_space("auth", Some(&top)).unwrap());
+    let top = Slot::Space(top);
+    let other = Slot::Space(store.add_space("flaky", None).unwrap());
+    let a = ask(&mut store, &top, "a", 1, None);
+    let b = ask(&mut store, &auth, "b", 2, None);
+    let c = ask(&mut store, &other, "c", 3, None);
+    assert_eq!([&a, &b, &c].map(|id| num(&store, id)), [1, 2, 1]);
+    // Not even when the question is gone as if it had never been there.
+    store.undo("b", 4, false).unwrap();
+    let d = ask(&mut store, &auth, "b", 5, None);
+    assert_eq!(num(&store, &d), 3);
+
+    let spaces = store.spaces().unwrap();
+    let go = |store: &mut Store, now, to: &Slot| {
+        store
+            .change("you", now, |book, fresh| {
+                let was = book.space(&d).cloned().unwrap();
+                ops::place(book, &d, to.clone(), 0)?;
+                ops::renumber(book, &spaces, fresh, &d, &was)?;
+                Ok("Move".into())
+            })
+            .unwrap();
+    };
+    go(&mut store, 6, &top);
+    assert_eq!(num(&store, &d), 3, "the same project");
+    go(&mut store, 7, &other);
+    assert_eq!(num(&store, &d), 2, "that project's next one");
+    store.undo("you", 8, false).unwrap();
+    assert_eq!(num(&store, &d), 3);
+
+    // One that comes with its number from another list.
+    let spaces = store.spaces().unwrap();
+    let take = |store: &mut Store, num| {
+        store.change("c", 9, |book, fresh| {
+            let q = ops::Question {
+                num: Some(num),
+                ..question("c", None)
+            };
+            ops::ask(book, &spaces, fresh, &c, q)
+        })
+    };
+    assert!(take(&mut store, 0).is_err());
+    take(&mut store, 40).unwrap();
+    let e = ask(&mut store, &other, "c", 10, None);
+    assert_eq!(num(&store, &e), 41);
+    let no = take(&mut store, 41).unwrap_err().to_string();
+    assert!(no.contains("taken by"), "{no}");
+}
+
+/// The list as the command wrote it before there were questions.
+#[test]
+fn a_list_from_the_second_version_still_opens() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("v2.sql")).unwrap();
+    db.pragma_update(None, "user_version", 2).unwrap();
+    let mut store = Store::with(db).unwrap();
+    let book = store.book().unwrap();
+    let of = |title: &str| {
+        (book.walk().into_iter())
+            .find(|id| book.get(id).unwrap().title == title)
+            .unwrap()
+    };
+    let (a, b) = (of("Rotate tokens on refresh"), of("Keep the old one valid"));
+    assert_eq!(book.len(), 2);
+    assert_eq!(book.get(&a).unwrap().plan.as_deref(), Some("S1.2"));
+    assert_eq!(book.get(&b).unwrap().body.as_deref(), Some("Some *text*."));
+
+    // Its history works as before, on tasks that have more to them now.
+    let labels = store.redo("you", 1, false).unwrap().labels;
+    assert_eq!(labels, ["Edit “Rotate tokens on refresh”"]);
+    assert_eq!(store.undo("you", 1, true).unwrap().outcome.kept, 0);
+    let book = store.book().unwrap();
+    assert_eq!(book.get(&b).map(|t| t.status), None);
+    store.redo("you", 1, true).unwrap();
+
+    let space = Slot::Space(store.spaces().unwrap()[0].id.clone());
+    let id = ask(&mut store, &space, "auth/builder", 2, None);
+    assert_eq!(num(&store, &id), 1);
 }

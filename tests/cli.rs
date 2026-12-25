@@ -1,7 +1,7 @@
 //! The command as people and agents use it. Every test has a folder of its
 //! own, so none of them touches the real list.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
@@ -9,6 +9,8 @@ use tempfile::TempDir;
 fn command(dir: &TempDir, args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_herdbook"));
     c.args(args).env("HERDBOOK_DIR", dir.path());
+    // No test asks a site for anything.
+    c.env("HERDBOOK_PREVIEWS", "off");
     for var in ["HC_TERMINAL_ID", "HERDBOOK_AS", "HERDBOOK_SPACE"] {
         c.env_remove(var);
     }
@@ -115,6 +117,26 @@ fn text_is_piped_in() {
     );
     body("");
     assert_eq!(ok(&dir, &["show", &id]), format!("- [ ] Ask  ^{id}\n"));
+}
+
+#[test]
+fn a_text_can_come_with_the_title() {
+    let dir = desk();
+    let id = add(&dir, "One", &["--text", "Why\n\n- so\n"]);
+    let body = || {
+        let shown: Value = serde_json::from_str(&ok(&dir, &["--json", "show", &id])).unwrap();
+        (shown["title"].clone(), shown["body"].clone())
+    };
+    assert_eq!(body(), ("One".into(), "Why\n\n- so".into()));
+    ok(&dir, &["edit", &id, "Two"]);
+    assert_eq!(body(), ("Two".into(), "Why\n\n- so".into()));
+    ok(&dir, &["edit", &id, "--text=- a list", "--", "Three"]);
+    assert_eq!(body(), ("Three".into(), "- a list".into()));
+    ok(&dir, &["undo"]);
+    assert_eq!(body(), ("Two".into(), "Why\n\n- so".into()));
+    assert!(ok(&dir, &["edit", &id, "--text="]).contains("the text of"));
+    assert_eq!(body(), ("Two".into(), Value::Null));
+    fails(&dir, &["edit", &id]);
 }
 
 #[test]
@@ -541,4 +563,604 @@ fn a_row_becomes_one_task() {
     ok(&dir, &["undo", "--run"]);
     assert_eq!(list(&dir), "# auth\n");
     ok(&dir, &take(&["--plan", "S1.2"]));
+}
+
+// ---- decisions
+
+/// Stands in for Herdr: a space with an agent in t2 and a shell in t3. What is
+/// sent to a terminal ends up in a file.
+#[cfg(unix)]
+struct Herdr {
+    bin: TempDir,
+    dir: TempDir,
+}
+
+/// What is still waiting to send something would find the real programs once
+/// the stand-ins are gone.
+#[cfg(unix)]
+impl Drop for Herdr {
+    fn drop(&mut self) {
+        let mut stop = Command::new("pkill");
+        stop.arg("-f").arg(self.dir.path()).output().unwrap();
+    }
+}
+
+#[cfg(unix)]
+impl Herdr {
+    fn new() -> Self {
+        let it = Self {
+            bin: TempDir::new().unwrap(),
+            dir: TempDir::new().unwrap(),
+        };
+        it.agent(r#""codex""#);
+        it.program(
+            "hc",
+            r#"echo "$HC_TERMINAL_ID|$*" >> "$(dirname "$0")/sent""#,
+        );
+        it
+    }
+
+    fn program(&self, name: &str, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        // Never half written, as it may be running at this moment.
+        let (new, path) = (self.bin.path().join("new"), self.bin.path().join(name));
+        std::fs::write(&new, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(new, path).unwrap();
+    }
+
+    fn agent(&self, app: &str) {
+        let ls = format!(
+            r#"{{"spaces":[{{"id":"sp2","name":"auth","tabs":[{{"terminals":[
+                {{"terminal":"t2","app":{app},"name":"builder"}},
+                {{"terminal":"t3","app":null,"name":null}}]}}]}}]}}"#
+        );
+        self.program("herdr-app", &format!("cat <<'LS'\n{ls}\nLS"));
+    }
+
+    fn command(&self, terminal: Option<&str>, args: &[&str]) -> Command {
+        let mut c = command(&self.dir, args);
+        let path = std::env::var("PATH").unwrap();
+        c.env("PATH", format!("{}:{path}", self.bin.path().display()));
+        if let Some(terminal) = terminal {
+            c.env("HC_TERMINAL_ID", terminal);
+        }
+        c
+    }
+
+    fn run(&self, terminal: Option<&str>, args: &[&str]) -> String {
+        let out = self.command(terminal, args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn you(&self, args: &[&str]) -> String {
+        self.run(None, &[&["--as", "you", "--space", "auth"], args].concat())
+    }
+
+    fn sent(&self) -> String {
+        std::fs::read_to_string(self.bin.path().join("sent")).unwrap_or_default()
+    }
+
+    /// Whether the asker of the first question knows.
+    fn told(&self) -> Value {
+        let all: Value = serde_json::from_str(&self.you(&["--json", "list"])).unwrap();
+        all["spaces"][0]["tasks"][0]["told"].clone()
+    }
+
+    fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+        let start = std::time::Instant::now();
+        while !done(self) {
+            assert!(start.elapsed().as_secs() < 40, "{what}: {}", self.sent());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+#[cfg(unix)]
+const ASK: [&str; 8] = [
+    "ask",
+    "How long?",
+    "--option",
+    "A week: simple",
+    "--option",
+    "A day",
+    "--recommend",
+    "2",
+];
+
+#[cfg(unix)]
+#[test]
+fn an_answer_goes_to_the_agent_that_asked() {
+    let herdr = Herdr::new();
+    let asked = herdr.run(Some("t2"), &ASK);
+    assert!(asked.starts_with("- [?] #1 How long?  ^"), "{asked}");
+    assert!(asked.contains("typed into this terminal"), "{asked}");
+    assert_eq!(herdr.told(), Value::Null);
+
+    // Sent by whoever comes along, but not in that one's name.
+    let start = std::time::Instant::now();
+    herdr.run(Some("t3"), &["--as", "you", "answer", "1", "--option", "2"]);
+    assert_eq!(herdr.told(), "soon");
+    herdr.until("an answer", |h| !h.sent().is_empty());
+    assert!(start.elapsed().as_secs() >= 5, "there was no time for undo");
+    herdr.until("told", |h| h.told() == "told");
+    herdr.you(&["undo"]);
+    herdr.until("taken back", |h| h.sent().lines().count() > 1);
+    let sent = herdr.sent();
+    assert_eq!(
+        sent.lines().collect::<Vec<_>>(),
+        [
+            "|send -- t2 Herdbook: Answer to #1 “How long?”: A day",
+            "|send -- t2 Herdbook: The answer to #1 “How long?” was taken back. Wait for a new one.",
+        ]
+    );
+}
+
+/// An answer typed into a shell would run as a command.
+#[cfg(unix)]
+#[test]
+fn nothing_is_typed_where_no_agent_is() {
+    let herdr = Herdr::new();
+    herdr.run(Some("t2"), &ASK);
+    herdr.agent("null");
+    herdr.you(&["answer", "1", "$(reboot)"]);
+    herdr.until("missed", |h| h.told() == "missed");
+    assert_eq!(herdr.sent(), "");
+    // Asked from a shell, or from nowhere: there is nobody to type to.
+    let asked = herdr.run(Some("t3"), &["--as", "auth/script", "ask", "And this?"]);
+    assert!(asked.contains("`herdbook wait 2`"), "{asked}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_that_is_busy_hears_it_later() {
+    let herdr = Herdr::new();
+    herdr.run(Some("t2"), &ASK);
+    herdr.program("hc", "exit 9");
+    herdr.you(&["answer", "1", "Two weeks"]);
+    herdr.until("later", |h| h.told() == "later");
+    herdr.program("hc", r#"echo "$*" >> "$(dirname "$0")/sent""#);
+    herdr.until("told", |h| h.told() == "told");
+    assert_eq!(
+        herdr.sent(),
+        "send -- t2 Herdbook: Answer to #1 “How long?”: Two weeks\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_can_wait_for_the_answer() {
+    let herdr = Herdr::new();
+    herdr.run(Some("t2"), &ASK);
+    let none = (herdr.command(Some("t2"), &["wait", "1", "--timeout", "0"]))
+        .output()
+        .unwrap();
+    assert_eq!((none.status.code(), none.stdout), (Some(2), Vec::new()));
+
+    let waiting = (herdr.command(Some("t2"), &["wait", "#1", "--timeout", "60"]))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    herdr.you(&["answer", "1", "-o", "1", "for now"]);
+    let out = waiting.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text, "Answer to #1 “How long?”: A week\nNote: for now\n");
+    assert_eq!(herdr.told(), "told");
+    let json = herdr.run(Some("t2"), &["--json", "wait", "1"]);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["state"], "answered");
+    assert_eq!(json["answer"]["option"], 0);
+    assert_eq!(json["text"], text.trim_end());
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(herdr.sent(), "", "it has it already");
+}
+
+#[test]
+fn asking_and_answering() {
+    let dir = desk();
+    let run = |args: &[&str]| {
+        ok(
+            &dir,
+            &[&["--space", "auth", "--as", "auth/builder"], args].concat(),
+        )
+    };
+    let notes = dir.path().join("notes.md");
+    std::fs::write(&notes, "Tokens **expire**.\n").unwrap();
+    let file = notes.to_str().unwrap();
+    let mut ask = vec!["ask", "How long?", "--file", file, "--assume", "1"];
+    ask.extend(["-o", "A week: simple: no refresh", "-o", "A day"]);
+    let asked = run(&ask);
+    assert!(asked.contains("- [~] #1 How long?"), "{asked}");
+    assert!(asked.contains("Go on with “A week”"), "{asked}");
+    let shown = run(&["show", "1"]);
+    assert!(
+        shown.ends_with(
+            "Tokens **expire**.\n\n1. A week (went on with this)\n   simple: no refresh\n2. A day\n"
+        ),
+        "{shown}"
+    );
+
+    // Two lines of options, but only one question.
+    let id = asked.lines().next().unwrap().split_once('^').unwrap().1;
+    run(&[
+        "ask", "--task", id, "-o", "An hour", "-o", "A day", "-o", "A week",
+    ]);
+    let shown = run(&["show", "#1"]);
+    assert!(shown.starts_with("- [?] #1 How long?"), "{shown}");
+    assert!(shown.contains("3. A week"), "{shown}");
+    assert!(shown.contains("**expire**"), "the text stays: {shown}");
+
+    let no = |args: &[&str], why: &str| {
+        let out = fails(&dir, &[&["--space", "auth"], args].concat());
+        assert!(out.contains(why), "{args:?}: {out}");
+    };
+    no(&["answer", "1", "-o", "4"], "only 1 to 3");
+    no(&["answer", "1", "-o", "0"], "0 is not in");
+    no(&["answer", "1"], "required");
+    no(&["answer", "1", " "], "choose an option");
+    no(&["done", "1"], "is a question");
+    no(&["answer", "7", "x"], "no question #7");
+    no(&["ask", "What?", "--recommend", "1"], "no options");
+    no(&["ask", "What?", "--option", " : why"], "needs a title");
+    no(&["ask", "What?", "-o", "A: b", "-o", "A"], "two options");
+    no(&["ask"], "required");
+    run(&["answer", "1", "None", "of", "these"]);
+    let all = run(&["list", "--all"]);
+    assert!(all.contains("- [x] #1 How long?  → None of these"), "{all}");
+    no(&["answer", "1", "x"], "has an answer: “None of these”");
+    no(&["ask", "--task", id, "-o", "A"], "has an answer");
+    run(&["reopen", "1"]);
+    assert!(run(&["list"]).contains("- [?] #1 How long?"));
+}
+
+#[test]
+fn pictures_are_kept_beside_the_list() {
+    let dir = desk();
+    let png = |name: &str, side: u32| {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        bytes.extend([side.to_be_bytes(), side.to_be_bytes()].concat());
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let (line, button) = (png("line.png", 20), png("button.png", 30));
+    let notes = dir.path().join("notes.md");
+    std::fs::write(&notes, "Now:\n\n![Today](line.png)\n").unwrap();
+    let ask = |more: &[&str]| {
+        let start = [
+            "--space", "auth", "ask", "Which?", "-o", "Line: a", "-o", "Button",
+        ];
+        raw(&dir, &[&start, more].concat())
+    };
+    let (one, two) = (format!("1={line}"), format!("2={button}"));
+    let file = notes.to_str().unwrap();
+    assert!(
+        ask(&["--picture", &one, "--picture", &two, "--file", file])
+            .status
+            .success()
+    );
+    for path in [&line, &button] {
+        std::fs::remove_file(path).unwrap();
+    }
+    let shown = ok(&dir, &["--space", "auth", "show", "1"]);
+    let paths: Vec<&str> = (shown.split(['(', ')', '\n', ' ']))
+        .filter(|w| w.ends_with(".png"))
+        .collect();
+    assert_eq!(paths.len(), 3, "{shown}");
+    assert_eq!(paths[0], paths[1], "the same picture is there once");
+    for (path, side) in paths.iter().zip([20, 20, 30]) {
+        assert!(path.ends_with(&format!("-{side}x{side}.png")), "{path}");
+        assert!(std::path::Path::new(path).is_file(), "{path}");
+    }
+    assert!(shown.contains("   a\n   Picture: /"), "{shown}");
+    let json: Value =
+        serde_json::from_str(&ok(&dir, &["--space", "auth", "--json", "show", "1"])).unwrap();
+    assert!(!json["body"].as_str().unwrap().contains('/'), "{json}");
+    assert!(json["ask"]["options"][1]["picture"].is_string());
+
+    for (picture, why) in [
+        ("3=x.png", "no option 3"),
+        ("0=x.png", "as 1="),
+        ("x.png", "as 1="),
+        ("1=gone.png", "gone.png"),
+    ] {
+        let out = ask(&["--picture", picture]);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            !out.status.success() && err.contains(why),
+            "{picture}: {err}"
+        );
+    }
+    assert!(!list(&dir).contains("#2"), "nothing was asked then");
+}
+
+#[test]
+fn numbers_count_per_project() {
+    let dir = desk();
+    ok(&dir, &["spaces", "--add", "flaky"]);
+    let ask = |space: &str, more: &[&str]| {
+        let args = [&["--space", space, "ask", "Which?"], more].concat();
+        let line = ok(&dir, &args);
+        line.split_whitespace().nth(2).unwrap().to_string()
+    };
+    assert_eq!(ask("auth", &[]), "#1");
+    assert_eq!(ask("flaky", &[]), "#1");
+    assert_eq!(ask("auth", &["--number", "48"]), "#48");
+    assert_eq!(ask("auth", &[]), "#49");
+    assert!(fails(&dir, &["show", "1"]).contains("#1 can be ^"));
+    ok(&dir, &["--space", "flaky", "show", "1"]);
+    ok(&dir, &["show", "48"]);
+    let moved = ok(&dir, &["move", "48", "--space", "flaky"]);
+    assert!(moved.contains("now #2"), "{moved}");
+}
+
+#[test]
+fn what_waits_for_an_answer() {
+    let dir = desk();
+    ok(&dir, &["spaces", "--add", "api", "--under", "auth"]);
+    ok(&dir, &["spaces", "--add", "other"]);
+    let at = |space: &str, args: &[&str]| ok(&dir, &[&["--space", space], args].concat());
+    let none = at("auth", &["waiting"]);
+    assert_eq!(none, "Nothing is waiting for an answer\n");
+    at("auth", &["ask", "First?"]);
+    at("auth", &["ask", "Went on", "-o", "A", "--assume", "1"]);
+    at("api", &["ask", "Below?"]);
+    at("other", &["ask", "Elsewhere?"]);
+    at("auth", &["add", "A task"]);
+    let here = at("api", &["waiting"]);
+    let titles = |text: &str| -> Vec<String> {
+        (text.lines())
+            .map(|l| l.split("  ^").next().unwrap().to_string())
+            .collect()
+    };
+    let project = ["# api", "- [?] #3 Below?", "", "# auth", "- [?] #1 First?"];
+    assert_eq!(titles(&here), project);
+    let all = at("auth", &["waiting", "--all"]);
+    assert!(all.contains("# other\n- [?] #1 Elsewhere?"), "{all}");
+    at("auth", &["answer", "1", "Yes"]);
+    let json: Value = serde_json::from_str(&at("auth", &["--json", "waiting"])).unwrap();
+    let waiting = json["waiting"].as_array().unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0]["title"], "Below?");
+    assert_eq!(waiting[0]["num"], 3);
+
+    // What is important comes first, and then what has waited longest.
+    at("other", &["ask", "Soon?", "--importance", "low"]);
+    let top = at("other", &["add", "A task", "--importance", "high"]);
+    assert!(top.contains("!high"), "{top}");
+    let top = top.trim().rsplit('^').next().unwrap();
+    at(
+        "other",
+        &["ask", "Now?", "--under", top, "--importance", "high"],
+    );
+    let order = titles(&at("other", &["waiting"]));
+    let want = [
+        "# other",
+        "- [?] #3 Now?  !high",
+        "- [?] #1 Elsewhere?",
+        "- [?] #2 Soon?  !low",
+    ];
+    assert_eq!(order, want);
+}
+
+#[cfg(unix)]
+#[test]
+fn previews_of_links() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = desk();
+    let bin = TempDir::new().unwrap();
+    // Says what it was asked for, and answers like a few pages would.
+    let curl = r#"#!/bin/sh
+for url; do :; done
+echo "$*" >> "$0.log"
+head() { printf 'HTTP/2 %s\r\n%s\r\n\r\n' "$1" "$2"; }
+case "$url" in
+*/page) head 200 'Content-Type: text/html'
+  echo '<title>Plain</title><meta property="og:title" content="A &amp; B"><meta property="og:image" content="/shot.png">' ;;
+*/cut) head 200 'Content-Type: text/html'
+  echo '<title>Cut</title><meta property="og:image" content="/half.png">' ;;
+*/moved) head 302 'Location: /page' ;;
+*/inside) head 302 'Location: http://127.0.0.1/secret' ;;
+*/shot.png) head 200 'Content-Type: image/png'; cat "$0.png" ;;
+*/half.png) head 200 'Content-Type: image/png'; cat "$0.png"; exit 28 ;;
+*) head 404 'A: b' ;;
+esac
+"#;
+    let path = bin.path().join("curl");
+    std::fs::write(&path, curl).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x14\0\0\0\x14";
+    std::fs::write(bin.path().join("curl.png"), png).unwrap();
+    let paths = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    // An address that is public, and that nothing has to look up.
+    let url = |page: &str| format!("http://93.184.216.34/{page}");
+    let known = |page: &str| -> Value {
+        let out = ok(&dir, &["--json", "links", "--", &url(page)]);
+        serde_json::from_str::<Value>(&out).unwrap()["links"][0].clone()
+    };
+    let fetch = |pages: &[&str]| {
+        let urls: Vec<String> = pages.iter().map(|p| url(p)).collect();
+        let mut args = vec!["fetch", "--"];
+        args.extend(urls.iter().map(String::as_str));
+        let mut c = command(&dir, &args);
+        assert!(c.env("PATH", &paths).status().unwrap().success());
+    };
+    fetch(&["moved", "inside", "cut", "gone"]);
+    assert_eq!(known("moved")["title"], "A & B");
+    let picture = known("moved")["picture"].as_str().unwrap().to_string();
+    assert!(picture.ends_with("-20x20.png"), "{picture}");
+    assert!(dir.path().join("herdbook").join(picture).is_file());
+    assert_eq!(known("cut")["title"], "Cut");
+    assert!(known("cut")["picture"].is_null(), "only half of it came");
+    for page in ["inside", "gone"] {
+        assert!(known(page)["title"].is_null(), "{page}");
+    }
+    let log = || std::fs::read_to_string(bin.path().join("curl.log")).unwrap();
+    assert!(!log().contains("secret"), "{}", log());
+
+    // Saving a text asks for what isn't known yet, and doesn't wait for it.
+    let id = ok(&dir, &["--space", "auth", "add", "Read it"]);
+    let id = id.trim().rsplit('^').next().unwrap().to_string();
+    let notes = dir.path().join("notes.md");
+    let text = format!("See [it]({}), and {}.", url("page"), url("gone"));
+    std::fs::write(&notes, text).unwrap();
+    assert!(known("page").is_null());
+    let asked = log().matches("/gone").count();
+    let mut c = command(&dir, &["body", &id]);
+    c.stdin(std::fs::File::open(&notes).unwrap());
+    c.env("PATH", &paths).env_remove("HERDBOOK_PREVIEWS");
+    assert!(c.status().unwrap().success());
+    let start = std::time::Instant::now();
+    while known("page").is_null() {
+        assert!(start.elapsed().as_secs() < 20, "it was never asked for");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(known("page")["title"], "A & B");
+    assert_eq!(log().matches("/gone").count(), asked, "asked a moment ago");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_shows_a_task() {
+    let herdr = Herdr::new();
+    let id = herdr.run(Some("t2"), &["add", "Rotate tokens"]);
+    let id = id.trim().rsplit('^').next().unwrap().to_string();
+    let focus = |terminal| {
+        let out = herdr
+            .command(terminal, &["--json", "focus", &id])
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        )
+    };
+    // The panel: notes what it was asked, and writes its answer into the wish.
+    let panel = |answer: &str| {
+        let wish = herdr.dir.path().join("herdbook/focus.json");
+        let wish = wish.display();
+        herdr.program(
+            "herdr-app",
+            &format!(
+                r#"if [ "$1" = ls ]; then echo '{{"spaces":[{{"id":"sp2","name":"auth","tabs":[{{"terminals":[{{"terminal":"t2","app":"codex","name":"builder"}}]}}]}}]}}'; exit; fi
+echo "$*" >> "$(dirname "$0")/asked"; cat "{wish}" > "$(dirname "$0")/wish"
+{answer}"#
+            )
+            .replace("SAY", &format!(r#"sed -i.bak 's/^{{/{{"answer":"'"$SAID"'",/' "{wish}""#)),
+        );
+    };
+    let read = |name: &str| std::fs::read_to_string(herdr.bin.path().join(name)).unwrap();
+
+    panel("SAID=shown; SAY");
+    let said = herdr.run(Some("t2"), &["focus", &id]);
+    assert_eq!(said, "“Rotate tokens” is open beside this terminal\n");
+    assert_eq!(read("asked"), "do mod.open {\"name\":\"herdbook-focus\"}\n");
+    let wish: Value = serde_json::from_str(&read("wish")).unwrap();
+    assert_eq!(
+        (&wish["id"], &wish["terminal"], &wish["by"]),
+        (&json!(id), &json!("t2"), &json!("auth/builder"))
+    );
+    assert!(wish["answer"].is_null(), "not the one before");
+    // It is no change of the list.
+    assert_eq!(herdr.run(Some("t2"), &["history"]).lines().count(), 1);
+
+    panel("SAID=tab; SAY");
+    assert_eq!(
+        focus(Some("t2")),
+        (true, json!({ "id": id, "became": "tab" }))
+    );
+    // An agent never hears that something shows when it doesn't, or may not.
+    panel("SAID=zoomed; SAY");
+    let (ok, said) = focus(Some("t2"));
+    assert!(
+        !ok && said["error"].as_str().unwrap().contains("fills its tab"),
+        "{said}"
+    );
+    panel("");
+    let (ok, said) = focus(Some("t2"));
+    assert!(
+        !ok && said["error"].as_str().unwrap().contains("doesn't say"),
+        "{said}"
+    );
+    panel(r#"echo '{"error":"no mod folder"}'; exit 1"#);
+    let (ok, said) = focus(Some("t2"));
+    assert!(
+        !ok && said["error"].as_str().unwrap().contains("no mod folder"),
+        "{said}"
+    );
+    let (ok, said) = focus(None);
+    assert!(
+        !ok && said["error"].as_str().unwrap().contains("only a terminal"),
+        "{said}"
+    );
+
+    // Several at once take turns, and each gets its own answer.
+    panel("SAID=shown; SAY");
+    let all: Vec<_> = (0..4)
+        .map(|_| {
+            let mut c = herdr.command(Some("t2"), &["focus", &id]);
+            c.stdout(Stdio::piped()).spawn().unwrap()
+        })
+        .collect();
+    for one in all {
+        assert!(one.wait_with_output().unwrap().status.success());
+    }
+}
+
+#[test]
+fn a_task_as_a_file() {
+    let dir = TempDir::new().unwrap();
+    let run = |args: &[&str]| {
+        let out = command(&dir, args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run(&["spaces", "--add", "auth"]);
+    let add = |args: &[&str]| -> String {
+        let all = [&["--space", "auth", "--json", "add"], args].concat();
+        let made: Value = serde_json::from_str(&run(&all)).unwrap();
+        made["id"].as_str().unwrap().into()
+    };
+    let top = add(&["Sign in"]);
+    let id = add(&["Rotate tokens, don't leak them/ever", "--under", &top]);
+    let kid = add(&["Write the test", "--under", &id]);
+    let mut body = command(&dir, &["body", &id])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    body.stdin
+        .take()
+        .unwrap()
+        .write_all(b"Every hour.\n")
+        .unwrap();
+    assert!(body.wait().unwrap().success());
+
+    let path = run(&["refer", &id]);
+    let path = std::path::Path::new(path.trim_end());
+    assert!(path.is_absolute());
+    let name = format!("{id}-rotate-tokens-dont-leak-them-ever.md");
+    assert_eq!(path, dir.path().join("herdbook/tasks").join(&name));
+    let text = std::fs::read_to_string(path).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "- [ ] Rotate tokens, don't leak them/ever  …  ^{id}\n\n\
+             A task from Herdbook, in auth / Sign in. `herdbook show {id}` prints it as it is now.\n\n\
+             Every hour.\n\n\
+             Under it:\n- [ ] Write the test  ^{kid}\n"
+        )
+    );
+    // The panel knows the name before anything is dragged.
+    let list: Value = serde_json::from_str(&run(&["--json", "list", "--all"])).unwrap();
+    assert_eq!(
+        list["spaces"][0]["tasks"][0]["kids"][0]["file"],
+        json!(name)
+    );
 }

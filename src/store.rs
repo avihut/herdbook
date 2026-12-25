@@ -3,7 +3,8 @@
 
 use crate::book::{Book, Id, Importance, Slot, Status, Task};
 use crate::diff::{Diff, Outcome};
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use crate::tell::{self, Fate, Heard, Message, Sent};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -59,6 +60,25 @@ const MIGRATIONS: &[&str] = &[
     "
     alter table task add column plan text;
 ",
+    "
+    alter table task add column ask text;
+    alter table task add column assumed integer;
+    alter table task add column answer text;
+    alter table space add column asked integer not null default 0;
+    create table told (
+        task text primary key,
+        name text not null,
+        terminal text,
+        num integer not null,
+        title text not null,
+        assumed text,
+        fate text not null,
+        due integer,
+        busy integer,
+        trouble text
+    ) strict;
+    create index told_due on told (due) where due is not null;
+",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -102,6 +122,32 @@ pub struct Stepped {
 
 pub struct Store {
     db: Connection,
+    /// Whether what was done here has to be told to somebody.
+    pub owes: bool,
+}
+
+/// What a change may ask for that is never given out twice, also not after an
+/// undo.
+pub struct Fresh<'a>(&'a Connection);
+
+impl Fresh<'_> {
+    pub fn id(&self) -> Result<Id> {
+        next_id(self.0)
+    }
+
+    /// The highest number a project's questions ever had.
+    pub fn last(&self, root: &str) -> Result<i64> {
+        Ok((self.0).query_row("select asked from space where id = ?", [root], |r| r.get(0))?)
+    }
+
+    /// Takes a number, and with it all the lower ones.
+    pub fn number(&self, root: &str, num: i64) -> Result<i64> {
+        self.0.execute(
+            "update space set asked = max(asked, ?) where id = ?",
+            params![num, root],
+        )?;
+        Ok(num)
+    }
 }
 
 impl Store {
@@ -143,7 +189,7 @@ impl Store {
             tx.pragma_update(None, "user_version", i64::try_from(MIGRATIONS.len())?)?;
             tx.commit()?;
         }
-        Ok(Self { db })
+        Ok(Self { db, owes: false })
     }
 
     pub fn book(&self) -> Result<Book> {
@@ -215,7 +261,7 @@ impl Store {
         &mut self,
         by: &str,
         now: i64,
-        edit: impl FnOnce(&mut Book, &mut dyn FnMut() -> Result<Id>) -> Result<String>,
+        edit: impl FnOnce(&mut Book, &Fresh) -> Result<String>,
     ) -> Result<Option<(i64, String)>> {
         self.record(by, now, None, edit)
     }
@@ -225,18 +271,19 @@ impl Store {
         by: &str,
         now: i64,
         hits: Option<(&[i64], bool)>,
-        edit: impl FnOnce(&mut Book, &mut dyn FnMut() -> Result<Id>) -> Result<String>,
+        edit: impl FnOnce(&mut Book, &Fresh) -> Result<String>,
     ) -> Result<Option<(i64, String)>> {
         let tx = self.write()?;
         let before = load(&tx)?;
         let mut after = before.clone();
-        let label = edit(&mut after, &mut || next_id(&tx))?;
+        let label = edit(&mut after, &Fresh(&tx))?;
         stamp(&before, &mut after, by, now);
         let diff = Diff::between(&before, &after);
         if diff.is_empty() {
             return Ok(None);
         }
         save(&tx, &before, &after)?;
+        let owes = owe(&tx, &before, &after, by, now)?;
         // What was undone before this can't be redone any more. It stays in
         // the history, where it can still be brought back by itself.
         tx.execute(
@@ -256,20 +303,21 @@ impl Store {
         )?;
         let n = tx.last_insert_rowid();
         tx.commit()?;
+        self.owes |= owes;
         Ok(Some((n, label)))
     }
 
     /// Takes back your latest change, or with `run` every one you made without
     /// a pause. Other people's and agents' changes are never touched.
-    pub fn undo(&mut self, by: &str, run: bool) -> Result<Stepped> {
-        self.step(by, true, run)
+    pub fn undo(&mut self, by: &str, now: i64, run: bool) -> Result<Stepped> {
+        self.step(by, now, true, run)
     }
 
-    pub fn redo(&mut self, by: &str, run: bool) -> Result<Stepped> {
-        self.step(by, false, run)
+    pub fn redo(&mut self, by: &str, now: i64, run: bool) -> Result<Stepped> {
+        self.step(by, now, false, run)
     }
 
-    fn step(&mut self, by: &str, back: bool, run: bool) -> Result<Stepped> {
+    fn step(&mut self, by: &str, now: i64, back: bool, run: bool) -> Result<Stepped> {
         let to = if back { "undone" } else { "on" };
         let tx = self.write()?;
         let before = load(&tx)?;
@@ -293,7 +341,9 @@ impl Store {
             last = Some(at);
         }
         save(&tx, &before, &after)?;
+        let owes = owe(&tx, &before, &after, by, now)?;
         tx.commit()?;
+        self.owes |= owes;
         done.ids.retain(|id| after.get(id).is_some());
         Ok(done)
     }
@@ -348,6 +398,238 @@ impl Store {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+}
+
+// ---- what askers were told
+
+impl Store {
+    /// Goes up whenever another program has changed something.
+    pub fn version(&self) -> Result<i64> {
+        Ok((self.db).query_row("pragma data_version", [], |r| r.get(0))?)
+    }
+
+    /// When the next thing has to be said.
+    pub fn due(&self) -> Result<Option<i64>> {
+        Ok((self.db).query_row(
+            "select min(max(due, coalesce(busy, 0))) from told",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// For the panel, by task: "soon" before its asker hears of an answer,
+    /// "later" if that has to wait, "told" once it has, "missed" if nobody was
+    /// there.
+    pub fn news(&self) -> Result<HashMap<Id, String>> {
+        let mut q = (self.db).prepare(
+            "select task, coalesce(trouble, iif(due is null, 'told', 'soon')) from told
+             where due is not null or trouble is not null
+                or json_extract(fate, '$.state') not in ('waiting', 'assumed')",
+        )?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Takes the next thing that is due. Until it is said, nobody else says
+    /// anything about the same question.
+    pub fn claim(&mut self, now: i64) -> Result<Option<Message>> {
+        let tx = self.write()?;
+        let next: Option<Id> = tx
+            .query_row(
+                "select task from told where due <= ?1 and coalesce(busy, 0) <= ?1
+                 order by due limit 1",
+                [now],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(id) = next else { return Ok(None) };
+        tx.execute(
+            "update told set busy = ? where task = ?",
+            params![now + tell::LEASE, id],
+        )?;
+        let message = message(&tx, &load(&tx)?, &id)?;
+        tx.commit()?;
+        Ok(message)
+    }
+
+    /// Notes how that went. If things have changed while it was being said,
+    /// there is more to say.
+    pub fn told(&mut self, message: &Message, sent: &Sent, now: i64, retry: i64) -> Result<()> {
+        let tx = self.write()?;
+        let id = &message.task;
+        tx.execute("update told set busy = null where task = ?", [id])?;
+        if matches!(sent, Sent::Later) {
+            tx.execute(
+                "update told set due = ?, trouble = 'later' where task = ? and due is not null",
+                params![now + retry, id],
+            )?;
+        } else {
+            // Without a text it hasn't heard anything new.
+            if message.text.is_some() {
+                heard(&tx, id, &message.fate)?;
+            }
+            let more = (self::message(&tx, &load(&tx)?, id)?).is_some_and(|m| m.text.is_some());
+            tx.execute(
+                "update told set due = ?, trouble = ? where task = ?",
+                params![
+                    more.then_some(now + tell::WAIT),
+                    matches!(sent, Sent::Missed).then_some("missed"),
+                    id
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// What somebody who waits for an answer gets. When it is the asker, it
+    /// counts as told, and nothing is typed into its terminal.
+    pub fn hear(&mut self, id: &str, by: &str, now: i64) -> Result<Heard> {
+        let tx = self.write()?;
+        let book = load(&tx)?;
+        let fate = tell::fate(book.get(id));
+        let Some(message) = message(&tx, &book, id)? else {
+            // Nobody has to be told of your own questions.
+            let Some((task, ask)) = book.get(id).and_then(|t| Some((t, t.ask.as_ref()?))) else {
+                return Ok(Heard::Unknown);
+            };
+            let choice = task.option(task.assumed).map(|c| &*c.title);
+            let text = tell::words(&Fate::Waiting, &fate, ask.num, &task.title, choice);
+            return Ok(text.map_or(Heard::At(None), |text| Heard::Settled(fate, text)));
+        };
+        let asker = message.name == by;
+        let due: Option<i64> = tx.query_row(
+            "select max(due, coalesce(busy, 0)) from told where task = ?",
+            [id],
+            |r| r.get(0),
+        )?;
+        // Who waits for it gets it just before it would be sent.
+        let due = due.map(|due| if asker { due - EARLY } else { due });
+        let Some(text) = message.whole else {
+            return Ok(Heard::At(None));
+        };
+        if due.is_some_and(|due| due > now) {
+            return Ok(Heard::At(due));
+        }
+        if asker {
+            heard(&tx, id, &fate)?;
+            tx.commit()?;
+        }
+        Ok(Heard::Settled(fate, text))
+    }
+}
+
+/// How long before it is sent, in milliseconds.
+const EARLY: i64 = 600;
+
+/// The asker knows this now.
+fn heard(db: &Connection, id: &str, fate: &Fate) -> Result<()> {
+    db.execute(
+        "update told set fate = ?, due = null, trouble = null where task = ?",
+        params![serde_json::to_string(fate)?, id],
+    )?;
+    Ok(())
+}
+
+/// What there is to say about a question. None when there is nobody to tell.
+fn message(db: &Connection, book: &Book, id: &str) -> Result<Option<Message>> {
+    let row = db
+        .query_row(
+            "select name, terminal, num, title, assumed, fate from told where task = ?",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((name, terminal, num, title, assumed, was)) = row else {
+        return Ok(None);
+    };
+    let was: Fate = serde_json::from_str(&was)?;
+    let fate = tell::fate(book.get(id));
+    let words = |was: &Fate| tell::words(was, &fate, num, &title, assumed.as_deref());
+    Ok(Some(Message {
+        task: id.into(),
+        name,
+        to: (terminal.map(|t| serde_json::from_str(&t))).transpose()?,
+        text: if was == fate { None } else { words(&was) },
+        whole: words(&Fate::Waiting),
+        fate,
+    }))
+}
+
+/// Compares every question that a change touched with what its asker was told
+/// last, and sets when to tell it. Says whether there is anything to tell.
+fn owe(tx: &Transaction, before: &Book, after: &Book, by: &str, now: i64) -> Result<bool> {
+    let questions = |book: &Book| -> Vec<Id> {
+        (book.walk().into_iter())
+            .filter(|id| book.get(id).is_some_and(|t| t.ask.is_some()))
+            .collect()
+    };
+    let mut ids = questions(after);
+    ids.extend(
+        questions(before)
+            .into_iter()
+            .filter(|id| !ids.contains(id))
+            .collect::<Vec<_>>(),
+    );
+    let mut owes = false;
+    for id in ids {
+        let task = after.get(&id);
+        if before.get(&id) == task {
+            continue;
+        }
+        let fate = tell::fate(task);
+        if let Some((task, ask)) = task.and_then(|t| Some((t, t.ask.as_ref()?))) {
+            // You see it in the panel.
+            if ask.by == "you" {
+                tx.execute("delete from told where task = ?", [&id])?;
+                continue;
+            }
+            // Who asks knows that it did.
+            tx.execute(
+                "insert into told (task, name, terminal, num, title, assumed, fate)
+                 values (?, ?, ?, ?, ?, ?, ?)
+                 on conflict (task) do update set
+                    name = excluded.name, terminal = excluded.terminal, num = excluded.num,
+                    title = excluded.title, assumed = excluded.assumed",
+                params![
+                    id,
+                    ask.by,
+                    (ask.from.as_ref().map(serde_json::to_string)).transpose()?,
+                    ask.num,
+                    task.title,
+                    task.option(task.assumed).map(|c| &c.title),
+                    serde_json::to_string(&fate)?,
+                ],
+            )?;
+        }
+        // Another title or text doesn't start the wait anew.
+        if tell::fate(before.get(&id)) == fate {
+            continue;
+        }
+        let Some(message) = message(tx, after, &id)? else {
+            continue;
+        };
+        if message.name == by {
+            heard(tx, &id, &fate)?;
+            continue;
+        }
+        let due = message.text.is_some().then_some(now + tell::WAIT);
+        tx.execute(
+            "update told set due = ?, trouble = null where task = ?",
+            params![due, id],
+        )?;
+        owes |= due.is_some();
+    }
+    Ok(owes)
 }
 
 /// What `by` would undo or redo next: number, time, label, what it did.
@@ -454,12 +736,13 @@ fn load(db: &Connection) -> Result<Book> {
     let mut book = Book::default();
     let mut q = db.prepare_cached(
         "select id, space, parent, title, body, status, assignee, importance,
-                created, created_by, changed, finished, finished_by, plan
+                created, created_by, changed, finished, finished_by, plan, ask, assumed, answer
          from task order by pos",
     )?;
     let mut rows = q.query([])?;
     while let Some(r) = rows.next()? {
         let parse = |i| -> Result<serde_json::Value> { Ok(r.get::<_, String>(i)?.into()) };
+        let json = |i| -> Result<Option<String>> { Ok(r.get(i)?) };
         let slot = match r.get::<_, Option<Id>>(1)? {
             Some(space) => Slot::Space(space),
             None => Slot::Task(r.get(2)?),
@@ -479,6 +762,9 @@ fn load(db: &Connection) -> Result<Book> {
             finished: r.get(11)?,
             finished_by: r.get(12)?,
             plan: r.get(13)?,
+            ask: (json(14)?.map(|s| serde_json::from_str(&s))).transpose()?,
+            assumed: (r.get::<_, Option<i64>>(15)?.map(usize::try_from)).transpose()?,
+            answer: (json(16)?.map(|s| serde_json::from_str(&s))).transpose()?,
         };
         book.insert(task, slot, usize::MAX);
     }
@@ -501,15 +787,17 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
     let (was, now) = (rows(before), rows(after));
     let mut put = tx.prepare_cached(
         "insert into task (id, space, parent, pos, title, body, status, assignee, importance,
-                           created, created_by, changed, finished, finished_by, plan)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           created, created_by, changed, finished, finished_by, plan,
+                           ask, assumed, answer)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict (id) do update set
             space = excluded.space, parent = excluded.parent, pos = excluded.pos,
             title = excluded.title, body = excluded.body, status = excluded.status,
             assignee = excluded.assignee, importance = excluded.importance,
             created = excluded.created, created_by = excluded.created_by,
             changed = excluded.changed, finished = excluded.finished,
-            finished_by = excluded.finished_by, plan = excluded.plan",
+            finished_by = excluded.finished_by, plan = excluded.plan,
+            ask = excluded.ask, assumed = excluded.assumed, answer = excluded.answer",
     )?;
     for (id, (slot, pos)) in &now {
         let task = after.get(id).expect("walked");
@@ -536,6 +824,9 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
             task.finished,
             task.finished_by,
             task.plan,
+            (task.ask.as_ref().map(serde_json::to_string)).transpose()?,
+            task.assumed.map(i64::try_from).transpose()?,
+            (task.answer.as_ref().map(serde_json::to_string)).transpose()?,
         ])?;
     }
     let mut del = tx.prepare_cached("delete from task where id = ?")?;

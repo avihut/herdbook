@@ -1,19 +1,23 @@
 mod book;
 mod diff;
 mod herdr;
+mod links;
 mod ops;
+mod pictures;
 mod plan;
 mod store;
+mod tell;
 
-use book::{Book, Id, Importance, Slot, Status};
+use book::{Book, Id, Importance, Slot, Status, Terminal};
 use clap::{Parser, Subcommand};
+use pictures::Shelf;
 use serde_json::{Value, json};
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Read, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 use store::{HerdrSpace, Result, Space, Stepped, Store};
 
 /// A nested task list for the Herdr desktop app, shared by you and your agents.
@@ -55,7 +59,16 @@ enum Cmd {
     },
     /// Show one task with its text
     Show { id: Id },
+    /// Open a task in front of the person, when they ask which one you mean
+    ///
+    /// It opens beside the terminal this runs in, and waits while they type in
+    /// the list. Their keyboard stays where it is, and nothing is changed.
+    Focus { id: Id },
     /// Add a task
+    ///
+    /// A task is something that can be finished. For how far or how urgent it
+    /// is there is a status and an importance, so don't add tasks as headings
+    /// such as "Waiting" or "Later": finishing one finishes all that is under it.
     Add {
         #[arg(required_unless_present = "plan")]
         title: Vec<String>,
@@ -65,7 +78,13 @@ enum Cmd {
         /// The plan's repository, as in `herdbook plan`
         #[arg(long, value_name = "FOLDER", requires = "plan")]
         repo: Vec<PathBuf>,
-        /// Put it under this task
+        /// What there is to know about it, in Markdown
+        #[arg(long, value_name = "TEXT")]
+        text: Option<String>,
+        /// How important it is [default: normal]
+        #[arg(long, value_name = "LEVEL")]
+        importance: Option<Importance>,
+        /// Put it under this task, as a part of it
         #[arg(long, value_name = "ID", conflicts_with_all = ["before", "after"])]
         under: Option<Id>,
         #[arg(long, value_name = "ID", conflicts_with = "after")]
@@ -73,19 +92,95 @@ enum Cmd {
         #[arg(long, value_name = "ID")]
         after: Option<Id>,
     },
+    /// Ask for a decision. It waits in the list, and you hear the answer
+    Ask {
+        #[arg(required_unless_present = "task")]
+        title: Vec<String>,
+        /// Something to choose, as "Title: why". Give it once for each
+        #[arg(long = "option", short = 'o', value_name = "OPTION")]
+        options: Vec<String>,
+        /// Which option you would take: 1 for the first
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
+        recommend: Option<u16>,
+        /// Go on with this option for now. Whoever answers can still change it
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
+        assume: Option<u16>,
+        /// What an option looks like, as 1=shot.png. Give it once for each
+        #[arg(long, value_name = "N=FILE", value_parser = numbered)]
+        picture: Vec<(usize, PathBuf)>,
+        /// What there is to know, in Markdown. - reads what is piped in.
+        /// Pictures in it, ![caption](shot.png), are copied and shown
+        #[arg(long, value_name = "FILE")]
+        file: Option<PathBuf>,
+        /// Ask about this task, or ask a question anew
+        #[arg(long, value_name = "ID", conflicts_with_all = ["under", "before", "after"])]
+        task: Option<Id>,
+        /// The number it already has elsewhere [default: the project's next one]
+        #[arg(long, value_name = "N")]
+        number: Option<i64>,
+        /// How important it is: the important ones are asked first [default: normal]
+        #[arg(long, value_name = "LEVEL")]
+        importance: Option<Importance>,
+        /// Put it under this task, as a part of it
+        #[arg(long, value_name = "ID", conflicts_with_all = ["before", "after"])]
+        under: Option<Id>,
+        #[arg(long, value_name = "ID", conflicts_with = "after")]
+        before: Option<Id>,
+        #[arg(long, value_name = "ID")]
+        after: Option<Id>,
+    },
+    /// Answer a question: with an option, in your own words, or both
+    Answer {
+        id: Id,
+        #[arg(required_unless_present = "option")]
+        text: Vec<String>,
+        /// The option to take: 1 for the first
+        #[arg(long, short = 'o', value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
+        option: Option<u16>,
+    },
+    /// Show the questions that wait for an answer, in this space's project
+    Waiting {
+        /// In every project
+        #[arg(long)]
+        all: bool,
+    },
+    /// Wait until a question is answered, and print the answer
+    Wait {
+        id: Id,
+        /// Give up after this long, with exit code 2 [default: never]
+        #[arg(long, value_name = "SECONDS")]
+        timeout: Option<u64>,
+    },
+    /// Send the answers that are due to the agents that asked
+    #[command(hide = true)]
+    Deliver,
+    /// Show what is known about the pages behind these links
+    #[command(hide = true)]
+    Links { urls: Vec<String> },
+    /// Ask these pages what they say about themselves
+    #[command(hide = true)]
+    Fetch { urls: Vec<String> },
+    /// Write a file about a task, which the panel lets you drop into a chat
+    #[command(hide = true)]
+    Refer { id: Id },
     /// Mark a task as in progress
     Start { id: Id },
     /// Finish a task, and everything under it
     Done { id: Id },
     /// Mark a task as to do again
     Reopen { id: Id },
-    /// Change a task's title
+    /// Change a task's title, its text, or both
     Edit {
         id: Id,
-        #[arg(required = true)]
+        #[arg(required_unless_present = "text")]
         title: Vec<String>,
+        /// What it says, in Markdown, in place of what it said. Empty clears it.
+        /// For a long one there is `herdbook body`
+        #[arg(long, value_name = "TEXT")]
+        text: Option<String>,
     },
-    /// Replace a task's text with what is piped in. Nothing piped in clears it
+    /// Replace a task's text with what is piped in, in Markdown. Nothing piped
+    /// in clears it. Pictures in it, ![caption](shot.png), are copied and shown
     Body { id: Id },
     /// Give a task to someone. Without a name, to nobody
     Assign { id: Id, name: Option<String> },
@@ -156,10 +251,58 @@ enum Cmd {
     },
 }
 
+impl Cmd {
+    /// Every task it names.
+    fn ids(&mut self) -> Vec<&mut Id> {
+        match self {
+            Self::Show { id }
+            | Self::Focus { id }
+            | Self::Refer { id }
+            | Self::Start { id }
+            | Self::Done { id }
+            | Self::Reopen { id }
+            | Self::Remove { id }
+            | Self::Body { id }
+            | Self::Edit { id, .. }
+            | Self::Assign { id, .. }
+            | Self::Importance { id, .. }
+            | Self::Answer { id, .. }
+            | Self::Wait { id, .. } => vec![id],
+            Self::Add {
+                under,
+                before,
+                after,
+                ..
+            } => [under, before, after].into_iter().flatten().collect(),
+            Self::Ask {
+                task,
+                under,
+                before,
+                after,
+                ..
+            } => [task, under, before, after].into_iter().flatten().collect(),
+            Self::Move {
+                id,
+                under,
+                before,
+                after,
+            } => (std::iter::once(id))
+                .chain([under, before, after].into_iter().flatten())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// `herdbook wait` gave up. Not a failure, and not an answer either.
+const NOT_YET: u8 = 2;
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
+    let waits = matches!(cli.command, Cmd::Wait { .. });
     let done = match run(cli) {
+        Ok(text) if waits && text.is_empty() => return ExitCode::from(NOT_YET),
         Ok(text) => {
             // `herdbook list | head` closes the pipe on us. That is no failure.
             match std::io::stdout()
@@ -223,6 +366,38 @@ impl Context {
             .unwrap_or_else(|| "you".into())
     }
 
+    /// Where an answer can reach the agent that asks.
+    fn terminal(&self) -> Option<Terminal> {
+        let here = self.here()?;
+        here.agent.as_ref()?;
+        Some(Terminal {
+            id: herdr::terminal()?,
+            space: here.id.clone(),
+        })
+    }
+
+    /// A question can also be named by its number, as 12 or #12. That counts in
+    /// the project we are in, if we are in one.
+    fn task(&self, store: &Store, id: &str, space: Option<&str>) -> Result<Id> {
+        let Ok(num) = id.trim_start_matches('#').parse::<i64>() else {
+            return Ok(id.into());
+        };
+        let (book, spaces) = (store.book()?, store.spaces()?);
+        let here = match space {
+            Some(wanted) => Some(pick(&spaces, wanted)?),
+            None => {
+                (self.here()).and_then(|h| spaces.iter().find(|s| s.herdr.as_ref() == Some(&h.id)))
+            }
+        };
+        let root = here.map(|s| ops::top(&spaces, &s.id));
+        match &ops::numbered(&book, &spaces, root, num)[..] {
+            [one] => Ok(one.clone()),
+            [] if root.is_some() => Err(format!("no question #{num} in this project").into()),
+            [] => Err(format!("no question #{num}").into()),
+            more => Err(format!("#{num} can be ^{}", more.join(" or ^")).into()),
+        }
+    }
+
     fn space(&self, store: &mut Store) -> Result<Id> {
         if let Some(wanted) = &self.space {
             return Ok(pick(&store.spaces()?, wanted)?.id.clone());
@@ -266,7 +441,8 @@ fn pick<'a>(spaces: &'a [Space], wanted: &str) -> Result<&'a Space> {
     }
 }
 
-/// What to print.
+/// What to print. What others have to hear of it is sent by a program of its
+/// own.
 fn run(cli: Cli) -> Result<String> {
     if let Cmd::Plan {
         row,
@@ -277,26 +453,61 @@ fn run(cli: Cli) -> Result<String> {
     {
         return show_plan(row, all, repo, have, cli.json);
     }
-    let mut store = Store::open(&dir(cli.dir)?.join("herdbook.db"))?;
+    let mut cli = cli;
+    let dir = dir(cli.dir.take())?;
+    let shelf = Shelf::beside(&dir);
+    match cli.command {
+        Cmd::Links { urls } => {
+            let known: Vec<_> = urls
+                .iter()
+                .filter_map(|u| links::known(&shelf, u))
+                .collect();
+            return Ok(format!("{}\n", json!({ "links": known })));
+        }
+        Cmd::Fetch { urls } => {
+            links::fetch_all(&shelf, &urls, tell::now()?);
+            return Ok(String::new());
+        }
+        _ => {}
+    }
+    let mut store = Store::open(&dir.join("herdbook.db"))?;
+    if matches!(cli.command, Cmd::Deliver) {
+        tell::deliver(&mut store)?;
+        return Ok(String::new());
+    }
+    let now = tell::now()?;
+    let done = act(cli, &mut store, &shelf, now);
+    // Long due: whoever was to send it didn't get to it.
+    let late = |store: &Store| {
+        Ok::<_, Box<dyn std::error::Error>>(store.due()?.is_some_and(|due| due < now - 10_000))
+    };
+    if store.owes || late(&store)? {
+        tell::courier(&dir)?;
+    }
+    done
+}
+
+fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<String> {
     let at = Context {
         space: cli.space,
         by: cli.by,
         here: OnceCell::new(),
     };
-    let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+    // When moving, the space is where it goes and not where it is.
+    let moves = matches!(cli.command, Cmd::Move { .. });
+    let among = at.space.as_deref().filter(|_| !moves);
+    for id in cli.command.ids() {
+        *id = at.task(store, id, among)?;
+    }
     let mut out = String::new();
 
     // Every command below this match changes the list.
     let mut new = None;
     let entry = match cli.command {
         Cmd::List { all } => {
-            let only = if all {
-                None
-            } else {
-                Some(at.space(&mut store)?)
-            };
+            let only = if all { None } else { Some(at.space(store)?) };
             if cli.json {
-                let lists = lists(&store, only.as_ref())?;
+                let lists = lists(store, only.as_ref())?;
                 writeln!(out, "{}", json!({ "spaces": lists }))?;
             } else {
                 let (book, spaces) = (store.book()?, store.spaces()?);
@@ -318,9 +529,114 @@ fn run(cli: Cli) -> Result<String> {
                 writeln!(out, "{}", serde_json::to_string(task)?)?;
             } else {
                 writeln!(out, "{}", line(&book, &id))?;
-                if let Some(body) = &task.body {
-                    writeln!(out, "\n{}", body.trim_end())?;
+                out += &text(task, shelf);
+            }
+            return Ok(out);
+        }
+        Cmd::Refer { id } => {
+            let book = store.book()?;
+            let task = book.get(&id).ok_or_else(|| ops::missing(&id))?;
+            let space = book.space(&id).cloned();
+            let mut places: Vec<_> = (store.spaces()?.into_iter())
+                .filter(|s| Some(&s.id) == space.as_ref())
+                .map(|s| s.name)
+                .collect();
+            let above = book.ancestors(&id);
+            places.extend((above.iter().rev()).filter_map(|up| Some(book.get(up)?.title.clone())));
+            writeln!(out, "{}", line(&book, &id))?;
+            writeln!(
+                out,
+                "\nA task from Herdbook, in {}. `herdbook show {id}` prints it as it is now.",
+                places.join(" / ")
+            )?;
+            out += &text(task, shelf);
+            let mut kids = String::new();
+            print(&mut kids, &book, &Slot::Task(id.clone()), 0)?;
+            if !kids.is_empty() {
+                write!(out, "\nUnder it:\n{kids}")?;
+            }
+            let file = format!("tasks/{}", file_name(task));
+            shelf.write(&file, &out)?;
+            let file = shelf.folder().join(file).display().to_string();
+            return Ok(if cli.json {
+                format!("{}\n", json!({ "file": file }))
+            } else {
+                file + "\n"
+            });
+        }
+        Cmd::Focus { id } => {
+            let book = store.book()?;
+            let title = &book.get(&id).ok_or_else(|| ops::missing(&id))?.title;
+            let Some(terminal) = herdr::terminal() else {
+                return Err("only a terminal in Herdr has a place beside it to show a task".into());
+            };
+            let became = herdr::show(shelf, &id, &terminal, &at.by())?;
+            let how = match became.as_deref() {
+                Some("shown") => "is open beside this terminal",
+                Some("typing") => "opens beside this terminal once they stop typing in the list",
+                Some("tab") => "opens beside this terminal when they come back to this tab",
+                Some("zoomed") => {
+                    return Err("this terminal fills its tab, so nothing can open beside it. Tell them the title instead".into());
                 }
+                Some("nowhere") => {
+                    return Err("this terminal isn't in any tab, so nothing can open beside it. Tell them the title instead".into());
+                }
+                _ => return Err("the panel was asked to show it, but doesn't say that it did. Tell them the title too".into()),
+            };
+            if cli.json {
+                writeln!(out, "{}", json!({ "id": id, "became": became }))?;
+            } else {
+                writeln!(out, "“{title}” {how}")?;
+            }
+            return Ok(out);
+        }
+        Cmd::Waiting { all } => {
+            let spaces = store.spaces()?;
+            let root = match all {
+                true => None,
+                false => Some(ops::top(&spaces, &at.space(store)?).to_string()),
+            };
+            let book = store.book()?;
+            let ids = ops::waiting(&book, &spaces, root.as_deref());
+            let mut found = Vec::new();
+            for space in &spaces {
+                let mut here = (ids.iter())
+                    .filter(|id| book.space(id) == Some(&space.id))
+                    .peekable();
+                if here.peek().is_some() && !cli.json {
+                    let gap = if out.is_empty() { "" } else { "\n" };
+                    writeln!(out, "{gap}# {}", space.name)?;
+                }
+                for id in here {
+                    let Some(task) = book.get(id) else { continue };
+                    if cli.json {
+                        let ask = task.ask.as_ref();
+                        found.push(json!({
+                            "id": id, "title": task.title, "space": space.id, "herdr": space.herdr,
+                            "num": ask.map(|a| a.num), "by": ask.map(|a| &a.by),
+                        }));
+                    } else {
+                        writeln!(out, "{}", line(&book, id))?;
+                    }
+                }
+            }
+            if cli.json {
+                writeln!(out, "{}", json!({ "waiting": found }))?;
+            } else if out.is_empty() {
+                writeln!(out, "Nothing is waiting for an answer")?;
+            }
+            return Ok(out);
+        }
+        Cmd::Wait { id, timeout } => {
+            let Some((fate, text)) = tell::wait(store, &id, &at.by(), timeout)? else {
+                return Ok(out);
+            };
+            if cli.json {
+                let mut fate = serde_json::to_value(fate)?;
+                fate["text"] = text.into();
+                writeln!(out, "{fate}")?;
+            } else {
+                writeln!(out, "{text}")?;
             }
             return Ok(out);
         }
@@ -375,10 +691,10 @@ fn run(cli: Cli) -> Result<String> {
         Cmd::Undo { run, only } => {
             let done = match only {
                 Some(n) => store.pluck(&at.by(), now, n, false)?,
-                None => store.undo(&at.by(), run)?,
+                None => store.undo(&at.by(), now, run)?,
             };
             return stepped(
-                &store,
+                store,
                 cli.json,
                 cli.with_list,
                 "Undid",
@@ -389,10 +705,10 @@ fn run(cli: Cli) -> Result<String> {
         Cmd::Redo { run, only } => {
             let done = match only {
                 Some(n) => store.pluck(&at.by(), now, n, true)?,
-                None => store.redo(&at.by(), run)?,
+                None => store.redo(&at.by(), now, run)?,
             };
             return stepped(
-                &store,
+                store,
                 cli.json,
                 cli.with_list,
                 "Redid",
@@ -401,17 +717,93 @@ fn run(cli: Cli) -> Result<String> {
             );
         }
 
-        Cmd::Plan { .. } => unreachable!("handled above"),
+        Cmd::Plan { .. } | Cmd::Links { .. } | Cmd::Fetch { .. } | Cmd::Deliver => {
+            unreachable!("handled above")
+        }
+        Cmd::Ask {
+            title,
+            options,
+            recommend,
+            assume,
+            picture,
+            file,
+            task,
+            number,
+            importance,
+            under,
+            before,
+            after,
+        } => {
+            let top = match (&task, &under, &before, &after) {
+                (None, None, None, None) => Some(at.space(store)?),
+                _ => None,
+            };
+            let by = at.by();
+            let body = file.map(|f| read(f, shelf)).transpose()?;
+            let title = title.join(" ");
+            let index = |n: Option<u16>| n.map(|n| usize::from(n) - 1);
+            let assumed = index(assume);
+            let options = options.iter().map(|o| ops::choice(o));
+            let mut options = options.collect::<Result<Vec<_>>>()?;
+            for (n, file) in picture {
+                let option = (options.get_mut(n - 1))
+                    .ok_or_else(|| format!("--picture {n}: there is no option {n}"))?;
+                option.picture = Some(shelf.keep(&file)?);
+            }
+            let question = ops::Question {
+                from: at.terminal(),
+                by: by.clone(),
+                options,
+                recommended: index(recommend).or(assumed),
+                assumed,
+                num: number,
+            };
+            let spaces = store.spaces()?;
+            store.change(&by, now, |book, fresh| {
+                let id = match task {
+                    Some(id) => {
+                        if !title.trim().is_empty() {
+                            ops::task(book, &id)?.title = ops::title(&title)?;
+                        }
+                        id
+                    }
+                    None => {
+                        let id = fresh.id()?;
+                        let (slot, index) = spot(book, &id, top, under, before, after)?;
+                        ops::add(book, id.clone(), slot, index, &title, &by, now)?;
+                        id
+                    }
+                };
+                new = Some(id.clone());
+                if let Some(body) = body {
+                    ops::task(book, &id)?.body = body;
+                }
+                if let Some(level) = importance {
+                    ops::task(book, &id)?.importance = level;
+                }
+                ops::ask(book, &spaces, fresh, &id, question)
+            })?
+        }
+        Cmd::Answer { id, text, option } => {
+            let by = at.by();
+            let text = Some(text.join(" ").trim().to_string()).filter(|t| !t.is_empty());
+            let option = option.map(|n| usize::from(n) - 1);
+            store.change(&by, now, |book, _| {
+                ops::answer(book, &id, option, text, &by)
+            })?
+        }
         Cmd::Add {
             title,
             plan,
             repo,
+            text,
+            importance,
             under,
             before,
             after,
         } => {
             let top = match (&under, &before, &after) {
-                (None, None, None) => Some(at.space(&mut store)?),
+                (None, None, None) => Some(at.space(store)?),
                 _ => None,
             };
             let by = at.by();
@@ -424,11 +816,16 @@ fn run(cli: Cli) -> Result<String> {
                 }
             }
             let spaces = store.spaces()?;
-            store.change(&by, now, |book, next| {
-                let id = next()?;
+            let text = text.map(|text| keep(&text, Path::new(""), shelf));
+            let text = text.transpose()?.flatten();
+            store.change(&by, now, |book, fresh| {
+                let id = fresh.id()?;
                 new = Some(id.clone());
                 let (slot, index) = spot(book, &id, top, under, before, after)?;
                 let label = ops::add(book, id.clone(), slot, index, &title, &by, now)?;
+                let task = ops::task(book, &id)?;
+                task.importance = importance.unwrap_or_default();
+                task.body = text;
                 let Some(row) = plan else { return Ok(label) };
                 // Two agents can reach for the same row.
                 if let Some(other) = ops::linked(book, &spaces, &id, &row) {
@@ -448,23 +845,27 @@ fn run(cli: Cli) -> Result<String> {
         Cmd::Reopen { id } => {
             store.change(&at.by(), now, |b, _| ops::set_status(b, &id, Status::Todo))?
         }
-        Cmd::Edit { id, title } => store.change(&at.by(), now, |book, _| {
-            let label = format!("Edit {}", ops::name(book, &id));
-            ops::task(book, &id)?.title = ops::title(&title.join(" "))?;
-            Ok(label)
-        })?,
-        Cmd::Body { id } => {
-            let mut text = String::new();
-            let mut stdin = std::io::stdin();
-            if stdin.is_terminal() {
-                return Err("pipe the text in, for example: herdbook body ID < notes.md".into());
-            }
-            stdin.read_to_string(&mut text)?;
-            let text = text.trim_end();
+        Cmd::Edit { id, title, text } => {
+            let text = text.map(|text| keep(&text, Path::new(""), shelf));
+            let text = text.transpose()?;
             store.change(&at.by(), now, |book, _| {
+                let what = if title.is_empty() { "the text of " } else { "" };
+                let label = format!("Edit {what}{}", ops::name(book, &id));
                 let task = ops::task(book, &id)?;
-                task.body = (!text.is_empty()).then(|| text.to_string());
-                let word = if text.is_empty() { "Clear" } else { "Edit" };
+                if !title.is_empty() {
+                    task.title = ops::title(&title.join(" "))?;
+                }
+                if let Some(text) = text {
+                    task.body = text;
+                }
+                Ok(label)
+            })?
+        }
+        Cmd::Body { id } => {
+            let text = read("-".into(), shelf)?;
+            store.change(&at.by(), now, |book, _| {
+                let word = if text.is_none() { "Clear" } else { "Edit" };
+                ops::task(book, &id)?.body = text;
                 Ok(format!("{word} the text of {}", ops::name(book, &id)))
             })?
         }
@@ -487,12 +888,20 @@ fn run(cli: Cli) -> Result<String> {
             after,
         } => {
             let top = match (&under, &before, &after) {
-                (None, None, None) => Some(at.space(&mut store)?),
+                (None, None, None) => Some(at.space(store)?),
                 _ => None,
             };
-            store.change(&at.by(), now, |book, _| {
+            let spaces = store.spaces()?;
+            store.change(&at.by(), now, |book, fresh| {
+                let was = book.space(&id).cloned().unwrap_or_default();
                 let (slot, index) = spot(book, &id, top, under, before, after)?;
-                ops::place(book, &id, slot, index)
+                let label = ops::place(book, &id, slot, index)?;
+                let nums = ops::renumber(book, &spaces, fresh, &id, &was)?;
+                Ok(match &nums[..] {
+                    [] => label,
+                    [one] => format!("{label}, now #{one}"),
+                    more => format!("{label} with {} questions, renumbered", more.len()),
+                })
             })?
         }
         Cmd::Remove { id } => store.change(&at.by(), now, |book, _| ops::remove(book, &id))?,
@@ -502,11 +911,15 @@ fn run(cli: Cli) -> Result<String> {
         let (change, label) = entry.unzip();
         let mut done = json!({ "change": change, "label": label, "id": new });
         if cli.with_list {
-            done["spaces"] = lists(&store, None)?.into();
+            done["spaces"] = lists(store, None)?.into();
         }
         writeln!(out, "{done}")?;
     } else if let Some(id) = new {
-        writeln!(out, "{}", line(&store.book()?, &id))?;
+        let book = store.book()?;
+        writeln!(out, "{}", line(&book, &id))?;
+        if let Some(task) = book.get(&id) {
+            out += &hint(task);
+        }
     } else {
         let label = entry.map_or("Nothing to change".into(), |(_, label)| label);
         writeln!(out, "{label}")?;
@@ -623,6 +1036,107 @@ fn plan_row(row: &plan::Row) -> String {
     out + &format!("  ^{}\n", row.key)
 }
 
+/// A text from a file, or what is piped in. None when there is nothing in it.
+fn read(from: PathBuf, shelf: &Shelf) -> Result<Option<String>> {
+    let text = if from.as_os_str() == "-" {
+        let mut stdin = std::io::stdin();
+        if stdin.is_terminal() {
+            return Err("pipe the text in, for example with < notes.md".into());
+        }
+        let mut text = String::new();
+        stdin.read_to_string(&mut text)?;
+        text
+    } else {
+        std::fs::read_to_string(&from).map_err(|e| format!("{}: {e}", from.display()))?
+    };
+    keep(&text, from.parent().unwrap_or(Path::new("")), shelf)
+}
+
+/// A text as it is stored. Keeps the pictures it names, which are looked for from
+/// `base` on, and has previews of its links fetched.
+fn keep(text: &str, base: &Path, shelf: &Shelf) -> Result<Option<String>> {
+    let text = shelf.keep_all(text.trim_end(), base)?;
+    links::send_for(shelf, &text)?;
+    Ok((!text.is_empty()).then_some(text))
+}
+
+/// "2=shot.png"
+fn numbered(text: &str) -> std::result::Result<(usize, PathBuf), String> {
+    let found = text.split_once('=').and_then(|(n, file)| {
+        let n = n.trim().parse().ok().filter(|n| *n > 0)?;
+        (!file.is_empty()).then(|| (n, file.into()))
+    });
+    found.ok_or_else(|| "say which option it shows, as 1=shot.png".into())
+}
+
+/// What the file about a task is called. Its id comes first, and the rest says
+/// to people which one it is.
+fn file_name(task: &book::Task) -> String {
+    format!("{}-{}.md", task.id, plan::slug(&task.title))
+}
+
+/// What there is to read about a task, below its title.
+fn text(task: &book::Task, shelf: &Shelf) -> String {
+    let body = (task.body.as_ref()).map_or(String::new(), |body| {
+        format!("\n{}\n", shelf.spelled(body.trim_end()))
+    });
+    body + &question(task, shelf)
+}
+
+/// The options and the answer, below a question's text.
+fn question(task: &book::Task, shelf: &Shelf) -> String {
+    let mut out = String::new();
+    for (i, option) in task.ask.iter().flat_map(|a| &a.options).enumerate() {
+        let is = |n: Option<usize>| n == Some(i);
+        let more = match task.ask.as_ref().is_some_and(|a| is(a.recommended)) {
+            _ if is(task.assumed) => " (went on with this)",
+            true => " (recommended)",
+            false => "",
+        };
+        out += &format!(
+            "{}{}. {}{more}\n",
+            if i == 0 { "\n" } else { "" },
+            i + 1,
+            option.title
+        );
+        if let Some(text) = &option.text {
+            out += &format!("   {}\n", text.replace('\n', "\n   "));
+        }
+        if let Some(picture) = &option.picture {
+            out += &format!("   Picture: {}\n", shelf.path(picture));
+        }
+    }
+    if let Some(answer) = &task.answer {
+        out += &format!("\nAnswer from {}: {}\n", answer.by, answer.gist());
+        if let (Some(_), Some(text)) = (&answer.choice, &answer.text) {
+            out += &format!("Note: {text}\n");
+        }
+    }
+    out
+}
+
+/// What an agent should do after asking.
+fn hint(task: &book::Task) -> String {
+    let Some(ask) = &task.ask else {
+        return String::new();
+    };
+    let wait = format!("`herdbook wait {}`", ask.num);
+    match (task.option(task.assumed), &ask.from) {
+        (Some(on), Some(_)) => format!(
+            "Go on with “{}”. You will hear in this terminal what becomes of it.\n",
+            on.title
+        ),
+        (Some(on), None) => format!(
+            "Go on with “{}”. {wait} prints what becomes of it.\n",
+            on.title
+        ),
+        (None, Some(_)) => {
+            format!("The answer will be typed into this terminal. {wait} waits for it.\n")
+        }
+        (None, None) => format!("{wait} waits for the answer and prints it.\n"),
+    }
+}
+
 fn dir(given: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(dir) = given {
         return Ok(dir);
@@ -694,20 +1208,26 @@ fn stepped(
 /// Every space with its tasks, or only one of them.
 fn lists(store: &Store, only: Option<&Id>) -> Result<Vec<Value>> {
     let book = store.book()?;
+    let news = store.news()?;
     Ok((store.spaces()?.iter())
         .filter(|s| only.is_none_or(|id| *id == s.id))
         .map(|s| {
             json!({ "id": s.id, "name": s.name, "parent": s.parent, "herdr": s.herdr,
-                    "tasks": tree(&book, &Slot::Space(s.id.clone())) })
+                    "tasks": tree(&book, &news, &Slot::Space(s.id.clone())) })
         })
         .collect())
 }
 
-fn tree(book: &Book, slot: &Slot) -> Vec<Value> {
+fn tree(book: &Book, news: &HashMap<Id, String>, slot: &Slot) -> Vec<Value> {
     (book.children(slot).iter())
         .filter_map(|id| {
-            let mut task = serde_json::to_value(book.get(id)?).ok()?;
-            task["kids"] = tree(book, &Slot::Task(id.clone())).into();
+            let found = book.get(id)?;
+            let mut task = serde_json::to_value(found).ok()?;
+            task["file"] = file_name(found).into();
+            if let Some(word) = news.get(id) {
+                task["told"] = word.clone().into();
+            }
+            task["kids"] = tree(book, news, &Slot::Task(id.clone())).into();
             Some(task)
         })
         .collect()
@@ -718,10 +1238,16 @@ fn line(book: &Book, id: &str) -> String {
         return String::new();
     };
     let mark = match task.status {
+        _ if task.open_question() && task.assumed.is_some() => '~',
+        _ if task.open_question() => '?',
         Status::Todo => ' ',
         Status::Doing => '/',
         Status::Done => 'x',
     };
+    let num = (task.ask.as_ref()).map_or(String::new(), |a| format!("#{} ", a.num));
+    let answer = (task.answer.as_ref()).map_or(String::new(), |a| {
+        format!("  → {}", ops::one_line(a.gist()))
+    });
     let who = task
         .assignee
         .as_ref()
@@ -733,7 +1259,10 @@ fn line(book: &Book, id: &str) -> String {
     };
     let more = if task.body.is_some() { "  …" } else { "" };
     let plan = (task.plan.as_ref()).map_or(String::new(), |row| format!("  plan:{row}"));
-    format!("- [{mark}] {}{more}{who}{how}{plan}  ^{id}", task.title)
+    format!(
+        "- [{mark}] {num}{}{answer}{more}{who}{how}{plan}  ^{id}",
+        task.title
+    )
 }
 
 fn print(out: &mut String, book: &Book, slot: &Slot, depth: usize) -> Result<()> {

@@ -527,7 +527,7 @@ fn bare(x: &str) -> String {
 }
 
 /// At most 40 letters and numbers of any language, with dashes between words.
-fn slug(x: &str) -> String {
+pub fn slug(x: &str) -> String {
     let mut out = String::new();
     let x = x.replace(['\'', '’'], ""); // the menu's: one word
     for word in (x.split(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty()) {
