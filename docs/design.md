@@ -126,7 +126,11 @@ A task's text opens in a pane beside the agent, not in a dialog. The list stays 
 - The open task has a blue bar at its left edge, and the pane has the same bar.
 - The pane is split off the terminal, to its right. If that has fewer than 145 columns, or there is none, the text takes the place of the list instead.
 - `o` opens and closes it. So does `esc`, in either of the two. The keyboard stays in the list, and keys that are about the list work in the pane as well.
-- At the top is where the task is: its space, and the tasks above it. Each of them opens. Below that is its title, in full however long it is, and nowhere else. Both stay while the text scrolls.
+- At the top is where the task is: `■ project / space / task above it`. Below that is its title, in full however long it is, and nowhere else. Both stay while the text scrolls.
+  - The project always comes first, in bold and with its color from Herdr's sidebar, no matter which list the task was opened from. A project that is a single space is named once.
+  - Project and space open their list with the task selected, and a task above it opens itself. If there are several, or no room, `…` stands for the ones left out.
+  - Agents of the same space go by their own name there, since the space has been named: "Asked by builder", not "Asked by auth/builder".
+- The pane is called "Task", "Plan" or "Decision #12", after what is in it. A name you give it stays.
 - What can be done with it is at the bottom: "Mark as done" for a task, "Send answer" for a question.
 
 A question is a task, so it can be moved, nested and assigned like any other.
@@ -250,4 +254,4 @@ Two views of the same list. The View menu, which opens below its button in the h
 
 ## References
 
-Patterns studied while designing: [Todoist](https://mobbin.com/flows/15afbcfb-de29-43d0-b495-ef9cd216e881) and [Superlist](https://mobbin.com/flows/ac320a7d-6e78-4da2-bba6-685ac9bdbd90) for dragging, [Linear](https://mobbin.com/screens/c61980d9-a5a7-4ccf-aac8-b3ba125e299a) for progress counts, [Asana](https://mobbin.com/screens/bfe4aa10-a69d-4bb4-976a-ca14365c9c59) for the open task beside its pane, [Productboard](https://mobbin.com/screens/a4aa36d8-9151-4cc1-bec6-704a1bb846ce) for decisions, [Notion](https://mobbin.com/screens/780626a3-20f5-4795-ac3b-bdbaef325210) for the history, and Apple's guidelines for [drag and drop](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop), [outlines](https://developer.apple.com/design/human-interface-guidelines/outline-views) and [undo](https://developer.apple.com/design/human-interface-guidelines/undo-and-redo).
+Patterns studied while designing: [Todoist](https://mobbin.com/flows/15afbcfb-de29-43d0-b495-ef9cd216e881) and [Superlist](https://mobbin.com/flows/ac320a7d-6e78-4da2-bba6-685ac9bdbd90) for dragging, [Linear](https://mobbin.com/screens/c61980d9-a5a7-4ccf-aac8-b3ba125e299a) for progress counts, [Asana](https://mobbin.com/screens/bfe4aa10-a69d-4bb4-976a-ca14365c9c59) for the open task beside its pane, [ClickUp](https://mobbin.com/screens/f0c07b50-c41f-4ec1-a545-1a23f9550654) and [Plane](https://mobbin.com/screens/fd01cad3-0ed3-4c0e-9ec7-882a1d3a5c71) for a path that starts at the project, [Productboard](https://mobbin.com/screens/a4aa36d8-9151-4cc1-bec6-704a1bb846ce) for decisions, [Notion](https://mobbin.com/screens/780626a3-20f5-4795-ac3b-bdbaef325210) for the history, and Apple's guidelines for [drag and drop](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop), [outlines](https://developer.apple.com/design/human-interface-guidelines/outline-views) and [undo](https://developer.apple.com/design/human-interface-guidelines/undo-and-redo).

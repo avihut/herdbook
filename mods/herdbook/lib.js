@@ -652,6 +652,8 @@ export const past = (label) => label.replace(/^Change the/, "Changed the").repla
 
 // "auth/builder" is the builder in the space auth.
 export const short = (who) => (who === "you" ? "You" : who.split("/").pop());
+// The same on a page that has said which space it is about.
+export const local = (who, space) => (who.startsWith(`${space}/`) ? who.slice(space.length + 1) : who);
 export const initial = (who) => ([...short(who)][0] ?? "?").toUpperCase();
 
 // ---- pictures

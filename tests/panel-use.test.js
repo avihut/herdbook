@@ -307,7 +307,7 @@ test("reading a text, and back", async () => {
   execFileSync(BIN, ["--dir", DIR, "body", made.id], { input: "# Why\n\nBecause." });
   await reread();
   await click(`text-${made.id}`);
-  assert.match(words(), /^auth Decide Added/, "where it is, then all of its title, once");
+  assert.match(words(), /^tide \/ auth Decide Added/, "where it is, then all of its title, once");
   assert.equal(drawn("scope-space"), null, "the tabs are the list's");
   assert.ok(drawn(`body-${made.id}`));
   await press("escape");
@@ -760,7 +760,7 @@ test("a row becomes a task, and they know each other", async () => {
     assert.equal(panel.at().task.title, "Rotate tokens");
     assert.match(words(), /S1.2 {2}Keep the old one for a moment/, "its line is the plan's");
     await press("s", "o");
-    assert.match(words(), /^auth Rotate tokens Added .* docs\/plan.md, S1.2 open Show in plan .*In progress Edit text e Mark as done space/);
+    assert.match(words(), /^tide \/ auth Rotate tokens Added .* docs\/plan.md, S1.2 open Show in plan .*In progress Edit text e Mark as done space/);
     assert.doesNotMatch(words(), /No text yet/);
     await click("to-plan");
     assert.equal(panel.place.scope, "plan");
@@ -1236,14 +1236,14 @@ test("the pane shows what is selected in the list", async () => {
   panel = new Reader();
   panel.init(null, now());
   await settle();
-  assert.match(words(), /^auth How long\? Decision #\d+ · Waiting on you/);
+  assert.match(words(), /^tide \/ auth How long\? Decision #\d+ · Waiting on you/);
   // It got half of the terminal's room. The border to move is the terminal's:
   // the pane's own right one is the list's.
   host.shared["herdbook-read.fit"] = { b1: "p1", b9: "p9" };
   host.ran = [];
   panel.sized({ width: 800 });
   panel.sized({ width: 440 });
-  assert.deepEqual(host.ran, [["pane.rename", { pane: "p3", name: "Task" }], ["pane.resize", { direction: "right", pane: "p1", px: 360 }]]);
+  assert.deepEqual(host.ran, [["pane.resize", { direction: "right", pane: "p1", px: 360 }]]);
   assert.deepEqual(host.shared["herdbook-read.fit"], { b9: "p9" }, "one in a tab you haven't seen yet still has to");
   await click("option-1");
   assert.equal(list.unsent(id).choice, "A day");
@@ -1268,7 +1268,7 @@ test("what is about the list, the pane passes on", async () => {
   const pane = (panel = new Reader());
   panel.init(null, now());
   await settle();
-  assert.match(words(), /^auth A Added/);
+  assert.match(words(), /^tide \/ auth A Added/);
   panel.list.focus();
   host.ran = [];
   await press("down", "escape", "space");
@@ -1280,11 +1280,11 @@ test("what is about the list, the pane passes on", async () => {
   assert.equal(panel.place.task, b);
   panel = pane;
   await settle();
-  assert.match(words(), /^auth B Added/);
+  assert.match(words(), /^tide \/ auth B Added/);
   // Another tab has a list of its own.
   host.shared["herdbook.open"] = { tab: "b2", id: a };
   await settle();
-  assert.match(words(), /^auth B Added/);
+  assert.match(words(), /^tide \/ auth B Added/);
   host.shared["herdbook.open"] = { tab: "b1", id: "zzz" };
   await settle();
   assert.match(words(), /Nothing to read here/);
@@ -1298,7 +1298,10 @@ test("finishing what is open, and its place among the tasks", async () => {
   await reread();
   panel.select(id);
   await press("o");
-  assert.match(words(), /^auth \/ … \/ Retry them After the laptop was asleep Added .*To do Edit text e Start s Mark as done space/);
+  assert.match(words(), /^tide \/ auth \/ … After the laptop was asleep Added .*To do Edit text e Start s Mark as done space/);
+  assert.equal(drawn("between").$tooltip, "Uploads / When they fail / Retry them", "there is no room for them");
+  panel.sized({ width: 600 });
+  assert.match(words(), /^tide \/ auth \/ … \/ Retry them After/);
   assert.equal(drawn("between").$tooltip, "Uploads / When they fail");
   await click("start");
   assert.match(words(), /In progress Edit text e Mark as done/);
@@ -1308,11 +1311,85 @@ test("finishing what is open, and its place among the tasks", async () => {
   assert.match(words(), /Finished just now Edit text e Reopen space/);
   await press("space");
   assert.equal(task(id).status, "todo");
-  await click("up-2");
+  await click("in-task");
   assert.equal(panel.place.open, mid);
-  assert.match(words(), /^auth \/ Uploads \/ When they fail Retry them/);
-  await click("up");
-  assert.equal(panel.place.open, null);
+  assert.match(words(), /^tide \/ auth \/ … \/ When they fail Retry them/);
+  await click("between"); // the last one that is left out
+  assert.equal(panel.place.open, top);
+  assert.match(words(), /^tide \/ auth Uploads/);
+  await click("in-space");
+  assert.deepEqual([panel.place.open, panel.place.scope, panel.place.task], [null, "space", top]);
+});
+
+test("a task says which project and space it is in", async () => {
+  const add = (space, title) => JSON.parse(cli("--space", space, "add", title)).id;
+  const [here, there, alone] = [add("s2", "Here"), add("s3", "There"), add("s4", "Alone")];
+  host.shared["space.colors"] = { s1: "#123456", s2: "ansi1" };
+  await reread();
+  const color = () => drawn("in-project").kids[0].$bg;
+  // The same from every tab.
+  for (const scope of ["space", "project", "all"]) {
+    panel.go(now(), { scope, space: panel.get(here).space, task: here });
+    await press("o");
+    assert.match(words(), /^tide \/ auth Here Added just now by builder /, scope);
+  }
+  assert.equal(color(), "#123456", "the project's");
+  // Elsewhere, who made it is from another space. The project's list keeps the
+  // space you were in.
+  const auth = panel.place.space;
+  await press("escape");
+  panel.select(there);
+  await press("o");
+  assert.match(words(), /^tide \/ docs There Added just now by auth\/builder /);
+  await click("in-project");
+  assert.deepEqual([panel.place.scope, panel.place.space, panel.place.task, panel.place.open], ["project", auth, there, null]);
+  await press("o");
+  await click("in-space");
+  assert.deepEqual([panel.place.scope, panel.place.space, panel.place.task], ["space", panel.get(there).space, there]);
+  // A project that is one space is named once.
+  panel.go(now(), { scope: "all", task: alone });
+  await press("o");
+  assert.match(words(), /^other Alone Added/);
+  assert.notEqual(color(), "#123456");
+  await click("in-project");
+  assert.deepEqual([panel.place.scope, panel.place.space, panel.place.task], ["space", panel.get(alone).space, alone]);
+  delete host.shared["space.colors"];
+});
+
+test("the pane is named after what is in it, and its path leads to the list", async () => {
+  const list = panel;
+  const [a, b] = [JSON.parse(cli("--space", "s2", "add", "A")).id, ask("How long?", ...LASTING)];
+  const mine = { ...BESIDE, name: null };
+  host.panes = [...PANES, mine];
+  await reread();
+  const pane = new Reader();
+  const named = async (id) => {
+    panel = list;
+    list.select(id);
+    await settle();
+    panel = pane;
+    host.ran = [];
+    await settle();
+    const names = host.ran.filter(([what]) => what === "pane.rename").map(([, { name }]) => name);
+    if (names.length) mine.name = names.at(-1);
+    return names;
+  };
+  panel = pane;
+  pane.init(null, now());
+  assert.deepEqual(await named(a), ["Task"], "once");
+  assert.deepEqual(await named(b), [`Decision #${task(b).ask.num}`]);
+  mine.name = "My own";
+  assert.deepEqual(await named(a), [], "yours stays");
+  host.ran = [];
+  await click("in-project");
+  await click("in-space");
+  assert.deepEqual(host.ran, [[`herdbook.project ${a}`], [`herdbook.space ${a}`]]);
+  panel = list;
+  panel.command(now(), "project", a);
+  await settle();
+  assert.deepEqual([panel.place.scope, panel.place.task], ["project", a]);
+  assert.ok(panel.list.is_focused());
+  assert.equal(host.shared["herdbook.open"].id, a, "it stays open beside it");
 });
 
 test("pictures in a text, and of options", async () => {

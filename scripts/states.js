@@ -201,6 +201,12 @@ export const pane = {
   "pane: an error": reads(question.id, (v) => { v.note = { text: "“How long…” has an answer already", bad: true }; }),
   "pane: options with pictures": reads(drawnOptions.id),
   "pane: a text with links": (v) => { linked(v); v.wanted = reading.id; },
+  "pane: inside other tasks": (v) => { states["a long title, far down"](v); v.place.open = null; v.wanted = deep.id; },
+  "pane: long names, and no color": (v) => {
+    pane["pane: inside other tasks"](v);
+    const names = { tide: "tidewater-harbour-master-console", auth: "rewrite-the-sign-in-and-session-handling" };
+    v.spaces = v.spaces.map((s) => ({ ...s, name: names[s.id] ?? s.name, herdr: s.id === "tide" ? null : s.herdr }));
+  },
   "pane: writing a text": (v) => { linked(v); v.wanted = reading.id; v.edit = { id: reading.id, on: "text", text: reading.body, whole: true }; v.notes.set_value(reading.body); },
   "pane: finishing, slowly": reads(long.id, (v) => { v.slow = true; v.acting.add(long.id); }),
   "pane: a task": reads(decision.id),

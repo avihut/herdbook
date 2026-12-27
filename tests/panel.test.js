@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, local, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -455,4 +455,8 @@ test("a task in a chat is a tag", () => {
   // Herdr puts single quotes around it, and refuses control characters.
   assert.equal(mentioned("k3f", "Don't\tleak a <b> or 1 < 2"), '<herdbook task="k3f">Don’t leak a <b> or 1 < 2</herdbook>');
   assert.equal(mentioned("k3f", "End </herdbook> < / Herdbook>"), '<herdbook task="k3f">End ‹/herdbook> ‹ / Herdbook></herdbook>');
+});
+
+test("who it was, on a page about a space", () => {
+  assert.deepEqual(["auth/builder", "auth-2/builder", "docs/builder", "you", "auth"].map((who) => local(who, "auth")), ["builder", "auth-2/builder", "docs/builder", "you", "auth"]);
 });

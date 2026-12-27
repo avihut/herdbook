@@ -4,11 +4,12 @@
 // does: panel.js is a copy of that mod's main.js, made by scripts/panel.sh.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { focused, run, shared, theme } from "herdr";
+import { focused, panes, run, shared, theme } from "herdr";
 import Herdbook, { NAME, READER } from "./panel.js";
 import { planKey } from "./lib.js";
 
 const WIDTH = 440;
+const NAMES = /^(Task|Plan|Decision #\d+)$/; // what it calls itself. Any other name is yours.
 const PASSED_ON = ["up", "down", "j", "k", "n", "o", "[", "]"]; // keys that are about the list
 
 export default class Reader extends Herdbook {
@@ -32,8 +33,20 @@ export default class Reader extends Herdbook {
     }
     place.open = this.spaces && this.wanted && this.there(this.wanted) ? this.wanted : null;
     this.fill();
+    this.entitle();
     this.previewed(cx);
     this.share(cx, "writing", Boolean(this.writing)); // nothing may take its place then
+  }
+
+  // The name of the pane says what is in it.
+  entitle() {
+    const { open } = this.place;
+    const at = panes().find((p) => p.mod === READER && p.tab === this.tab());
+    if (!open || !at || (at.name && !NAMES.test(at.name))) return;
+    const { ask } = this.get(open)?.task ?? {};
+    const name = planKey(open) ? "Plan" : ask ? `Decision #${ask.num}` : "Task";
+    if (name === (this.named ?? at.name)) return;
+    run("pane.rename", { pane: at.pane, name: (this.named = name) });
   }
 
   // ---- what the list does
@@ -44,6 +57,8 @@ export default class Reader extends Herdbook {
   toPlan(_cx, task) { this.ask("plan", task.id); }
   nextAsk() { this.ask("key", "n"); }
   enter(_cx, id) { this.ask("go", id); }
+  toList(_cx, scope, id) { this.ask(scope, id); }
+  closeText(cx) { this.leave(cx); }
   beside() { return false; }
 
   // Not `close`: Herdr calls that when the pane is gone.
@@ -78,12 +93,6 @@ export default class Reader extends Herdbook {
 
   // ---- drawing
 
-  // No way back to the list: it is right there.
-  path(id) {
-    const [[name], ...more] = super.path(id);
-    return [[name, (cx) => this.leave(cx)], ...more];
-  }
-
   head(t) {
     const { open } = this.place;
     const close = this.iconButton("close", "close", "Close", t, (cx) => this.leave(cx));
@@ -107,7 +116,7 @@ export default class Reader extends Herdbook {
   sized({ width, height }) {
     this.height = height;
     this.width = width;
-    this.fit(READER, "Task", width, WIDTH);
+    this.fit(READER, null, width, WIDTH);
   }
 
   render(cx) {
