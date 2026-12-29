@@ -85,3 +85,4 @@ herdbook answer k3f -o 2 "But show it in the settings"
 - On another machine it is the path of a file instead, like `…/k3f-rotate-tokens.md`. The file says what the task is about.
 - `#12` is a decision of this project. Every command takes the number as well: `herdbook show 12`.
 - When you speak of a task, say its title, not only its ID. If the person asks which one you mean, `herdbook focus k3f` opens it beside your terminal. If nothing could be shown, say where it is.
+- When they should look at several, such as the few that matter most out of many, `herdbook highlight k3f 12` lights them up in the list. That opens none of them, and what they had selected stays selected. Name them in the chat too. A new highlight takes the place of your last one, and `herdbook highlight --off` takes it away: do that once you are through with them. Highlight a few, or nothing stands out.

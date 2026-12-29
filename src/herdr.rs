@@ -86,15 +86,19 @@ fn parse(json: &[u8], terminal: &str) -> Result<Option<Here>> {
 /// How long the panel gets to open and read the list.
 const SHOWN: Duration = Duration::from_secs(3);
 
-/// Has the panel show a task beside a terminal, see mods/herdbook-focus: only a
-/// mod can leave the keyboard where it is. Returns what the panel says became
+/// Has the panel show something beside a terminal, see mods/herdbook-focus: only
+/// a mod can leave the keyboard where it is. `what` is the `id` of a task to
+/// open, or the `ids` of some to highlight. Returns what the panel says became
 /// of it, or nothing if it doesn't say.
-pub fn show(shelf: &Shelf, id: &str, terminal: &str, by: &str) -> Result<Option<String>> {
+pub fn show(shelf: &Shelf, what: Value, terminal: &str, by: &str) -> Result<Option<String>> {
     // One at a time: asked for twice at once, Herdr would close the mod again.
     std::fs::create_dir_all(shelf.folder())?;
     let turn = File::create(shelf.folder().join("focus.lock"))?;
     turn.lock()?;
-    let wish = json!({ "id": id, "terminal": terminal, "by": by, "at": now()? });
+    let mut wish = what;
+    wish["terminal"] = json!(terminal);
+    wish["by"] = json!(by);
+    wish["at"] = json!(now()?);
     shelf.write(WISH, &wish.to_string())?;
     open()?;
     let since = Instant::now();

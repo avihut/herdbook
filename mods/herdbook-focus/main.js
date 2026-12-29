@@ -1,6 +1,6 @@
-// `herdbook focus`: an agent points at a task, and you see it beside its
-// terminal. This sees to it that a list is there, and closes itself. The list
-// does the rest, see `pointed` in its main.js.
+// `herdbook focus` and `herdbook highlight`: an agent points at tasks, and you
+// see them beside its terminal. This sees to it that a list is there, and closes
+// itself. The list does the rest, see `pointed` in its main.js.
 import { View, div } from "gpui-kit";
 import { appHome, closeOverlay, focused, panes, props, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
 import { DIR } from "./config.js";
@@ -31,6 +31,14 @@ export default class Focus extends View {
 // Returns what the agent has to know, or nothing if the list will say it. All of
 // it happens at once, so no key that you press can end up in the new pane.
 function place(wish) {
+  if (wish.ids?.length === 0) { // it takes its highlight away, and needs no list for that
+    const { [wish.terminal]: had, ...others } = shared(`${NAME}.marks`) ?? {};
+    if (had) setShared(`${NAME}.marks`, others);
+    const waiting = Object.entries(shared(`${NAME}.wish`) ?? {});
+    const kept = waiting.filter(([, w]) => !w.ids || w.terminal !== wish.terminal); // you may not have seen it yet
+    if (kept.length < waiting.length) setShared(`${NAME}.wish`, Object.fromEntries(kept));
+    return had || kept.length < waiting.length ? "off" : "none";
+  }
   const all = panes();
   const from = all.find((p) => p.terminal === wish.terminal);
   if (!from) return "nowhere";

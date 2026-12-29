@@ -114,6 +114,10 @@ Not there yet: plans on other machines, files in other places than `docs/plan.md
   - Your keyboard stays where it is. While you type or drag in the list, it waits.
   - Your tab never changes. If you are in another one, the task is there when you come back within the hour.
   - The agent hears what became of it, so it can name the task in words if nothing could be shown. Nothing in the list changes, and there is nothing to undo.
+- **An agent can highlight tasks**, such as the four it wants you to go over: `herdbook highlight ID...`. A bluish tint fades in behind their rows, without a frame: a frame is what the selected task has. None of them opens, and your selection and your keyboard stay where they are.
+  - What hides one of them is opened first: a folded parent, a filter, another tab of the panel. So you see all of them, or as many as fit, and they fade in where you can see it. It waits while you type or drag.
+  - They stay until somebody takes them away. The foot of the list says how many there are and who highlighted them, and brings them into view when you click it. "Clear" or `x` ends it, and so does the agent with `herdbook highlight --off`. Then they fade out. One that still waits for you, because you type or look at another tab, is taken back too.
+  - Each agent has one highlight. A new one takes its place, and leaves those of others alone.
 - **Assigning is a label.** Nothing is sent. An agent that wants to hear about its tasks runs `herdbook listen`, and the assign menu shows who is listening.
 - `herdbook ask` puts a decision in the list. Asking is opting in to its [answer](#decisions-and-bodies).
 - **A skill tells them how.** It is part of the command, so it always fits the version that is installed, and a test reads every example in it as a command. `herdbook skill install` puts it where most agents look, and links it for those with a folder of their own.

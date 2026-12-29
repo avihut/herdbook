@@ -1159,6 +1159,86 @@ echo "$*" >> "$(dirname "$0")/asked"; cat "{wish}" > "$(dirname "$0")/wish"
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn an_agent_highlights_tasks() {
+    let herdr = Herdr::new();
+    let add = |title: &str| {
+        let line = herdr.run(Some("t2"), &["add", title]);
+        line.trim().rsplit('^').next().unwrap().to_string()
+    };
+    let (a, b) = (add("Rotate tokens"), add("Drop the cookies"));
+    herdr.run(Some("t2"), &["ask", "Which hash?", "-o", "SHA-256"]);
+    let wish = herdr.dir.path().join("herdbook/focus.json");
+    let panel = |said: &str| {
+        let wish = wish.display();
+        herdr.program(
+            "herdr-app",
+            &format!(
+                r#"if [ "$1" = ls ]; then echo '{{"spaces":[{{"id":"sp2","name":"auth","tabs":[{{"terminals":[{{"terminal":"t2","app":"codex","name":"builder"}}]}}]}}]}}'; exit; fi
+cat "{wish}" > "$(dirname "$0")/wish"; sed -i.bak 's/^{{/{{"answer":"{said}",/' "{wish}""#
+            ),
+        );
+    };
+    let asked = || -> Value {
+        serde_json::from_slice(&std::fs::read(herdr.bin.path().join("wish")).unwrap()).unwrap()
+    };
+
+    panel("shown");
+    let changes = herdr.run(Some("t2"), &["history"]);
+    // A decision by its number, and each of them once.
+    let said = herdr.run(Some("t2"), &["highlight", &b, "1", &a, &b]);
+    assert_eq!(
+        said,
+        "3 tasks are highlighted in the list beside this terminal\n"
+    );
+    let ids = asked()["ids"].clone();
+    assert_eq!(
+        (&ids[0], &ids[2], ids.as_array().unwrap().len()),
+        (&json!(b), &json!(a), 3)
+    );
+    assert_eq!(
+        (&asked()["terminal"], &asked()["by"], &asked()["id"]),
+        (&json!("t2"), &json!("auth/builder"), &Value::Null)
+    );
+    let said = herdr.run(Some("t2"), &["highlight", &a]);
+    assert_eq!(
+        said,
+        "“Rotate tokens” is highlighted in the list beside this terminal\n"
+    );
+    assert_eq!(
+        herdr.run(Some("t2"), &["history"]),
+        changes,
+        "it is no change of the list"
+    );
+
+    panel("off");
+    let said = herdr.run(Some("t2"), &["highlight", "--off"]);
+    assert_eq!(said, "Took your highlight away\n");
+    assert_eq!(asked()["ids"], json!([]));
+    panel("none");
+    let said = herdr.run(Some("t2"), &["highlight", "--off"]);
+    assert_eq!(said, "This terminal had nothing highlighted\n");
+
+    let fails = |terminal, args: &[&str], why: &str| {
+        let args = [&["highlight"], args].concat();
+        let out = herdr.command(terminal, &args).output().unwrap();
+        let said = String::from_utf8(out.stderr).unwrap();
+        assert!(!out.status.success() && said.contains(why), "{said}");
+    };
+    std::fs::remove_file(herdr.bin.path().join("wish")).unwrap();
+    fails(Some("t2"), &[&a, "zzz"], "no task zzz");
+    fails(Some("t2"), &[], "required");
+    fails(Some("t2"), &[&a, "--off"], "cannot be used with");
+    fails(None, &[&a], "only a terminal");
+    assert!(
+        !herdr.bin.path().join("wish").exists(),
+        "none of them got that far"
+    );
+    panel("zoomed");
+    fails(Some("t2"), &[&a], "fills its tab");
+}
+
 #[test]
 fn a_task_as_a_file() {
     let dir = TempDir::new().unwrap();

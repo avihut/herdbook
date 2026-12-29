@@ -14,7 +14,7 @@ use clap::{Parser, Subcommand};
 use pictures::Shelf;
 use serde_json::{Value, json};
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Read, Write as _};
 use std::path::{Path, PathBuf};
@@ -65,6 +65,19 @@ enum Cmd {
     /// It opens beside the terminal this runs in, and waits while they type in
     /// the list. Their keyboard stays where it is, and nothing is changed.
     Focus { id: Id },
+    /// Highlight tasks in the list, when you want the person to look at them
+    ///
+    /// Their rows light up in the list beside the terminal this runs in, until
+    /// you or the person take that away. It takes the place of what this
+    /// terminal highlighted before. Their selection and their keyboard stay
+    /// where they are, and nothing is changed.
+    Highlight {
+        #[arg(required_unless_present = "off")]
+        ids: Vec<Id>,
+        /// Take it away again
+        #[arg(long, conflicts_with = "ids")]
+        off: bool,
+    },
     /// Add a task
     ///
     /// A task is something that can be finished. For how far or how urgent it
@@ -293,6 +306,7 @@ impl Cmd {
             | Self::Importance { id, .. }
             | Self::Answer { id, .. }
             | Self::Wait { id, .. } => vec![id],
+            Self::Highlight { ids, .. } => ids.iter_mut().collect(),
             Self::Add {
                 under,
                 before,
@@ -316,6 +330,26 @@ impl Cmd {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+}
+
+/// When the person sees what an agent points at.
+enum Shown {
+    Now,
+    AfterTyping,
+    InTab,
+}
+
+/// What the panel said became of it. An agent never hears that something shows
+/// when it doesn't, or may not.
+fn shown(became: Option<&str>) -> Result<Shown> {
+    match became {
+        Some("shown") => Ok(Shown::Now),
+        Some("typing") => Ok(Shown::AfterTyping),
+        Some("tab") => Ok(Shown::InTab),
+        Some("zoomed") => Err("this terminal fills its tab, so nothing can open beside it. Name them in the chat instead".into()),
+        Some("nowhere") => Err("this terminal isn't in any tab, so nothing can open beside it. Name them in the chat instead".into()),
+        _ => Err("the panel was asked to show it, but doesn't say that it did. Name them in the chat too".into()),
     }
 }
 
@@ -607,23 +641,53 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             let Some(terminal) = herdr::terminal() else {
                 return Err("only a terminal in Herdr has a place beside it to show a task".into());
             };
-            let became = herdr::show(shelf, &id, &terminal, &at.by())?;
-            let how = match became.as_deref() {
-                Some("shown") => "is open beside this terminal",
-                Some("typing") => "opens beside this terminal once they stop typing in the list",
-                Some("tab") => "opens beside this terminal when they come back to this tab",
-                Some("zoomed") => {
-                    return Err("this terminal fills its tab, so nothing can open beside it. Tell them the title instead".into());
+            let became = herdr::show(shelf, json!({ "id": id }), &terminal, &at.by())?;
+            let how = match shown(became.as_deref())? {
+                Shown::Now => "is open beside this terminal",
+                Shown::AfterTyping => {
+                    "opens beside this terminal once they stop typing in the list"
                 }
-                Some("nowhere") => {
-                    return Err("this terminal isn't in any tab, so nothing can open beside it. Tell them the title instead".into());
-                }
-                _ => return Err("the panel was asked to show it, but doesn't say that it did. Tell them the title too".into()),
+                Shown::InTab => "opens beside this terminal when they come back to this tab",
             };
             if cli.json {
                 writeln!(out, "{}", json!({ "id": id, "became": became }))?;
             } else {
                 writeln!(out, "“{title}” {how}")?;
+            }
+            return Ok(out);
+        }
+        Cmd::Highlight { mut ids, off } => {
+            let book = store.book()?;
+            let mut seen = HashSet::new();
+            ids.retain(|id| seen.insert(id.to_string()));
+            if let Some(id) = ids.iter().find(|id| book.get(id).is_none()) {
+                return Err(ops::missing(id).into());
+            }
+            let Some(terminal) = herdr::terminal() else {
+                return Err(
+                    "only a terminal in Herdr has a list beside it to highlight tasks in".into(),
+                );
+            };
+            let became = herdr::show(shelf, json!({ "ids": ids }), &terminal, &at.by())?;
+            let what = match &ids[..] {
+                [id] => format!("“{}” is", book.get(id).map_or("", |t| &t.title)),
+                _ => format!("{} tasks are", ids.len()),
+            };
+            let text = match became.as_deref() {
+                Some("off") => "Took your highlight away".into(),
+                Some("none") if off => "This terminal had nothing highlighted".into(),
+                said => match shown(said)? {
+                    Shown::Now => format!("{what} highlighted in the list beside this terminal"),
+                    Shown::AfterTyping => {
+                        format!("{what} highlighted once they stop typing in the list")
+                    }
+                    Shown::InTab => format!("{what} highlighted when they come back to this tab"),
+                },
+            };
+            if cli.json {
+                writeln!(out, "{}", json!({ "ids": ids, "became": became }))?;
+            } else {
+                writeln!(out, "{text}")?;
             }
             return Ok(out);
         }

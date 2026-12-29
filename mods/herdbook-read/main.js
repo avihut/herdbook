@@ -10,7 +10,7 @@ import { planKey } from "./lib.js";
 
 const WIDTH = 440;
 const NAMES = /^(Task|Plan|Decision #\d+)$/; // what it calls itself. Any other name is yours.
-const PASSED_ON = ["up", "down", "j", "k", "n", "o", "[", "]"]; // keys that are about the list
+const PASSED_ON = ["up", "down", "j", "k", "n", "o", "x", "[", "]"]; // keys that are about the list
 
 export default class Reader extends Herdbook {
   init(props, cx) {

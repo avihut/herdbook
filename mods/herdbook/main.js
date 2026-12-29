@@ -18,6 +18,8 @@ const WIDTH = 368; // what a pane of its own needs
 const COLUMNS = 145; // what a terminal needs, so that 80 are left beside the pane
 const TALL = 420; // a picture in a text is no higher than this
 const FADE = { duration: 140, easing: "ease-out" };
+const GLOW = { in: { duration: 450, easing: "ease-out" }, out: { duration: 250, easing: "ease-out" } };
+const PAINT = 50; // ms: by then, what was described has been drawn
 const NARROW = 350; // below this, four tabs move closer together
 const SLOW = 200; // ms: what takes longer shows that it is going on
 const RETRY = 3000; // ms: until what failed is tried again
@@ -32,7 +34,7 @@ const COLORS = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#
 const KEYS = [
   ["Move between tasks", "↑ ↓  or  j k"], ["Fold, or go to the parent", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
   ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Add a description while you type a title", "⇧↩"],
-  ["Next question for you", "n"], ["Choose an option, send the answer", "1 2 3  ⌘↩"],
+  ["Next question for you", "n"], ["Clear the highlight", "x"], ["Choose an option, send the answer", "1 2 3  ⌘↩"],
   ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"],
   ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["See its pictures large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
   ["Outline, or by status", "v"], ["Grouping and sorting", "⇧V"], ["Hide finished tasks", "d"],
@@ -59,6 +61,7 @@ const load = (key, other) => { try { return JSON.parse(localStorage.getItem(key)
 const shelf = () => (DIR ? (DIR.startsWith(`${appHome()}/`) ? `${DIR.slice(appHome().length + 1)}/herdbook` : null) : "memory/herdbook");
 const folder = () => DIR ?? `${appHome()}/memory`; // where the list is
 const amber = (t) => (t.is_dark ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
+const marker = (t) => (t.is_dark ? "#4da3ff" : "#1f7ae0"); // what an agent highlights
 const stop = (_e, cx) => cx.stop_propagation();
 
 export default class Herdbook extends View {
@@ -98,6 +101,8 @@ export default class Herdbook extends View {
     this.made = 0;
     this.edit = this.menu = this.drag = this.note = null;
     this.finding = false;
+    this.lit = new Set(); // the highlighted tasks
+    this.painted = null; // to call once the list is drawn
 
     this.query = InputState.new({ placeholder: "Filter" });
     this.query.on("change", (_e, cx) => { this.keepSelection(); cx.notify(); });
@@ -220,22 +225,25 @@ export default class Herdbook extends View {
     this.checkPlans(cx);
   }
 
-  // Shows what an agent points at (`herdbook focus`), see mods/herdbook-focus.
-  // You asked it which task it means, so this is the one time that something an
-  // agent does moves your selection. Your keyboard stays where it is, and while
-  // you type or drag it waits.
+  // Shows what an agent points at, see mods/herdbook-focus: it opens one task
+  // (`herdbook focus`) or highlights some (`herdbook highlight`). You asked it
+  // which task it means, so the first is the one time that something an agent
+  // does moves your selection. Your keyboard stays where it is, and while you
+  // type or drag it waits.
   pointed(cx) {
     const tab = this.tab();
     const wish = shared(`${NAME}.wish`)?.[tab];
     if (!wish || !this.spaces || this.error || this.pointing) return;
-    const at = Date.now() - wish.at < LATE && this.get(wish.id);
-    if (!at && this.busy) return;
-    if (!at && this.sought !== wish.at) { // it may be newer than what was read last
+    const ids = wish.ids ?? [wish.id];
+    const at = Date.now() - wish.at < LATE ? ids.filter((id) => this.get(id)) : [];
+    const some = at.length > 0;
+    if (at.length < ids.length && this.busy) return;
+    if (at.length < ids.length && this.sought !== wish.at) { // it may be newer than what was read last
       this.sought = wish.at;
       return this.read(cx);
     }
     const typing = this.writing || this.edit || this.menu || this.drag || (this.beside() && shared(`${NAME}.writing`));
-    if (at && typing) {
+    if (some && typing) {
       if (this.waits !== wish.at) this.answer(cx, wish, "typing");
       this.waits = wish.at;
       return;
@@ -243,31 +251,88 @@ export default class Herdbook extends View {
     this.pointing = true;
     cx.spawn(async (cx) => {
       await null;
-      this.pointing = false;
-      const { [tab]: _, ...others } = shared(`${NAME}.wish`) ?? {};
-      setShared(`${NAME}.wish`, others);
-      if (!at) return; // too late, or deleted since
-      this.point(cx, wish);
-      this.answer(cx, wish, "shown");
-      cx.notify();
+      try {
+        const { [tab]: _, ...others } = shared(`${NAME}.wish`) ?? {};
+        setShared(`${NAME}.wish`, others);
+        if (!some) return; // too late, or deleted since
+        const lit = wish.ids ? this.highlight(cx, wish, at) : this.point(cx, wish);
+        this.answer(cx, wish, "shown"); // the agent needn't wait until it is lit
+        cx.notify();
+        await lit;
+      } finally {
+        this.pointing = false;
+      }
     });
   }
 
   point(cx, { id, by, terminal, alone }) {
-    const { task, space } = this.get(id);
+    this.show(cx, id, { where: this.bring([id]), from: terminal, alone });
+    this.target = id;
+    this.tell(cx, `${by} shows you this task`);
+  }
+
+  // Undoes whatever hides these tasks, and says where the list has to go to
+  // have them all.
+  bring(ids) {
     if (this.finding) { // unfilter() would take the keyboard
       this.finding = false;
       this.query.set_value("");
     }
-    this.unwrap(id, true);
-    let done = isDone(task);
-    for (let up = this.get(id).parent; up; up = this.get(up.id).parent) done ||= isDone(up);
-    if (done && this.hideDone) this.toggleDone();
-    const seen = this.place.scope !== "plan" && this.shown().some((s) => s.id === space);
-    const where = seen ? {} : { scope: space === this.place.space ? "space" : this.members().some((s) => s.id === space) ? "project" : "all" };
-    this.show(cx, id, { where, from: terminal, alone });
-    this.target = id;
-    this.tell(cx, `${by} shows you this task`);
+    const { byStatus } = this;
+    for (const id of ids) this.unwrap(id, true);
+    if (byStatus && !this.byStatus) for (const id of ids) this.unwrap(id, true); // one isn't listed by status: it is the outline now
+    const done = (id) => { const { task, parent } = this.get(id); return isDone(task) || Boolean(parent && done(parent.id)); };
+    if (ids.some(done)) this.hideDone = false; // for now: the next panel hides them again
+    const have = (list) => ids.every((id) => list.some((s) => s.id === this.get(id).space));
+    if (this.place.scope !== "plan" && have(this.shown())) return {};
+    return { scope: have(this.members().filter((s) => s.id === this.place.space)) ? "space" : have(this.members()) ? "project" : "all" };
+  }
+
+  // ---- what agents highlight
+
+  // Lights up these tasks in the list, and nothing else: your selection stays
+  // where it is. Every list has them, also one that is opened later, until you
+  // or the agent take them away.
+  async highlight(cx, { by, terminal }, ids) {
+    await this.gather(cx, ids);
+    const others = Object.entries(this.marks()).filter(([from, m]) => from !== terminal && m.ids.some((id) => this.get(id)));
+    setShared(`${NAME}.marks`, { ...Object.fromEntries(others), [terminal]: { by, ids } });
+  }
+
+  // Brings them into view, or as many as fit: the last one, and then the first.
+  // It ends when they are drawn, since Herdr fades only what was there before.
+  async gather(cx, ids) {
+    const where = this.bring(ids);
+    if (where.scope || this.place.open) this.go(cx, where, false);
+    const rows = this.rows().filter((r) => ids.includes(r.id));
+    for (const row of [rows.at(-1), rows[0]]) {
+      this.target = row?.id;
+      await new Promise((go) => {
+        const { painted } = this;
+        this.painted = () => { painted?.(); go(); };
+        cx.notify();
+      });
+    }
+  }
+
+  // What each agent highlighted, by its terminal: { by, ids }.
+  marks() { return shared(`${NAME}.marks`) ?? {}; }
+
+  // The highlighted tasks among those that the list is about.
+  marked() {
+    const ids = new Set(Object.values(this.marks()).flatMap((m) => m.ids));
+    if (!ids.size || !this.spaces || this.place.scope === "plan") return [];
+    const here = new Set(this.shown().map((s) => s.id));
+    return [...ids].filter((id) => here.has(this.get(id)?.space));
+  }
+
+  // Takes them away, whoever highlighted them.
+  unmark(cx) {
+    const gone = new Set(this.marked());
+    if (!gone.size) return this.tell(cx, "Nothing is highlighted here");
+    const left = Object.entries(this.marks()).map(([from, m]) => [from, { ...m, ids: m.ids.filter((id) => !gone.has(id)) }]);
+    setShared(`${NAME}.marks`, Object.fromEntries(left.filter(([, m]) => m.ids.length)));
+    cx.notify();
   }
 
   // What the agent hears. Only the first answer counts: it has gone on since.
@@ -1302,7 +1367,7 @@ export default class Herdbook extends View {
       m: onTask((id) => this.moveTo(id)), a: onTask((id) => this.assign(id)), p: onTask((id) => this.importance(cx, id)),
       o: () => (id ? read() : more ? this.moreDone() : group ? this.fold(group) : row && this.go(cx, { scope: "space", space: row.space })),
       v: () => { if (!open) this.arrange(cx, { byStatus: !this.byStatus }); }, "shift-v": () => { if (!open) this.viewMenu(); },
-      c: onTask((id) => this.look(id)),
+      c: onTask((id) => this.look(id)), x: () => this.unmark(cx),
       backspace: onTask((id) => this.remove(cx, id)), delete: onTask((id) => this.remove(cx, id)),
       "cmd-z": () => this.step(cx, "undo"), "cmd-shift-z": () => this.step(cx, "redo"), "alt-cmd-z": () => this.step(cx, "undo", true),
       ".": zoom, "[": () => this.travel(cx, "back"), "]": () => this.travel(cx, "forward"),
@@ -1681,6 +1746,8 @@ export default class Herdbook extends View {
     }
     const hint = (key, label) => h_flex().flex_none().gap(4).child(div().text_color(t.foreground).child(key)).child(label);
     if (this.edit) return strip(hint("↩", this.edit.id ? "save" : "next"), ...(this.flat() ? [] : [hint("⇥", "nest")]), hint("esc", "cancel"));
+    const marked = this.place.open ? [] : this.marked();
+    if (marked.length) return strip(...this.highlighted(marked, t));
     if (this.list.is_focused() && this.place.scope === "plan") return strip(hint("m", "make it a task"), hint("o", "read"), hint("d", this.planDone ? "hide finished" : "finished too"), hint("?", "keys"));
     if (this.list.is_focused() && this.flat()) return strip(hint("↩", "new"), hint("space", "done"), hint("s", "in progress"), ...(this.place.open ? [] : [hint("v", "outline")]), hint("?", "keys"));
     if (this.list.is_focused()) return strip(hint("↩", "new"), hint("space", "done"), hint("⇥", "nest"), hint("⌥↑↓", "move"), hint("?", "keys"));
@@ -1724,7 +1791,7 @@ export default class Herdbook extends View {
   }
 
   arrow(row, t) {
-    return div().id(`fold-${row.id}`).absolute().top(8).left(gutter(row.depth) - 13).size(14).flex().items_center().justify_center().cursor_pointer().on_mouse_down("left", stop)
+    return div().id(`fold-${row.id}`).absolute().top(8).left(gutter(row.depth) - 15).size(14).flex().items_center().justify_center().cursor_pointer().on_mouse_down("left", stop)
       .on_click((e, cx) => {
         if (e.modifiers.alt && row.kind === "task") this.foldAll(row.id);
         else this.fold(row.id);
@@ -1740,15 +1807,24 @@ export default class Herdbook extends View {
       .child(div().absolute().left(-5).top(-3).size(8).rounded(4).border_2().border_color(t.accent).bg(t.background));
   }
 
+  // It starts left of where its content does, so that the checkbox has as much
+  // room beside it as above it.
   surface(row, t) {
     const on = this.place.task === row.id && !this.edit?.draft;
     const keyboard = on && (this.list.is_focused() || this.edit?.id === row.id);
     const { to } = this.drag ?? {};
     const into = (to?.mode === "into" && to.parent === row.id) || (to?.mode === "group" && to.group === row.id);
-    return h_flex().id(`row-${row.id}`).flex_1().min_w(0).min_h(30).items_start().pl(2).pr(4).gap(8).rounded(8).border_1()
+    return h_flex().id(`row-${row.id}`).flex_1().min_w(0).min_h(30).items_start().ml(-5).mr(-3).pl(7).pr(7).gap(8).rounded(8).border_1()
       .border_color(into ? t.accent : keyboard ? fade(t.accent, "99") : fade(t.accent, "00"))
       .bg(into ? fade(t.accent, "44") : keyboard ? fade(t.accent, "2e") : on ? t.selected : fade(t.hover, "00"))
       .when(!on && !this.drag?.on && !this.menu, (el) => el.hover((s) => s.bg(t.hover))).on_hover((over, cx) => this.hovered(over, cx, row.id));
+  }
+
+  // Behind what a row says. It is always there, or it couldn't fade in, and it
+  // takes no room and no clicks. It has the shape of the surface and its border.
+  glow({ id }, t) {
+    const on = this.lit.has(id);
+    return div().id(`glow-${id}`).absolute().top(-1).bottom(-1).left(-1).right(-1).rounded(8).bg(fade(marker(t), t.is_dark ? "38" : "2b")).opacity(on ? 1 : 0).transition("opacity", on ? GLOW.in : GLOW.out);
   }
 
   measured(id, size) { this.heights.set(id, size.height); }
@@ -1770,8 +1846,8 @@ export default class Herdbook extends View {
       .when(!editing && Boolean(task.file), (el) => el.drag_paths(this.mention(id)))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.actions(id); cx.notify(); })
       .children(this.lines(row, t))
-      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
-      .child(this.surface(row, t).when(row.gone, (el) => el.opacity(0.55)).when(Boolean(moving?.has(id)), (el) => el.opacity(0.4))
+      .child(this.surface(row, t).relative().when(row.gone, (el) => el.opacity(0.55)).when(Boolean(moving?.has(id)), (el) => el.opacity(0.4))
+        .child(this.glow(row, t))
         .child(div().id(`tick-${id}`).h(28).flex_none().flex().items_center().cursor_pointer().accessibility_label(isAsked(task) ? "Answer" : done ? "Reopen" : "Finish").on_mouse_down("left", stop)
           .when(!isAsked(task) && Boolean(STATUSES[task.status][1]), (el) => el.tooltip(STATUSES[task.status].slice(0, 2).join(": ")))
           .on_click((_e, cx) => { this.place.task = id; this.list.focus(); this.finish(cx, id); cx.notify(); }).child(this.checkbox(task, t, { busy })))
@@ -1786,6 +1862,7 @@ export default class Herdbook extends View {
           .when(all > 0, (el) => el.child(this.pill(`${finished}/${all}`, t)))
           .child(this.tools(row, this.tool(`edit-${id}`, "edit", "Edit", t, (cx) => this.rename(cx, id)),
             row.gone ? div().size(20).flex_none() : this.tool(`sub-${id}`, "plus", "New subtask", t, (cx) => this.draft(cx, { space: row.space, parent: id, after: null }))))))
+      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
       .when(to?.mode === "line" && to.after >= 0 && this.drawn[to.after]?.id === id, (el) => el.child(this.mark(to, t)))
       .when(to?.mode === "line" && to.after < 0 && this.drawn[0]?.id === id, (el) => el.child(this.mark(to, t, true)));
   }
@@ -1806,10 +1883,10 @@ export default class Herdbook extends View {
     return h_flex().id(`head-${id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8)).on_size_change((size) => this.measured(id, size))
       .on_mouse_down("left", (e, cx) => { this.place.task = id; this.list.focus(); if (e.click_count === 2) this.fold(id); cx.notify(); })
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.planActions(id); cx.notify(); })
-      .child(this.arrow(row, t))
-      .child(this.surface(row, t).items_center().pl(7)
+      .child(this.surface(row, t).items_center().pl(12)
         .child(div().id(`title-${id}`).flex_1().min_w(0).truncate().font_semibold().tooltip([...item.above, item.title].join(" › ")).child(item.title))
-        .child(this.pill(row.count, t)));
+        .child(this.pill(row.count, t)))
+      .child(this.arrow(row, t));
   }
 
   // Round, so it doesn't pass for a checkbox: nothing here can be ticked.
@@ -1836,7 +1913,6 @@ export default class Herdbook extends View {
       .on_mouse_down("left", (e, cx) => { this.place.task = id; this.list.focus(); this.menu = null; if (e.click_count === 2) this.show(cx, id); cx.notify(); })
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.planActions(id); cx.notify(); })
       .children(this.lines(row, t))
-      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
       .child(this.surface(row, t)
         .child(div().id(`dot-${id}`).w(14).h(28).flex_none().flex().items_center().justify_center().tooltip(item.done ? "Finished in the plan" : "Open in the plan").child(this.dot(item, t, { mine, busy: this.slow && this.acting.has(id) })))
         .child(v_flex().flex_1().min_w(0).py(5)
@@ -1846,7 +1922,8 @@ export default class Herdbook extends View {
         .child(h_flex().h(28).flex_none().gap(6).items_center()
           .when(item.kids.length > 0, (el) => el.child(this.pill(`${finished}/${open + finished}`, t)))
           .child(mine ? this.letter(`mine-${id}`, mine.space, t).tooltip(`A task in ${mine.space.name}. Go to it`).cursor_pointer().hover((s) => s.opacity(0.75)).on_mouse_down("left", stop).on_click((_e, cx) => this.adopt(cx, id))
-            : this.tools(row, item.done ? div().size(20).flex_none() : this.tool(`make-${id}`, "plus", "Make it a task", t, (cx) => { this.place.task = id; this.list.focus(); this.adopt(cx, id); cx.notify(); })))));
+            : this.tools(row, item.done ? div().size(20).flex_none() : this.tool(`make-${id}`, "plus", "Make it a task", t, (cx) => { this.place.task = id; this.list.focus(); this.adopt(cx, id); cx.notify(); })))))
+      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)));
   }
 
   letter(id, space, t) {
@@ -1879,12 +1956,12 @@ export default class Herdbook extends View {
     return h_flex().id(`head-${id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8)).on_size_change((size) => this.measured(id, size))
       .when(Boolean(this.drag?.on), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
       .on_mouse_down("left", (e, cx) => { this.place.task = id; this.list.focus(); if (e.click_count === 2) this.fold(id); cx.notify(); })
-      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
       .child(this.surface(row, t).items_center()
         .children(id === ASKS ? [div().size(18).flex_none().flex().items_center().justify_center().rounded(5).bg(fade(amber(t), "26")).text_size(11.5).font_bold().text_color(amber(t)).child("?")] : [])
         .child(div().flex_1().min_w(0).truncate().when(id !== ASKS, (el) => el.pl(5)).font_semibold().child(row.name))
         .child(this.pill(row.count, t))
-        .when(id === TODO && !this.closed().has(space), (el) => el.child(this.tool("add-todo", "plus", "New task", t, (cx) => this.draft(cx, { space, parent: null, after: null })))));
+        .when(id === TODO && !this.closed().has(space), (el) => el.child(this.tool("add-todo", "plus", "New task", t, (cx) => this.draft(cx, { space, parent: null, after: null })))))
+      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)));
   }
 
   // When it was last changed, created or finished, whichever it is sorted by.
@@ -1908,7 +1985,6 @@ export default class Herdbook extends View {
     return h_flex().id(`space-${row.id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, row.id)))
       .on_mouse_down("left", (_e, cx) => { if (!row.only) this.place.task = row.id; this.list.focus(); cx.notify(); })
-      .when(!row.only, (el) => el.child(this.arrow(row, t)))
       .child(this.surface(row, t).items_center().when(row.gone, (el) => el.opacity(0.55))
         .children(row.only ? [div().pl(5).font_semibold().child(row.name)] : [
           this.letter(`letter-${row.id}`, space, t),
@@ -1919,6 +1995,7 @@ export default class Herdbook extends View {
         .child(div().flex_1())
         .child(this.pill(row.count, t))
         .when(!row.gone, (el) => el.child(this.tool(`add-${row.id}`, "plus", "New task", t, (cx) => this.draft(cx, { space: row.id, parent: null, after: null })))))
+      .when(!row.only, (el) => el.child(this.arrow(row, t)))
       .when(to?.mode === "line" && this.drawn[to.after]?.id === row.id, (el) => el.child(this.mark(to, t)));
   }
 
@@ -1928,7 +2005,7 @@ export default class Herdbook extends View {
     const parent = this.flat() && draft.parent && this.get(draft.parent)?.task.title;
     const where = !this.flat() ? null : parent ? `Under ${parent}` : this.place.scope !== "space" ? `In ${this.spaces.find((s) => s.id === draft.space)?.name}` : null;
     return h_flex().id("draft").relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).children(this.lines(row, t))
-      .child(h_flex().flex_1().min_w(0).min_h(30).items_start().pl(2).pr(4).gap(8).rounded(8).border_1().border_color(fade(t.accent, "99")).bg(fade(t.accent, "2e"))
+      .child(h_flex().flex_1().min_w(0).min_h(30).items_start().ml(-5).mr(-3).pl(7).pr(7).gap(8).rounded(8).border_1().border_color(fade(t.accent, "99")).bg(fade(t.accent, "2e"))
         .child(div().h(28).flex_none().flex().items_center().child(this.checkbox({ status: "todo" }, t)))
         .child(v_flex().flex_1().min_w(0).child(this.fields(t)).when(Boolean(where), (el) => el.child(div().pb(5).truncate().text_size(11.5).line_height("17px").text_color(t.muted).child(where ?? "")))));
   }
@@ -1943,7 +2020,7 @@ export default class Herdbook extends View {
 
   newLine(space, label, t) {
     return h_flex().id("new-line").w_full().flex_none().pl(gutter(0)).pr(6).on_size_change((size) => this.measured("add", size))
-      .child(h_flex().id("another").flex_1().min_w(0).h(30).items_center().pl(3).pr(5).gap(8).rounded(8).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .child(h_flex().id("another").flex_1().min_w(0).h(30).items_center().ml(-5).mr(-3).pl(8).pr(8).gap(8).rounded(8).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", stop).on_click((_e, cx) => this.draft(cx, { space, parent: null, after: null }))
         .child(icon("plus", 14, t.muted)).child(div().flex_1().min_w(0).truncate().child(label)));
   }
@@ -2237,6 +2314,17 @@ export default class Herdbook extends View {
     return v_flex().flex_1().min_h(0).child(text).child(writing ? this.saveRow(t) : ask ? this.sendRow(task, t) : this.doneRow(task, t));
   }
 
+  // It stays there as long as something is highlighted, with the way to end it.
+  highlighted(ids, t) {
+    const by = [...new Set(Object.values(this.marks()).filter((m) => m.ids.some((id) => ids.includes(id))).map((m) => m.by))];
+    const text = `${ids.length} highlighted${by.length === 1 && by[0] !== "you" ? ` by ${short(by[0])}` : ""}`;
+    return [
+      h_flex().id("marked").flex_1().min_w(0).gap(7).items_center().cursor_pointer().tooltip("Bring them into view").hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => cx.spawn((cx) => this.gather(cx, ids)))
+        .child(div().size(9).flex_none().rounded(2.5).bg(marker(t))).child(div().min_w(0).truncate().child(text)),
+      h_flex().flex_none().gap(4).children([...(this.list.is_focused() ? [div().text_color(t.foreground).child("x")] : []), this.link("unmark", "Clear", t, (cx) => this.unmark(cx))]),
+    ];
+  }
+
   sheet(t) {
     const close = (_e, cx) => { cx.stop_propagation(); this.menu = null; cx.notify(); };
     return div().id("sheet").absolute().inset_0().flex().flex_col().justify_end().p(8).on_mouse_down("left", close).on_mouse_down("right", close)
@@ -2306,6 +2394,7 @@ export default class Herdbook extends View {
     if (!rows.length) return this.empty(t);
     const kinds = { [ASKS]: (row) => this.group(row, t, row === rows[0]), group: (row) => this.group(row, t, row === rows[0]), more: (row) => this.more(row, t), add: (row) => this.newLine(row.space, this.place.scope === "space" ? "New task" : `New task in ${this.spaces.find((s) => s.id === row.space)?.name}`, t), space: (row) => this.space(row, t, row === rows[0]), head: (row) => this.head(row, t, row === rows[0]), draft: (row) => this.draftRow(row, t), plan: (row) => this.planRow(row, t), task: (row) => this.task(row, t) };
     const draw = (row) => kinds[row.kind](row);
+    this.lit = new Set(this.marked());
     let range = this.view(rows, 300);
     const target = this.target ? rows.findIndex((r) => r.id === this.target) : -1;
     this.target = null;
@@ -2361,6 +2450,9 @@ export default class Herdbook extends View {
 
   render(cx) {
     this.tick(cx);
+    const { painted } = this;
+    if (painted) cx.timer.after(PAINT, () => painted());
+    this.painted = null;
     const t = theme();
     return v_flex().id("herdbook").on_size_change((size, cx) => { this.sized(size); cx.notify(); }).size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.list)
       .on_key_down((e, cx) => this.key(e, cx))

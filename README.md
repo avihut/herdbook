@@ -77,6 +77,7 @@ Undid 3 changes
 | --- | --- |
 | `list`, `show ID`, `history` | look |
 | `focus ID` | open a task beside the agent that runs it, when you ask which one it means |
+| `highlight ID...`, `highlight --off` | light up some tasks in the list, such as the four that matter most, or take that away |
 | `add TITLE [--text TEXT] [--under ID] [--importance high]`, `edit ID TITLE [--text TEXT]`, `body ID < notes.md` | write |
 | `start`, `done`, `reopen`, `status ID waiting\|landed\|parked\|dropped` | status |
 | `ask TITLE -o "OPTION: why" [--recommend N] [--assume N] [--importance high] [--picture N=FILE]` | put a [decision](docs/design.md#decisions-and-bodies) in the list |

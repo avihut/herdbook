@@ -98,7 +98,7 @@ beforeEach(async () => {
   for (const s of fresh()) for (const t of s.tasks) cli("remove", t.id);
   host.spaces.forEach((s) => (s.active = s.id === "s2"));
   Object.assign(host, { slow: 0, missing: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [], overlays: [], columns: 160, props: {}, home: null, focused: null, layout: null });
-  for (const key of ["open", "unsent", "wish", "writing", "fit"]) delete host.shared[`herdbook.${key}`];
+  for (const key of ["open", "unsent", "wish", "writing", "fit", "marks"]) delete host.shared[`herdbook.${key}`];
   localStorage.setItem("scope", '"space"');
   for (const [key, value] of [["byStatus", false], ["sort", "importance"], ["lift", true], ["hideDone", false], ["folded", []]]) localStorage.setItem(key, JSON.stringify(value));
   panel = new Panel();
@@ -1099,9 +1099,9 @@ test("a pane opens beside the agent if there is room", async () => {
 // As `herdbook focus` does it, with the mod it opens. Returns what the agent hears.
 const WISH = join(DIR, "herdbook/focus.json");
 let asked = 0;
-async function point(id, { terminal = "t7", at = Date.now() + ++asked } = {}) {
+async function point(what, { terminal = "t7", by = "auth/builder", at = Date.now() + ++asked } = {}) {
   mkdirSync(join(DIR, "herdbook"), { recursive: true });
-  writeFileSync(WISH, JSON.stringify({ id, terminal, by: "auth/builder", at }));
+  writeFileSync(WISH, JSON.stringify({ [Array.isArray(what) ? "ids" : "id"]: what, terminal, by, at }));
   host.ran = [];
   host.props = { overlay: "o1" };
   new Focus().init(null, now());
@@ -1109,7 +1109,7 @@ async function point(id, { terminal = "t7", at = Date.now() + ++asked } = {}) {
   for (let i = 0; i < 20 && !host.ran.some(([what]) => what === "overlay.close"); i++) await new Promise((go) => setTimeout(go, 2));
   assert.deepEqual(host.ran.pop(), ["overlay.close", "o1"], "open, the next one would only close it");
   assert.equal(host.closedAfter, null, "and before the agent hears anything");
-  for (let i = 0; i < 20 && !toldAgent(); i++) { await settle(); await new Promise((go) => setTimeout(go, 2)); }
+  for (let i = 0; i < 40 && (!toldAgent() || panel.pointing); i++) { await settle(); await new Promise((go) => setTimeout(go, panel.pointing ? 20 : 2)); }
   return toldAgent();
 }
 const toldAgent = () => JSON.parse(readFileSync(WISH, "utf8")).answer ?? null;
@@ -1178,6 +1178,162 @@ test("pointing at a task waits while you type", async () => {
   host.shared["herdbook.writing"] = false;
   await settle();
   assert.equal(panel.place.task, a);
+});
+
+// How strong the light behind each of them is, 0 or 1.
+const lit = (...ids) => ids.map((id) => drawn(`glow-${id}`)?.$opacity);
+
+test("an agent highlights tasks, and somebody takes that away", async () => {
+  const add = (...args) => JSON.parse(cli("--space", "s2", "add", ...args)).id;
+  const top = add("Uploads");
+  const part = add("When they fail", "--under", top);
+  const [mine, other] = [add("Mine"), add("Other")];
+  await reread();
+  panel.fold(top, true);
+  panel.select(mine);
+  handle().focus(); // you are in the terminal
+  host.panes = PANES;
+  assert.deepEqual(lit(part, mine, other), [undefined, 0, 0]);
+
+  // Herdr fades only what was there before, so it is drawn without light first.
+  const seen = [];
+  const { render } = panel;
+  panel.render = function (cx) {
+    const out = render.call(this, cx);
+    const walk = (el) => { if (typeof el !== "object") return; if (el.id_ === `glow-${part}`) seen.push(el.$opacity); el.kids.forEach(walk); };
+    walk(out);
+    return out;
+  };
+  assert.equal(await point([part, other]), "shown");
+  delete panel.render;
+  assert.equal(seen[0], 0);
+  assert.deepEqual(lit(part, mine, other), [1, 0, 1]);
+  assert.deepEqual(host.ran, [], "nothing opens");
+  assert.equal(panel.place.task, mine);
+  assert.ok(!panel.list.is_focused());
+  assert.equal(panel.trail.past.length, 0, "you were here already");
+  assert.match(words(), /2 highlighted by builder Clear/);
+
+  // Every list has them, also one that comes later.
+  const first = panel;
+  panel = new Panel();
+  panel.init(null, now());
+  await settle();
+  assert.deepEqual(lit(part, mine, other), [1, 0, 1]);
+  panel = first;
+
+  // A new one takes the place of that agent's last one, and of nobody else's.
+  assert.equal(await point([mine], { terminal: "t8", by: "auth/reviewer" }), "nowhere");
+  host.panes = [...PANES, { pane: "p8", terminal: "t8", tab: "b1", zoomed: false }];
+  assert.equal(await point([mine], { terminal: "t8", by: "auth/reviewer" }), "shown");
+  assert.equal(await point([part]), "shown");
+  assert.deepEqual(lit(part, mine, other), [1, 1, 0]);
+  assert.match(words(), /2 highlighted Clear/, "by two of them");
+  assert.equal(await point([]), "off");
+  assert.deepEqual(lit(part, mine, other), [0, 1, 0]);
+  assert.equal(await point([]), "none");
+
+  await click("unmark");
+  assert.deepEqual(lit(part, mine, other), [0, 0, 0]);
+  assert.deepEqual(host.shared["herdbook.marks"], {});
+  assert.doesNotMatch(words(), /highlighted/);
+  await point([part, other]);
+  panel.list.focus();
+  await press("x");
+  assert.deepEqual(lit(part, other), [0, 0]);
+  await press("x");
+  assert.match(words(), /Nothing is highlighted here/);
+});
+
+test("highlighted tasks come into view, whatever hides them", async () => {
+  const add = (space, ...args) => JSON.parse(cli("--space", space, "add", ...args)).id;
+  const far = add("s1", "Far away");
+  const top = add("s2", "Uploads");
+  const part = add("s2", "When they fail", "--under", top);
+  const mine = add("s2", "Mine");
+  const past = add("s2", "Finished");
+  cli("done", past);
+  await reread();
+  host.panes = PANES;
+  localStorage.setItem("hideDone", "true");
+  panel.hideDone = true;
+  panel.select(mine);
+  await press("/");
+  panel.query.set_value("Mine");
+  handle().focus();
+  await settle();
+  // One is in another space, one is finished, and there is a filter.
+  assert.equal(await point([far, past, "zzz"]), "shown");
+  assert.deepEqual(lit(far, past, mine), [1, 1, 0]);
+  assert.deepEqual([panel.place.scope, panel.finding, panel.hideDone], ["project", false, false]);
+  assert.equal(localStorage.getItem("scope"), '"space"', "the tab you like is still yours to choose");
+  assert.equal(localStorage.getItem("hideDone"), "true", "and so is what you hide");
+  assert.match(words(), /2 highlighted by builder/);
+  panel.list.focus();
+  await press("[");
+  assert.equal(panel.place.scope, "space");
+  assert.match(words(), /1 highlighted by builder/, "those that this list is about");
+  await press("x");
+  assert.deepEqual(host.shared["herdbook.marks"].t7.ids, [far], "and no others");
+
+  // By status, a task with something to do under it isn't listed.
+  await press("v");
+  assert.equal(await point([mine, part]), "shown");
+  assert.equal(panel.byStatus, true);
+  assert.deepEqual(lit(mine, part), [1, 1]);
+  assert.equal(await point([mine, top]), "shown");
+  assert.equal(panel.byStatus, false);
+  assert.deepEqual(lit(mine, top, part), [1, 1, 0]);
+
+  // A task that is open gives way to the list, and "back" leads to it again.
+  panel.enter(now(), mine);
+  await settle();
+  assert.equal(panel.place.open, mine);
+  assert.doesNotMatch(words(), /highlighted/, "there is no list to see it in");
+  assert.equal(await point([part]), "shown");
+  assert.equal(panel.place.open, null);
+  await press("[");
+  assert.equal(panel.place.open, mine);
+  await press("[");
+
+  // The words at the foot bring them back, and one that is deleted is gone.
+  panel.fold(top, true);
+  await settle();
+  assert.equal(drawn(`glow-${part}`), null);
+  await click("marked");
+  await settle();
+  assert.deepEqual(lit(part), [1]);
+  cli("remove", part);
+  await reread();
+  assert.doesNotMatch(words(), /highlighted/);
+});
+
+test("a highlight waits while you type", async () => {
+  const [a, b] = ["A", "B"].map((title) => JSON.parse(cli("--space", "s2", "add", title)).id);
+  await reread();
+  host.panes = PANES;
+  panel.select(a);
+  await press("e");
+  assert.equal(await point([a, b]), "typing");
+  assert.ok(panel.edit);
+  assert.equal(host.shared["herdbook.marks"], undefined);
+  await press("escape");
+  for (let i = 0; i < 10 && !host.shared["herdbook.marks"]; i++) { await settle(); await new Promise((go) => setTimeout(go, 20)); }
+  assert.deepEqual(lit(a, b), [1, 1]);
+
+  // Taken back before you saw it, it never comes. What others want you to see does.
+  assert.equal(await point([]), "off");
+  await press("e");
+  assert.ok(panel.edit);
+  assert.equal(await point([a, b]), "typing");
+  host.panes = [...PANES, { pane: "p8", terminal: "t8", tab: "b1", zoomed: false }];
+  assert.equal(await point([], { terminal: "t8" }), "none");
+  assert.deepEqual(host.shared["herdbook.wish"].b1.ids, [a, b]);
+  assert.equal(await point([]), "off");
+  assert.deepEqual(host.shared["herdbook.wish"], {});
+  await press("escape");
+  await settle();
+  assert.deepEqual(lit(a, b), [0, 0]);
 });
 
 test("pointing at a task where no list is open", async () => {

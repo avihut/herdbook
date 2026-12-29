@@ -69,6 +69,7 @@ export const live = {
 // Every state starts from here.
 export function set(view, name) {
   live.shared["herdbook.unsent"] = {};
+  live.shared["herdbook.marks"] = {};
   if (look[name]) return look[name](view);
   Object.assign(view, {
     spaces: book, error: null, synced: "", stale: false, active: "s2", busy: 0, slow: false, acting: new Set(), streak: { n: 0, at: 0 },
@@ -114,6 +115,12 @@ const everyStatus = (view, more = {}) => {
   withNested(view);
   view.spaces = view.spaces.map((s) => (s.id === "auth" ? { ...s, tasks: [...s.tasks.filter((t) => ![went, answered, drawnOptions, reading].includes(t)), ...each] } : s));
   Object.assign(view.place, { task: phone.id }, more);
+};
+// An agent highlighted some of them, the selected one too.
+export const four = [open.id, question.id, long.id, "t2"];
+const highlighted = (view, more = {}) => {
+  everyStatus(view, { task: question.id, ...more });
+  live.shared["herdbook.marks"] = { t2: { by: "auth-rewrite/builder", ids: four } };
 };
 const changed = (view, old, more) => { view.spaces = view.spaces.map((s) => ({ ...s, tasks: s.tasks.map((t) => (t === old ? { ...t, ...more } : t)) })); };
 
@@ -190,6 +197,9 @@ export const states = {
   "every status, by status": (v) => { everyStatus(v); v.byStatus = true; },
   "every status, what is put aside": (v) => { everyStatus(v, { task: parked.id }); v.byStatus = true; v.folded = new Set(["asks", "by:doing", "by:todo"]); },
   "every status, in a narrow panel": (v) => { everyStatus(v, { scope: "all" }); v.byStatus = true; v.width = 280; },
+  highlighted: (v) => highlighted(v),
+  "highlighted, by status": (v) => { highlighted(v); v.byStatus = true; },
+  "highlighted by two, in a narrow panel": (v) => { highlighted(v, { scope: "project" }); v.width = 280; live.shared["herdbook.marks"].t9 = { by: "tidewater/a-reviewer-with-a-long-name", ids: [phone.id] }; },
   "the status menu": (v) => { everyStatus(v); v.statusMenu(phone.id); },
   "the status menu of a question": (v) => { everyStatus(v, { task: question.id }); v.statusMenu(question.id); },
   "the status menu on a page": (v) => { everyStatus(v, { open: phone.id }); v.statusMenu(phone.id); },
