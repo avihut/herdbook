@@ -859,7 +859,7 @@ async function shows(what) {
 test("a question is answered in the list", async () => {
   const id = ask("How long?", ...LASTING);
   await reread();
-  assert.match(words(), /\? How long\? builder asks, 2 options/);
+  assert.match(words(), /\? #\d+ How long\? builder asks, 2 options/);
   panel.select(id);
   // It isn't ticked off. There is no terminal here, so it opens in the panel.
   await press("space");
@@ -1306,6 +1306,28 @@ test("highlighted tasks come into view, whatever hides them", async () => {
   cli("remove", part);
   await reread();
   assert.doesNotMatch(words(), /highlighted/);
+});
+
+test("a decision has its number in the list, and is found by it", async () => {
+  const plain = JSON.parse(cli("--space", "s2", "add", "Rotate tokens")).id;
+  const ids = ["Which hash?", "How long?"].map((title) => ask(title));
+  await reread();
+  const [first, second] = ids.map((id) => task(id).ask.num);
+  assert.match(words(), new RegExp(`#${first} Which hash\\? .*#${second} How long\\? .*Rotate tokens`));
+  const found = async (text) => {
+    panel.finding = true;
+    panel.query.set_value(text);
+    await settle();
+    return panel.rows().filter((r) => r.kind === "task").map((r) => r.id);
+  };
+  assert.deepEqual(await found(`#${second}`), [ids[1]]);
+  assert.deepEqual(await found(String(first)), [ids[0]]);
+  assert.deepEqual(await found(`#${first}${second}0`), []);
+  assert.deepEqual(await found(plain), [plain]);
+  assert.deepEqual(await found("tokens"), [plain]);
+  assert.deepEqual(await found("undefined"), [], "a task without a number");
+  await press("v");
+  assert.deepEqual(await found(`#${second}`), [ids[1]], "by status too");
 });
 
 test("a highlight waits while you type", async () => {

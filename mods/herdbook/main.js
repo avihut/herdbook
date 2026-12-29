@@ -1852,7 +1852,8 @@ export default class Herdbook extends View {
           .when(!isAsked(task) && Boolean(STATUSES[task.status][1]), (el) => el.tooltip(STATUSES[task.status].slice(0, 2).join(": ")))
           .on_click((_e, cx) => { this.place.task = id; this.list.focus(); this.finish(cx, id); cx.notify(); }).child(this.checkbox(task, t, { busy })))
         .child(editing ? this.fields(t, line) : v_flex().flex_1().min_w(0).py(5)
-          .child(div().w_full().min_w(0).line_height("18px").text_color(done ? t.dim : task.status === "parked" ? t.muted : t.foreground).when(done, (el) => el.line_through()).child(task.title)).children(line))
+          .child(h_flex().w_full().min_w(0).items_start().gap(6).line_height("18px").children(task.ask ? [div().flex_none().text_color(done ? t.dim : t.muted).child(`#${task.ask.num}`)] : []) // what agents call it
+            .child(div().flex_1().min_w(0).text_color(done ? t.dim : task.status === "parked" ? t.muted : t.foreground).when(done, (el) => el.line_through()).child(task.title))).children(line))
         .child(h_flex().h(28).flex_none().gap(6).items_center()
           .when(task.importance !== "normal", (el) => el.child(icon(task.importance, 12, task.importance === "high" ? t.blocked : t.dim)))
           // Paler: what it is under has it.

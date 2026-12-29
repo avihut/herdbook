@@ -237,7 +237,8 @@ export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = fa
 }
 
 const wordsOf = (query) => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-const matches = (t, words) => words.every((w) => t.title.toLowerCase().includes(w) || (t.assignee ?? "").toLowerCase().includes(w));
+// An agent speaks of "#17" or "k3f", so those lead to it too.
+const matches = (t, words) => words.every((w) => t.title.toLowerCase().includes(w) || (t.assignee ?? "").toLowerCase().includes(w) || [t.id, t.ask && String(t.ask.num)].includes(w.replace(/^[#^]/, "")));
 const placeOf = (space, parent) => [space && space.name, parent?.title].filter(Boolean).join(" / ");
 
 // A heading: of a space, of what waits on you or has some other status, or of a
@@ -611,7 +612,7 @@ export function inView(heights, offset, view, extra) {
 export const guess = (row, room) => {
   const it = row.task ?? row.item;
   if (!it || isHead(row)) return 38;
-  const lines = Math.max(1, Math.ceil((it.title.length * 6.7) / Math.max(60, room)));
+  const lines = Math.max(1, Math.ceil((it.title.length * 6.7) / Math.max(60, room - (row.task?.ask ? 30 : 0))));
   const second = row.task ? row.where || it.body || it.plan || it.ask : it.id || it.gist || it.labels.length || it.needs.length;
   return 14 + lines * 18 + (second ? 17 : 0);
 };
