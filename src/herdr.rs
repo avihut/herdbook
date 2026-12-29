@@ -83,8 +83,9 @@ fn parse(json: &[u8], terminal: &str) -> Result<Option<Here>> {
     }))
 }
 
-/// How long the panel gets to open and read the list.
-const SHOWN: Duration = Duration::from_secs(3);
+/// How long the panel gets to open and read the list. On a busy computer that
+/// takes seconds, and asking again meanwhile would close what is opening.
+const SHOWN: Duration = Duration::from_secs(10);
 
 /// Has the panel show something beside a terminal, see mods/herdbook-focus: only
 /// a mod can leave the keyboard where it is. `what` is the `id` of a task to

@@ -23,6 +23,8 @@ const PAINT = 50; // ms: by then, what was described has been drawn
 const NARROW = 350; // below this, four tabs move closer together
 const SLOW = 200; // ms: what takes longer shows that it is going on
 const RETRY = 3000; // ms: until what failed is tried again
+const LOST = 40_000; // ms: Herdr ends a command after 30 s, so by then it has forgotten this one
+const UNHEARD = 60_000; // ms: until the list is read again, should Herdr have forgotten to tell of a change
 const RUN = 10_000; // ms: changes with shorter pauses than this are undone together
 const LATE = 3_600_000; // ms: after this, nobody wonders any more which task an agent meant
 const FRESH = 10_000; // ms: how often a plan on screen is looked at for changes
@@ -63,6 +65,12 @@ const folder = () => DIR ?? `${appHome()}/memory`; // where the list is
 const amber = (t) => (t.is_dark ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
 const marker = (t) => (t.is_dark ? "#4da3ff" : "#1f7ae0"); // what an agent highlights
 const stop = (_e, cx) => cx.stop_propagation();
+// On a very busy computer, Herdr may never say what became of something. Whatever
+// waits for that would wait forever.
+const within = (cx, ms, what) => new Promise((go, fail) => {
+  const timer = cx.timer.after(ms, () => fail(Object.assign(new Error("Herdr didn't say what became of it"), { lost: true })));
+  what.then(go, fail).finally(() => timer.cancel());
+});
 
 export default class Herdbook extends View {
   init(_props, cx) {
@@ -365,8 +373,8 @@ export default class Herdbook extends View {
     this.stale = false;
     this.queue(cx, async (cx) => {
       try {
-        if (sync) await this.call(["spaces", "--sync", sync]);
-        this.take((await this.call(["list", "--all"])).spaces);
+        if (sync) await this.call(cx, ["spaces", "--sync", sync]);
+        this.take((await this.call(cx, ["list", "--all"])).spaces);
         this.error = null;
         this.watch(cx);
       } catch (e) {
@@ -385,20 +393,21 @@ export default class Herdbook extends View {
   }
 
   // Hears of what other programs change. The list is read after each change, and
-  // whenever one could have been missed: at the start, and when a watch was
-  // refused (Herdr allows 64 folders at once) or ended without one.
+  // whenever one could have been missed: at the start, when a watch was refused
+  // (Herdr allows 64 folders at once) or ended without one, and once a minute.
   watch(cx) {
     if (this.watching) return;
     this.watching = true;
     cx.spawn(async (cx) => {
       for (let read = true; ; ) {
         const since = Date.now();
-        const heard = watchFolder(folder()).catch(() => []); // first, so nothing falls between this and reading
+        const watch = watchFolder(folder()); // first, so nothing falls between this and reading
         if (read) {
           this.stale = true;
           cx.notify();
         }
-        const paths = await heard;
+        const paths = await within(cx, UNHEARD, watch).catch(() => []);
+        watch.cancel?.();
         read = !paths.length || paths.some((p) => p === folder() || /\/herdbook\.db/.test(p));
         if (!paths.length && Date.now() - since < RETRY) await new Promise((go) => cx.timer.after(RETRY, go));
       }
@@ -439,7 +448,7 @@ export default class Herdbook extends View {
       let next = now;
       let note = null;
       try {
-        const r = folders.length ? await this.call(["plan", ...now.from, ...(had?.id ? ["--have", had.id] : [])]) : { id: null };
+        const r = folders.length ? await this.call(cx, ["plan", ...now.from, ...(had?.id ? ["--have", had.id] : [])]) : { id: null };
         if (!r.same) next = { ...now, ...planFrom(r) };
         if (had?.groups && next.groups && !r.same) note = planNews(had, next);
         next.error = null;
@@ -477,7 +486,7 @@ export default class Herdbook extends View {
     cx.spawn(async (cx) => {
       await null;
       let text;
-      try { text = (await this.call(["plan", ...plan.from, "--", key])).text; } catch (e) { text = `It can't be read: ${e.message}`; }
+      try { text = (await this.call(cx, ["plan", ...plan.from, "--", key])).text; } catch (e) { text = `It can't be read: ${e.message}`; }
       this.texts.set(name, text);
       cx.notify();
     });
@@ -499,7 +508,7 @@ export default class Herdbook extends View {
     cx.spawn(async (cx) => {
       await null;
       let known = [];
-      try { known = (await this.call(["links", "--", ...urls])).links; } catch {} // the address is there without it
+      try { known = (await this.call(cx, ["links", "--", ...urls])).links; } catch {} // the address is there without it
       for (const page of known) this.previews.set(page.url, page);
       const rest = urls.filter((url) => !known.some((page) => page.url === url));
       if (rest.length && again) cx.timer.after(2000, (cx) => this.readPreviews(cx, rest, again - 1));
@@ -675,11 +684,12 @@ export default class Herdbook extends View {
     this.target = this.place.task;
   }
 
-  async call(args) {
+  async call(cx, args) {
     let r;
     try {
-      r = await exec(BIN, [...(DIR ? ["--dir", DIR] : []), "--as", "you", "--json", ...args]);
+      r = await within(cx, LOST, exec(BIN, [...(DIR ? ["--dir", DIR] : []), "--as", "you", "--json", ...args]));
     } catch (e) {
+      if (e?.lost) throw e;
       const text = String(e?.message ?? e);
       throw Object.assign(new Error(text), { missing: /not found|no such file|cannot find/i.test(text) });
     }
@@ -754,7 +764,7 @@ export default class Herdbook extends View {
       try {
         const args = make();
         if (!args) return;
-        const r = await this.call(["--with-list", ...args.map((a) => this.real(a))]);
+        const r = await this.call(cx, ["--with-list", ...args.map((a) => this.real(a))]);
         saved?.(r);
         this.take(r.spaces);
         if (r.change) {
@@ -765,6 +775,7 @@ export default class Herdbook extends View {
         done?.(r, cx);
       } catch (e) {
         fail?.();
+        if (e.lost) this.stale = true; // it may have been done
         this.tell(cx, e.message, { bad: true });
       } finally {
         this.acting.delete(id);
@@ -1551,7 +1562,7 @@ export default class Herdbook extends View {
     cx.notify();
     if (!this.far || !this.mention(id)) return;
     cx.spawn(async (cx) => {
-      try { await this.call(["refer", id]); } catch (e) {
+      try { await this.call(cx, ["refer", id]); } catch (e) {
         this.tell(cx, `It can't be mentioned in a chat: ${e.message}`, { bad: true });
         cx.notify();
       }

@@ -7,11 +7,13 @@ import { DIR } from "./config.js";
 import { inLayout } from "./place.js";
 
 const NAME = "herdbook"; // a development copy has another one
+const PATIENCE = 8000; // ms: less than the command waits, see SHOWN in src/herdr.rs
 
 export default class Focus extends View {
   init(_props, cx) {
     const overlay = props()?.overlay;
     if (!overlay) return; // herdr-app check
+    cx.timer.after(PATIENCE, () => closeOverlay(overlay)); // or the next one to ask would only close it
     cx.spawn(async () => {
       const file = `${DIR ?? `${appHome()}/memory`}/herdbook/focus.json`;
       let text, wish, answer;

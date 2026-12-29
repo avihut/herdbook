@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-export const host = { spaces: [], shared: {}, ran: [], overlays: [], calls: [], watchers: [], panes: [], waiting: [], slow: 0, missing: false, full: false, columns: 160 };
+export const host = { spaces: [], shared: {}, ran: [], overlays: [], calls: [], watchers: [], panes: [], waiting: [], slow: 0, missing: false, deaf: false, full: false, columns: 160 };
 const colors = new Proxy({}, { get: () => "#112233" });
 export const spaces = () => host.spaces;
 export const machines = () => [{ name: null, layout: "ready" }];
@@ -36,6 +36,7 @@ export const closeOverlay = (id) => {
 };
 export const run = (...args) => { host.ran.push(args); };
 export async function exec(command, args) {
+  if (host.deaf) return new Promise(() => {}); // what Herdr can do on a very busy computer
   if (host.missing) throw new Error("No such file or directory (os error 2)");
   if (host.slow) await new Promise((go) => setTimeout(go, host.slow));
   host.calls.push(args);

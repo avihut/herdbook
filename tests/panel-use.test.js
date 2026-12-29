@@ -97,7 +97,7 @@ beforeEach(async () => {
   rmSync(HOLD, { force: true });
   for (const s of fresh()) for (const t of s.tasks) cli("remove", t.id);
   host.spaces.forEach((s) => (s.active = s.id === "s2"));
-  Object.assign(host, { slow: 0, missing: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [], overlays: [], columns: 160, props: {}, home: null, focused: null, layout: null });
+  Object.assign(host, { slow: 0, missing: false, deaf: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [], overlays: [], columns: 160, props: {}, home: null, focused: null, layout: null });
   for (const key of ["open", "unsent", "wish", "writing", "fit", "marks"]) delete host.shared[`herdbook.${key}`];
   localStorage.setItem("scope", '"space"');
   for (const [key, value] of [["byStatus", false], ["sort", "importance"], ["lift", true], ["hideDone", false], ["folded", []]]) localStorage.setItem(key, JSON.stringify(value));
@@ -272,6 +272,69 @@ test("a list that can't be read any more says so, and is tried again", async () 
   host.missing = false;
   cli("--space", "s2", "add", "After");
   assert.ok(await until(/After/, 5000));
+});
+
+test("what Herdr forgets holds nothing up", async () => {
+  const passed = async (ms) => {
+    for (let i = 0; i < 5; i++) await new Promise((go) => setImmediate(go));
+    mock.timers.tick(ms);
+    for (let i = 0; i < 5; i++) await new Promise((go) => setImmediate(go));
+  };
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    host.deaf = true;
+    panel.act(now(), () => ["add", "Never"]);
+    await passed(39_000);
+    assert.equal(panel.busy, 1, "a slow command gets its time");
+    await passed(1000);
+  } finally { mock.timers.reset(); }
+  assert.equal(panel.busy, 0);
+  assert.match(panel.note.text, /Herdr didn't say what became of it/);
+  host.deaf = false;
+  cli("--space", "s2", "add", "After"); // and nobody tells of it
+  assert.ok(await until(/After/, 1000), "the list is read again, as it may have been done");
+});
+
+test("a list that Herdr forgets to read is read again", async () => {
+  const passed = async (ms) => {
+    for (let i = 0; i < 5; i++) await new Promise((go) => setImmediate(go));
+    mock.timers.tick(ms);
+    for (let i = 0; i < 5; i++) await new Promise((go) => setImmediate(go));
+    panel.render(now());
+  };
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  try {
+    host.deaf = true;
+    panel.stale = true;
+    panel.render(now());
+    await passed(1000);
+    assert.match(words(), /Loading/);
+    cli("--space", "s2", "add", "Meanwhile"); // nobody tells of it
+    await passed(39_000);
+    assert.equal(panel.busy, 0);
+    assert.doesNotMatch(words(), /Loading/);
+    assert.match(words(), /The list can't be read: Herdr didn't say what became of it/);
+    host.deaf = false;
+    await passed(3000);
+  } finally { mock.timers.reset(); }
+  assert.ok(await until(/Meanwhile/, 1000), "without anybody doing anything");
+  assert.equal(panel.error, null);
+});
+
+test("a change that nobody tells of shows up within a minute", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    panel = new Panel();
+    panel.init(null, now());
+    panel.render(now());
+    for (let i = 0; i < 400 && !panel.watching; i++) await new Promise((go) => setImmediate(go));
+    for (let i = 0; i < 400 && panel.busy; i++) await new Promise((go) => setImmediate(go));
+    await new Promise((go) => setImmediate(go));
+    cli("--space", "s2", "add", "Unheard");
+    mock.timers.tick(60_000);
+    await new Promise((go) => setImmediate(go));
+  } finally { mock.timers.reset(); }
+  assert.ok(await until(/Unheard/, 1000));
 });
 
 test("scopes, following the space, and back and forward", async () => {
