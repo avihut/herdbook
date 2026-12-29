@@ -103,19 +103,22 @@ pub fn linked(book: &Book, spaces: &[Space], id: &str, row: &str) -> Option<Id> 
         .find(|x| x != id && (book.get(x)).is_some_and(|t| t.plan.as_deref() == Some(row)))
 }
 
-/// The questions that wait for an answer, in this project or in all: the
-/// important ones first, then the oldest, as the panel shows them. One whose
-/// asker went on without an answer doesn't wait.
+/// What waits on the person, in this project or in all: the important first,
+/// questions before tasks, and then the oldest, as the panel shows them. A
+/// question whose asker went on without an answer doesn't wait.
 pub fn waiting(book: &Book, spaces: &[Space], root: Option<&str>) -> Vec<Id> {
     let here = |id: &Id| match root {
         Some(root) => book.space(id).is_some_and(|s| top(spaces, s) == root),
         None => true,
     };
-    let waits = |id: &Id| (book.get(id)).is_some_and(|t| t.open_question() && t.assumed.is_none());
+    let waits = |id: &Id| book.get(id).is_some_and(Task::on_person);
     let mut ids: Vec<_> = (book.walk().into_iter())
         .filter(|id| waits(id) && here(id))
         .collect();
-    ids.sort_by_key(|id| book.get(id).map(|t| (Reverse(t.importance), t.created)));
+    ids.sort_by_key(|id| {
+        book.get(id)
+            .map(|t| (Reverse(t.importance), t.ask.is_none(), t.created))
+    });
     ids
 }
 
@@ -195,7 +198,7 @@ pub fn ask(
     if was.answer.is_some() {
         return Err(answered(book, id).into());
     }
-    if was.status == Status::Done {
+    if was.status.finished() {
         return Err(format!("{} is finished. Reopen it first", name(book, id)).into());
     }
     let had = was.ask.as_ref().map(|a| a.num);
@@ -221,6 +224,9 @@ pub fn ask(
         recommended: new.recommended,
     });
     task.assumed = new.assumed;
+    if task.status == Status::Waiting {
+        task.status = Status::Todo; // the question says so from now on
+    }
     Ok(label)
 }
 
@@ -325,7 +331,7 @@ pub fn answer(
     task(book, id)?.answer = Some(answer);
     // What was put under it may still have to be done.
     let left = (book.subtree(id).iter().skip(1))
-        .any(|kid| book.get(kid).is_some_and(|t| t.status != Status::Done));
+        .any(|kid| book.get(kid).is_some_and(|t| !t.status.finished()));
     if !left {
         task(book, id)?.status = Status::Done;
     }
@@ -333,22 +339,36 @@ pub fn answer(
 }
 
 pub fn set_status(book: &mut Book, id: &str, status: Status) -> Result<String> {
-    if status != Status::Todo && task(book, id)?.open_question() {
+    let was = task(book, id)?.status;
+    // A question can be dropped, and its asker hears that.
+    if !matches!(status, Status::Todo | Status::Dropped) && task(book, id)?.open_question() {
         return Err(format!(
             "{} is a question. `herdbook answer {id}` answers it, and `herdbook remove {id}` takes it away",
             name(book, id)
         )
         .into());
     }
-    let word = match (task(book, id)?.status, status) {
+    let word = match (was, status) {
         (_, Status::Done) => "Finish",
+        (_, Status::Dropped) => "Drop",
         (_, Status::Doing) => "Start",
+        (_, Status::Waiting) => "Waiting on you:",
+        (_, Status::Landed) => "Landed:",
+        (_, Status::Parked) => "Park",
         (Status::Doing, Status::Todo) => "Stop",
+        (Status::Waiting | Status::Landed | Status::Parked, Status::Todo) => "Back to do:",
         (_, Status::Todo) => "Reopen",
     };
-    if status == Status::Done {
-        for id in book.subtree(id) {
-            task(book, &id)?.status = Status::Done;
+    if status.finished() {
+        // What was finished before stays as it was: done, or dropped.
+        for kid in book.subtree(id) {
+            let task = task(book, &kid)?;
+            if kid == id || !task.status.finished() {
+                task.status = status;
+            }
+        }
+        if was.finished() && was != status {
+            task(book, id)?.finished = None; // from now on
         }
     } else {
         reopen(book, id);
@@ -367,7 +387,7 @@ fn reopen(book: &mut Book, id: &str) {
     line.push(id.to_string());
     for id in line {
         if let Some(task) = book.get_mut(&id)
-            && task.status == Status::Done
+            && task.status.finished()
         {
             task.status = Status::Todo;
         }
@@ -387,8 +407,8 @@ pub fn place(book: &mut Book, id: &str, slot: Slot, index: usize) -> Result<Stri
     }
     book.detach(id);
     book.attach(id, slot.clone(), index);
-    if let (Slot::Task(parent), Some(Status::Todo | Status::Doing)) =
-        (slot, book.get(id).map(|t| t.status))
+    if let Slot::Task(parent) = slot
+        && book.get(id).is_some_and(|t| !t.status.finished())
     {
         reopen(book, &parent);
     }

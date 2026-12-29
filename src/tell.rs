@@ -5,7 +5,7 @@
 //! differs is sent at once, by a program of its own: it can take a while to get
 //! through, and the panel may be closed by then.
 
-use crate::book::{Answer, Status, Task, Terminal};
+use crate::book::{Answer, Task, Terminal};
 use crate::herdr;
 use crate::ops;
 use crate::pictures::Shelf;
@@ -40,7 +40,7 @@ pub enum Fate {
     Answered {
         answer: Answer,
     },
-    /// Finished with the task it was under.
+    /// Dropped, or finished with the task it was under.
     Closed,
     Gone,
 }
@@ -54,7 +54,7 @@ pub fn fate(task: Option<&Task>) -> Fate {
             answer: answer.clone(),
         };
     }
-    if task.status == Status::Done {
+    if task.status.finished() {
         return Fate::Closed;
     }
     match task.option(task.assumed) {

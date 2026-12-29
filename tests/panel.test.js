@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, guess, herdrSpaces, inView, keyMove, landing, left, linksIn, local, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, herdrSpaces, INTO, inView, keyMove, landing, left, linksIn, local, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -443,6 +443,30 @@ test("by status: closed spaces, and nothing to list", () => {
   assert.equal(ids(statusRows(over, how)), "by:todo add by:done x");
   assert.equal(ids(withDraft(statusRows(over, how), { space: "here", parent: null, after: null })), "by:todo draft by:done x");
   assert.equal(ids(withDraft(statusRows(over, { ...how, space: null }), { space: "here", parent: null, after: null })), "draft by:done x");
+});
+
+test("by status: what waits, landed, is parked or was dropped", () => {
+  const at = (n, status, more = {}) => ({ importance: "normal", created: n, changed: n, finished: status === "done" || status === "dropped" ? n : null, status, ...more });
+  const spaces = [{ id: "s", name: "s", tasks: [
+    task("wait", [task("under", [], at(1, "todo"))], at(2, "waiting")),
+    task("park", [task("later", [], at(3, "todo")), task("busy", [], at(4, "doing")), task("stuck", [], at(5, "waiting", { importance: "high" }))], at(6, "parked")),
+    task("land", [task("tell", [], at(7, "todo"))], at(8, "landed")),
+    task("top", [task("not", [], at(9, "dropped")), task("made", [], at(10, "done"))], at(11, "todo")),
+    task("drop", [task("with", [], at(12, "dropped"))], at(13, "dropped")),
+  ] }];
+  // Nothing that waits is ever hidden, nor what is going on. What is to do under something parked is.
+  assert.equal(ids(statusRows(spaces)), "asks stuck wait by:doing busy by:todo top tell under by:landed land by:parked park by:done drop made not");
+  assert.match(ids(statusRows(spaces, { query: "later" })), /later/);
+  assert.equal(ids(rowsOf(spaces, { hideDone: true })), "asks stuck wait under s park later busy land tell top");
+  assert.deepEqual(progress(spaces[0].tasks[3]), { all: 2, finished: 2 });
+  assert.equal(left(spaces), 9);
+  assert.deepEqual(asksIn(spaces).map((a) => a.task.id), ["stuck", "wait"]);
+  // A question comes before a task that is as important, however old that is.
+  const q = task("q", [], at(20, "todo", { ask: { options: [] }, assumed: null, answer: null }));
+  assert.deepEqual(asksIn([{ ...spaces[0], tasks: [...spaces[0].tasks, q] }]).map((a) => a.task.id), ["stuck", "q", "wait"]);
+  // Every status has a group, and a group gives the status back.
+  for (const status of Object.keys(STATUSES)) assert.equal(INTO[groupOf(at(1, status))], status === "dropped" ? "done" : status);
+  assert.deepEqual(["Park “A”", "Drop “A”", "Landed: “A”", "Waiting on you: “A”"].map(past), ["Parked “A”", "Dropped “A”", "Landed: “A”", "Waiting on you: “A”"]);
 });
 
 test("a time in a few letters", () => {

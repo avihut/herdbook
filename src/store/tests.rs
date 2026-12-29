@@ -73,6 +73,11 @@ impl Desk {
                 2 => ops::set_status(book, &id, Status::Done),
                 3 => ops::set_status(book, &id, Status::Doing),
                 4 => ops::set_status(book, &id, Status::Todo),
+                14 => ops::set_status(book, &id, Status::Dropped),
+                15 if !on.open_question() => {
+                    let to = [Status::Waiting, Status::Landed, Status::Parked];
+                    ops::set_status(book, &id, to[dice.roll(3)])
+                }
                 5 => {
                     ops::task(book, &id)?.title = format!("New title {now}");
                     Ok("Edit".into())
@@ -95,7 +100,7 @@ impl Desk {
                     ops::renumber(book, &spaces, next, &id, &was)?;
                     Ok("Move".into())
                 }
-                12 | 13 if on.answer.is_none() && on.status != Status::Done => {
+                12 | 13 if on.answer.is_none() && !on.status.finished() => {
                     let assumed = (dice.roll(3) == 0).then_some(0);
                     ops::ask(book, &spaces, next, &id, question(by, assumed))
                 }
@@ -131,6 +136,16 @@ impl Desk {
         }
     }
 
+    /// What is finished says when, and nothing else does.
+    fn check_finished(&self, session: u64) {
+        let book = self.book();
+        for id in book.walk() {
+            let task = book.get(&id).unwrap();
+            let when = task.finished.is_some() && task.finished_by.is_some();
+            assert_eq!(when, task.status.finished(), "session {session}: {task:?}");
+        }
+    }
+
     /// Takes back or brings back one change from anywhere, by anybody.
     fn pluck(&mut self, by: &str, dice: &mut Dice) -> bool {
         self.now += 1;
@@ -159,13 +174,14 @@ fn undo_reaches_the_start_and_redo_the_end() {
                     plucked = true;
                     desk.pluck("you", &mut dice)
                 }
-                _ => desk.act("you", &mut dice, 14).is_some(),
+                _ => desk.act("you", &mut dice, 16).is_some(),
             };
             // Taking back only an old move leaves a question its number from
             // there. `numbered` then finds two.
             if !plucked {
                 desk.check_numbers(seed);
             }
+            desk.check_finished(seed);
             if changed {
                 past.push(desk.book());
             }
@@ -246,7 +262,7 @@ fn askers_hear_the_last_word() {
             match dice.roll(6) {
                 0 => {
                     // It may have asked again, or answered itself.
-                    desk.act("agent", &mut dice, 14);
+                    desk.act("agent", &mut dice, 16);
                     last.clear();
                 }
                 1 => {
@@ -256,7 +272,7 @@ fn askers_hear_the_last_word() {
                     desk.pluck("you", &mut dice);
                 }
                 _ => {
-                    desk.act("you", &mut dice, 14);
+                    desk.act("you", &mut dice, 16);
                 }
             }
             desk.now += [10, 1_000, 8_000][dice.roll(3)];
@@ -294,7 +310,7 @@ fn undo_leaves_what_others_did() {
             if dice.roll(3) == 0 {
                 desk.act("agent", &mut dice, 3);
             } else {
-                desk.act("you", &mut dice, 14);
+                desk.act("you", &mut dice, 16);
             }
             if dice.roll(9) == 0 {
                 desk.store.undo("you", 1, dice.roll(2) == 0).unwrap();
@@ -711,23 +727,33 @@ fn a_question_can_end_without_an_answer() {
         .unwrap_err()
         .to_string();
     assert!(no.contains("herdbook answer"), "{no}");
-    assert!(set(&mut store, 3, &id, Status::Doing).is_err());
+    for status in [
+        Status::Doing,
+        Status::Waiting,
+        Status::Landed,
+        Status::Parked,
+    ] {
+        assert!(set(&mut store, 3, &id, status).is_err());
+    }
 
     set(&mut store, 10, &parent, Status::Done).unwrap();
+    let closed = Some("#1 “Which one?” was closed without an answer.");
+    assert_eq!(hears(&mut store, 7_000).as_deref(), closed);
+    // Dropping the question itself is heard just the same.
+    set(&mut store, 7_500, &id, Status::Todo).unwrap();
+    assert!(hears(&mut store, 14_500).unwrap().contains("is open again"));
+    set(&mut store, 15_000, &id, Status::Dropped).unwrap();
+    assert_eq!(hears(&mut store, 22_000).as_deref(), closed);
+    set(&mut store, 30_000, &id, Status::Todo).unwrap();
     assert_eq!(
-        hears(&mut store, 7_000).as_deref(),
-        Some("#1 “Which one?” was closed without an answer.")
-    );
-    set(&mut store, 10_000, &id, Status::Todo).unwrap();
-    assert_eq!(
-        hears(&mut store, 17_000).as_deref(),
+        hears(&mut store, 37_000).as_deref(),
         Some("#1 “Which one?” is open again. Wait for an answer.")
     );
     store
-        .change("you", 20_000, |book, _| ops::remove(book, &id))
+        .change("you", 40_000, |book, _| ops::remove(book, &id))
         .unwrap();
     assert_eq!(
-        hears(&mut store, 27_000).as_deref(),
+        hears(&mut store, 47_000).as_deref(),
         Some("#1 “Which one?” was deleted without an answer.")
     );
 }
@@ -971,4 +997,108 @@ fn a_list_from_the_second_version_still_opens() {
     let space = Slot::Space(store.spaces().unwrap()[0].id.clone());
     let id = ask(&mut store, &space, "auth/builder", 2, None);
     assert_eq!(num(&store, &id), 1);
+}
+
+#[test]
+fn a_task_can_wait_land_and_be_parked_or_dropped() {
+    let (mut store, space) = one();
+    let parent = add(&mut store, "you", 1, space, "All of it");
+    let under = Slot::Task(parent.clone());
+    let [made, not, open] =
+        ["Made", "Not made", "Open"].map(|title| add(&mut store, "you", 2, under.clone(), title));
+    let set = |store: &mut Store, now, id: &str, status| {
+        store
+            .change("you", now, |book, _| ops::set_status(book, id, status))
+            .unwrap()
+            .map(|(_, label)| label)
+            .unwrap()
+    };
+    let is = |store: &Store, id: &str| {
+        let book = store.book().unwrap();
+        let task = book.get(id).unwrap();
+        (task.status, task.finished)
+    };
+
+    assert_eq!(
+        set(&mut store, 3, &open, Status::Waiting),
+        "Waiting on you: “Open”"
+    );
+    assert!(store.book().unwrap().get(&open).unwrap().on_person());
+    assert_eq!(set(&mut store, 4, &open, Status::Landed), "Landed: “Open”");
+    assert_eq!(set(&mut store, 5, &open, Status::Parked), "Park “Open”");
+    assert_eq!(is(&store, &open), (Status::Parked, None));
+
+    // Finishing a parent leaves what was dropped as it was, and the other way round.
+    set(&mut store, 10, &made, Status::Done);
+    assert_eq!(
+        set(&mut store, 11, &not, Status::Dropped),
+        "Drop “Not made”"
+    );
+    set(&mut store, 20, &parent, Status::Done);
+    assert_eq!(is(&store, &made), (Status::Done, Some(10)));
+    assert_eq!(is(&store, &not), (Status::Dropped, Some(11)));
+    assert_eq!(is(&store, &open), (Status::Done, Some(20)));
+
+    // A finished task can't hold one that isn't, whatever that one's status is.
+    for (now, status) in [
+        (30, Status::Waiting),
+        (32, Status::Landed),
+        (34, Status::Parked),
+    ] {
+        set(&mut store, now, &open, status);
+        assert_eq!(is(&store, &parent), (Status::Todo, None), "{status:?}");
+        assert_eq!(
+            set(&mut store, now + 1, &parent, Status::Dropped),
+            "Drop “All of it”"
+        );
+        assert_eq!(is(&store, &open), (Status::Dropped, Some(now + 1)));
+        assert_eq!(is(&store, &made), (Status::Done, Some(10)));
+    }
+
+    // Changing one's mind about how it ended counts from then on.
+    set(&mut store, 40, &parent, Status::Done);
+    assert_eq!(is(&store, &parent), (Status::Done, Some(40)));
+    assert_eq!(is(&store, &open), (Status::Dropped, Some(35)));
+    assert_eq!(set(&mut store, 41, &not, Status::Todo), "Reopen “Not made”");
+    assert_eq!(is(&store, &parent), (Status::Todo, None));
+
+    // Moving one that waits under a finished task reopens that as well.
+    set(&mut store, 51, &open, Status::Waiting);
+    store
+        .change("you", 52, |book, _| {
+            ops::place(book, &open, Slot::Task(made.clone()), 0)
+        })
+        .unwrap();
+    assert_eq!(is(&store, &made), (Status::Todo, None));
+}
+
+#[test]
+fn a_question_takes_the_place_of_waiting() {
+    let (mut store, space) = one();
+    let id = add(&mut store, "you", 1, space.clone(), "Plug in the phone");
+    add(
+        &mut store,
+        "you",
+        1,
+        Slot::Task(id.clone()),
+        "Find the cable",
+    );
+    let spaces = store.spaces().unwrap();
+    store
+        .change("auth/builder", 2, |book, _| {
+            ops::set_status(book, &id, Status::Waiting)
+        })
+        .unwrap();
+    assert_eq!(ops::waiting(&store.book().unwrap(), &spaces, None), [&*id]);
+    store
+        .change("auth/builder", 3, |book, fresh| {
+            ops::ask(book, &spaces, fresh, &id, question("auth/builder", None))
+        })
+        .unwrap();
+    assert_eq!(ops::waiting(&store.book().unwrap(), &spaces, None), [&*id]);
+    // Answered, it is a task again, and nobody waits any more.
+    answer(&mut store, 4, &id, 0);
+    let book = store.book().unwrap();
+    assert_eq!(book.get(&id).unwrap().status, Status::Todo);
+    assert!(ops::waiting(&book, &spaces, None).is_empty());
 }

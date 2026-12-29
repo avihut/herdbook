@@ -44,7 +44,7 @@ Called by a mod inside Herdr, an action on a short list takes 20 ms, and the pan
 
 | Field | Values | In the list |
 | --- | --- | --- |
-| Status | to do, in progress, done | the checkbox: empty, half filled, ticked |
+| Status | to do, in progress, waiting on you, landed, parked, done, dropped | the checkbox: empty, half filled, a dot, a green tick, a pause sign, a tick, a cross |
 | Question | options, a recommendation, what its asker went on with, the answer | `?` or a dashed tick in the checkbox |
 | Assignee | you, or an agent: a role in a space | a round initial in the space's color |
 | Importance | high, normal, low | an arrow, nothing for normal |
@@ -53,7 +53,10 @@ Called by a mod inside Herdr, an action on a short list takes 20 ms, and the pan
 | Created, changed, finished, and by whom | set by Herdbook | in the pane |
 
 - A title is all a task needs.
-- Finishing a task finishes everything under it. Reopening one reopens its parents. Finishing the last subtask does not finish the parent.
+- **Waiting on you** is a task that can't go on until you say or do something, such as plugging in a phone. Whoever is held up sets it. That a task is assigned to you doesn't mean that somebody waits. A question that nobody has answered counts as waiting by itself.
+- **Landed** is merged and not out yet, **parked** is kept but not now, and **dropped** is decided against. Only done and dropped are finished.
+- Finishing a task finishes everything under it. Dropping it drops what is still open there. Reopening one reopens its parents. Finishing the last subtask does not finish the parent.
+- A question gets no status by hand, because its answer decides that. It can be dropped, and whoever asked hears that it was closed without an answer.
 - "Changed" means the title, text, status, assignee, importance or parent. Reordering doesn't count.
 - A task has a short id without digits or vowels. It is never used twice.
 
@@ -131,7 +134,7 @@ A task's text opens in a pane beside the agent, not in a dialog. The list stays 
   - Project and space open their list with the task selected, and a task above it opens itself. If there are several, or no room, `…` stands for the ones left out.
   - Agents of the same space go by their own name there, since the space has been named: "Asked by builder", not "Asked by auth/builder".
 - The pane is called "Task", "Plan" or "Decision #12", after what is in it. A name you give it stays.
-- What can be done with it is at the bottom: "Mark as done" for a task, "Send answer" for a question.
+- What can be done with it is at the bottom: its status, with a menu of all of them, and "Mark as done" for a task, "Send answer" for a question.
 
 A question is a task, so it can be moved, nested and assigned like any other.
 
@@ -143,14 +146,14 @@ A question is a task, so it can be moved, nested and assigned like any other.
 
 ### Waiting on you
 
-What waits for an answer is in a group at the top of each tab, and not where it is kept: an agent is standing still because of it.
+Questions without an answer, and tasks with that status, are in a group at the top of each tab and not where they are kept: an agent is standing still because of them.
 
-- The important ones come first, then those that have waited longest. An agent says how important it is when it asks (`--importance high`), and `p` changes it. `n` and `herdbook waiting` have the same order.
-- The line under a question says which space and task it belongs to. What is under it comes along. Once it is answered, it is back in its place.
-- What was assumed stays in its place, since nobody waits for it. So do the questions of a closed space.
-- The group sorts itself, so nothing can be moved into it or within it. A question can still be dragged [into a chat](#into-a-chat).
-- It folds like a space. In a tab with a single space, the other tasks get a heading, "Tasks". Without open questions there is neither.
-- The View menu can switch the group off. Then questions stay where they are kept and can be moved like any task, and `n` still goes through them.
+- The important ones come first, questions before tasks, and then those that have waited longest. An agent says how important it is when it asks (`--importance high`), and `p` changes it. `n` and `herdbook waiting` have the same order.
+- The line under a title says which space and task it belongs to. What is under it comes along. Once it is answered, or has another status, it is back in its place.
+- What was assumed stays in its place, since nobody waits for it. So does all that is in a closed space.
+- The group sorts itself, so nothing can be moved into it or within it. A row can still be dragged [into a chat](#into-a-chat).
+- It folds like a space. In a tab with a single space, the other tasks get a heading, "Tasks". When nothing waits, there is neither.
+- The View menu can switch the group off. Then everything stays where it is kept and can be moved, and `n` still goes through what waits.
 - An option can have a [picture](#pictures). `c` shows them large, side by side or one at a time, and `1` `2` `3` choose there too.
 
 ### How an agent hears of it
@@ -229,18 +232,18 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 
 ## Keyboard
 
-Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits. `?` lists them all. What the keyboard does takes effect at once, without animation.
+Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits, `s` says that it is in progress, `⇧S` has every status. `?` lists them all. What the keyboard does takes effect at once, without animation.
 
 ## The outline, or by status
 
 Two views of the same list. The View menu, which opens below its button in the header (`⇧V`), switches between them, and so does `v`. The panel remembers which one it was, how it was sorted, and the other settings in that menu. The menu shows all of them in either view, and choosing how to sort goes to the list by status.
 
 - **The outline** is arranged by hand, and what a panel starts with.
-- **By status** is one flat list in groups: waiting on you, assumed, in progress, to do, done. Only those in use are there, and "To do" always is in a tab with a space of its own, since new tasks go there.
-- It lists what can be acted on. A task with others under it comes when those are finished, and of nested tasks in progress only the deepest is there. What was finished along with its parent isn't listed either. Questions always are, those of a closed space last. A filter looks at everything.
+- **By status** is one flat list in groups: waiting on you, assumed, in progress, to do, landed, parked, done. What was dropped is with what is done. Only those in use are there, and "To do" always is in a tab with a space of its own, since new tasks go there.
+- It lists what can be acted on. A task with others under it comes when those are finished, and of nested tasks in progress only the deepest is there. What was finished along with its parent isn't listed either, nor is what is to do under something parked. What waits on you always is, that of a closed space last. A filter looks at everything.
 - The line under a title says where the task belongs, and the time at its end when it was last changed, created or finished. In a narrow panel the time is there only if it is what the list is sorted by.
 - **Sorted by importance,** then by what changed last; or by last changed, or by created. Importance carries down: what is under something important comes right after what is important itself, with a paler arrow.
-- What is done is sorted by when it was finished, the latest five first, and more when asked. Finishing a task selects the next one, so a list can be gone through with `space`.
+- What is done is sorted by when it was finished, the latest five first, and more when asked. Finishing a task selects the next one, so a list can be gone through with `space`. Parking or dropping one does the same.
 - A list that sorts itself can't be arranged by hand, so moving and nesting are off there, and it says so. Dragging a task to another group changes its status. A question leaves its group when it is answered.
 - What an agent points at, and a row of the plan that became a task, have to be shown. If such a task isn't listed by status, the panel goes to the outline for it.
 

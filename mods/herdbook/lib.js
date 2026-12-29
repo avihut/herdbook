@@ -81,14 +81,15 @@ export function find(spaces, id) {
   return null;
 }
 
-const done = (task) => task.status === "done";
+// Nothing is left to do, whether it was done or dropped.
+export const isDone = (task) => task.status === "done" || task.status === "dropped";
 
 export function progress(task) {
   let all = 0;
   let finished = 0;
   each(task.kids, (t) => {
     all++;
-    if (done(t)) finished++;
+    if (isDone(t)) finished++;
   });
   return { all, finished };
 }
@@ -96,20 +97,22 @@ export function progress(task) {
 // ---- decisions
 
 // A question nobody has answered, and that isn't closed either.
-export const isAsked = (task) => Boolean(task?.ask) && !task.answer && !done(task);
+export const isAsked = (task) => Boolean(task?.ask) && !task.answer && !isDone(task);
 // The option its asker went on with, while you can still change it.
 export const assumed = (task) => (isAsked(task) && task.assumed !== null ? task.ask.options[task.assumed] : null);
 
-// Waits on you: its asker can't go on without an answer.
-export const waits = (task) => isAsked(task) && !assumed(task);
+// Waits on you: its asker can't go on without an answer, or it is a task that
+// can't go on until you did something.
+export const waits = (task) => (isAsked(task) ? !assumed(task) : task.status === "waiting");
 
 const RANK = { high: 0, normal: 1, low: 2 };
-const sooner = (a, b) => RANK[a.importance] - RANK[b.importance] || a.created - b.created;
+const sooner = (a, b) => RANK[a.importance] - RANK[b.importance] || Boolean(b.ask) - Boolean(a.ask) || a.created - b.created;
 // What a list by status can be sorted by, and what that means for questions.
 export const SORTS = { importance: "importance", changed: "last changed", created: "created" };
 const LATEST = { changed: (a, b) => b.changed - a.changed, created: (a, b) => b.created - a.created };
 
-// What waits on you in these spaces: the important ones first, then the oldest.
+// What waits on you in these spaces: the important ones first, questions before
+// tasks, and then the oldest.
 // `herdbook waiting` has the same order, see ops.rs.
 export function asksIn(spaces, sort = "importance") {
   const out = [];
@@ -166,7 +169,7 @@ export function whereabouts(task, running) {
   const { by, from } = task.ask;
   const who = short(by);
   if (by === "you") return "";
-  if (!from) return done(task) && !task.answer ? "" : `${who} will look for the answer itself`;
+  if (!from) return isDone(task) && !task.answer ? "" : `${who} will look for the answer itself`;
   if (isAsked(task)) {
     if (task.told === "soon" || task.told === "later") return `${who} will hear that it is open again`;
     return running ? `Goes back to ${who}` : `${who} isn't running any more`;
@@ -180,7 +183,7 @@ export function whereabouts(task, running) {
 // How many tasks are left to do.
 export function left(spaces) {
   let n = 0;
-  for (const s of spaces) each(s.tasks, (t) => { if (!done(t)) n++; });
+  for (const s of spaces) each(s.tasks, (t) => { if (!isDone(t)) n++; });
   return n;
 }
 
@@ -202,9 +205,9 @@ export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = fa
   const up = new Set(asks.map((a) => a.task));
   const hit = (t) => matches(t, words);
   // While filtering, a task stays if it matches or leads to one that does.
-  const keep = (t) => (words.length ? hit(t) || inside(t.kids).length > 0 : !(hideDone && done(t)));
+  const keep = (t) => (words.length ? hit(t) || inside(t.kids).length > 0 : !(hideDone && isDone(t)));
   const inside = (tasks) => tasks.filter((t) => !up.has(t) && keep(t));
-  const count = (tasks) => tasks.reduce((n, t) => (up.has(t) ? n : n + (done(t) ? 0 : 1) + count(t.kids)), 0);
+  const count = (tasks) => tasks.reduce((n, t) => (up.has(t) ? n : n + (isDone(t) ? 0 : 1) + count(t.kids)), 0);
   const put = (tasks, depth, more) => tasks.forEach((task) => {
     const kids = inside(task.kids);
     const open = kids.length > 0 && (words.length > 0 || !folded.has(task.id));
@@ -262,39 +265,56 @@ export const TODO = "by:todo";
 export const DONE = "by:done";
 const DOING = "by:doing";
 const WENT = "by:went";
-const GROUPS = [[ASKS, WAITING], [WENT, "Assumed"], [DOING, "In progress"], [TODO, "To do"], [DONE, "Done"]];
-export const groupOf = (task) => (done(task) ? DONE : waits(task) ? ASKS : isAsked(task) ? WENT : task.status === "doing" ? DOING : TODO);
-// The command that takes a task into a group. Where a question goes is up to its answer.
-export const INTO = { [DOING]: "start", [TODO]: "reopen", [DONE]: "done" };
+const LANDED = "by:landed";
+const PARKED = "by:parked";
+const GROUPS = [[ASKS, WAITING], [WENT, "Assumed"], [DOING, "In progress"], [TODO, "To do"], [LANDED, "Landed"], [PARKED, "Parked"], [DONE, "Done"]];
+// What a task can be set to, in the order of the menu: its name, what that
+// means, and the group it is in.
+export const STATUSES = {
+  doing: ["In progress", "", DOING],
+  todo: ["To do", "", TODO],
+  done: ["Done", "", DONE],
+  waiting: [WAITING, "until you act", ASKS],
+  landed: ["Landed", "merged, not out yet", LANDED],
+  parked: ["Parked", "kept, not now", PARKED],
+  dropped: ["Dropped", "decided against", DONE],
+};
+export const groupOf = (task) => (waits(task) ? ASKS : isAsked(task) ? WENT : STATUSES[task.status][2]);
+// The status a task gets in a group. Where a question goes is up to its answer.
+export const INTO = { [ASKS]: "waiting", [DOING]: "doing", [TODO]: "todo", [LANDED]: "landed", [PARKED]: "parked", [DONE]: "done" };
+// Groups for what you are through with, for now or for good.
+export const ASIDE = new Set([LANDED, PARKED, DONE]);
 const FEW = 5; // finished ones, until all are asked for
 
 // One flat list of what can be acted on: something to do comes when all under it
 // is finished, and of nested tasks in progress only the deepest one does. What
-// was finished along with its parent isn't listed either. A filter looks at all.
+// was finished along with its parent isn't listed either, nor is what is to do
+// under something parked. A filter looks at all.
 // Importance carries down, a little weaker: `got` is what a task has from above.
 // `space`: where new ones go, if they can.
 export function statusRows(shown, { sort = "importance", heads = false, folded = new Set(), hideDone = false, allDone = false, query = "", closed = new Set(), space = null } = {}) {
   const words = wordsOf(query);
   const finding = words.length > 0;
   const pools = new Map(GROUPS.map(([id]) => [id, []]));
-  const busy = (t) => t.kids.some((k) => !done(k) && (k.status === "doing" || waits(k) || busy(k)));
-  const listed = { [DOING]: (t) => !busy(t), [TODO]: (t) => t.kids.every(done), [DONE]: (_t, parent) => !parent || !done(parent) };
+  const busy = (t) => t.kids.some((k) => !isDone(k) && (k.status === "doing" || waits(k) || busy(k)));
+  const listed = { [DOING]: (t) => !busy(t), [TODO]: (t) => t.kids.every(isDone), [DONE]: (_t, parent) => !parent || !isDone(parent) };
   for (const s of shown) {
     const gone = closed.has(s.id);
-    const walk = (tasks, parent, above) => tasks.forEach((task) => {
+    const walk = (tasks, parent, above, later) => tasks.forEach((task) => {
       const group = groupOf(task);
+      const asks = group === ASKS || group === WENT;
       const own = task.importance;
       const has = own === "normal" ? above : own;
-      if (finding ? matches(task, words) : listed[group]?.(task, parent) ?? true) {
-        const when = group === DONE ? task.finished ?? task.changed : sort === "created" || (isAsked(task) && sort === "importance") ? task.created : task.changed;
+      if (finding ? matches(task, words) : !(later && group === TODO) && (listed[group]?.(task, parent) ?? true)) {
+        const when = group === DONE ? task.finished ?? task.changed : sort === "created" || (asks && sort === "importance") ? task.created : task.changed;
         pools.get(group).push({
           kind: "task", id: task.id, task, space: s.id, gone, group, depth: 0, kids: 0, open: false, hit: finding, when, where: placeOf(heads && s, parent),
-          got: has !== own && !isAsked(task) && group !== DONE ? has : null, rank: own === "high" ? 0 : has === "high" ? 1 : has === "low" ? 3 : 2,
+          got: has !== own && !asks && group !== DONE ? has : null, rank: own === "high" ? 0 : has === "high" ? 1 : has === "low" ? 3 : 2,
         });
       }
-      walk(task.kids, task, has);
+      walk(task.kids, task, has, later || group === PARKED);
     });
-    walk(s.tasks, null, "normal");
+    walk(s.tasks, null, "normal", false);
   }
   const latest = LATEST[sort];
   const by = {
@@ -647,7 +667,7 @@ export function age(at, now) {
 }
 
 // "Finish “X”" happened: "Finished “X”".
-const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept" };
+const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Park: "Parked", Drop: "Dropped", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept" };
 export const past = (label) => label.replace(/^Change the/, "Changed the").replace(/^\w+/, (w) => PAST[w] ?? w);
 
 // "auth/builder" is the builder in the space auth.

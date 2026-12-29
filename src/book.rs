@@ -13,13 +13,31 @@ pub enum Slot {
     Task(Id),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
+    /// To do
     #[default]
     Todo,
+    /// In progress
     Doing,
+    /// It can't go on until the person does or says something
+    Waiting,
+    /// Merged, and not out yet
+    Landed,
+    /// Kept, but not now
+    Parked,
+    /// Done, and everything under it
     Done,
+    /// Decided against, with everything under it that is still open
+    Dropped,
+}
+
+impl Status {
+    /// Nothing is left to do, whether it was done or not.
+    pub fn finished(self) -> bool {
+        matches!(self, Self::Done | Self::Dropped)
+    }
 }
 
 #[derive(
@@ -122,7 +140,15 @@ pub struct Task {
 impl Task {
     /// A question that nobody has answered, and that isn't closed either.
     pub fn open_question(&self) -> bool {
-        self.ask.is_some() && self.answer.is_none() && self.status != Status::Done
+        self.ask.is_some() && self.answer.is_none() && !self.status.finished()
+    }
+
+    /// Somebody can't go on until the person answers, or does something.
+    pub fn on_person(&self) -> bool {
+        match self.open_question() {
+            true => self.assumed.is_none(),
+            false => self.status == Status::Waiting,
+        }
     }
 
     pub fn option(&self, i: Option<usize>) -> Option<&Choice> {

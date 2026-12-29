@@ -760,7 +760,7 @@ test("a row becomes a task, and they know each other", async () => {
     assert.equal(panel.at().task.title, "Rotate tokens");
     assert.match(words(), /S1.2 {2}Keep the old one for a moment/, "its line is the plan's");
     await press("s", "o");
-    assert.match(words(), /^tide \/ auth Rotate tokens Added .* docs\/plan.md, S1.2 open Show in plan .*In progress Edit text e Mark as done space/);
+    assert.match(words(), /^tide \/ auth Rotate tokens Added .* docs\/plan.md, S1.2 open Show in plan .*In progress Edit text Mark as done/);
     assert.doesNotMatch(words(), /No text yet/);
     await click("to-plan");
     assert.equal(panel.place.scope, "plan");
@@ -1298,17 +1298,17 @@ test("finishing what is open, and its place among the tasks", async () => {
   await reread();
   panel.select(id);
   await press("o");
-  assert.match(words(), /^tide \/ auth \/ … After the laptop was asleep Added .*To do Edit text e Start s Mark as done space/);
+  assert.match(words(), /^tide \/ auth \/ … After the laptop was asleep Added .*To do Edit text Mark as done/);
   assert.equal(drawn("between").$tooltip, "Uploads / When they fail / Retry them", "there is no room for them");
   panel.sized({ width: 600 });
   assert.match(words(), /^tide \/ auth \/ … \/ Retry them After/);
   assert.equal(drawn("between").$tooltip, "Uploads / When they fail");
-  await click("start");
+  await click("start"); // nor was there for this
   assert.match(words(), /In progress Edit text e Mark as done/);
   panel.hideDone = true; // the row goes from the list, and the task stays open
   await click("done");
   assert.equal(task(id).status, "done");
-  assert.match(words(), /Finished just now Edit text e Reopen space/);
+  assert.match(words(), /· finished just now .*Done Edit text e Reopen space/);
   await press("space");
   assert.equal(task(id).status, "todo");
   await click("in-task");
@@ -1709,7 +1709,7 @@ test("the view button opens its menu and closes it", async () => {
   };
   for (const order of [["out", "down"], ["down", "out"]]) {
     await push("view", at(300, 20), order);
-    assert.equal(panel.menu?.view, true);
+    assert.equal(panel.menu?.by, "view");
     assert.equal(drawn("sheet"), null, "not at the bottom");
     assert.equal(panel.list.is_focused(), true, "its keys work");
     panel.over = id("A");
@@ -1721,7 +1721,7 @@ test("the view button opens its menu and closes it", async () => {
   drawn("menu").on.on_mouse_down_out(at(40, 400), now());
   assert.equal(panel.menu, null, "and so does a press anywhere else");
   await push("view", at(301, 22));
-  assert.equal(panel.menu?.view, true, "after which it opens again");
+  assert.equal(panel.menu?.by, "view", "after which it opens again");
   await press("escape");
   assert.equal(panel.menu, null);
   await press("shift-v");
@@ -1731,7 +1731,7 @@ test("the view button opens its menu and closes it", async () => {
   panel.actions(id("A"));
   assert.ok(drawn("sheet"), "a task's menu is where it was");
   await click("view");
-  assert.equal(panel.menu.view, true, "it takes the place of another menu");
+  assert.equal(panel.menu.by, "view", "it takes the place of another menu");
 });
 
 test("what is important comes first, or what is new", async () => {
@@ -1783,7 +1783,7 @@ test("what waits on you is at the top, or where it belongs", async () => {
   await choose("Outline: waiting on you at the top");
   assert.equal(listed(), "Sign-in Kid How long? Last kid", "no group, and no other heading");
   assert.equal(panel.place.task, q);
-  assert.match(words(), /n goes through them/);
+  assert.match(words(), /n goes through it/);
   panel.select(id("Kid"));
   await press("n");
   assert.equal(panel.place.task, q);
@@ -1798,7 +1798,7 @@ test("what waits on you is at the top, or where it belongs", async () => {
   assert.match(listed(), /^Waiting on you 1: How long\? Kid Tasks/);
   await press("v", "shift-v");
   await choose("Outline: waiting on you at the top");
-  assert.match(words(), /In the outline \(v\), questions are now listed where they belong/);
+  assert.match(words(), /In the outline \(v\), what waits on you is now listed where it belongs/);
   assert.match(listed(), /^Waiting on you 1:/, "by status they have a group of their own");
 });
 
@@ -1895,7 +1895,6 @@ test("dragging to another group changes the status", async () => {
   assert.equal(status(a), "todo");
   const changes = JSON.parse(cli("history")).length;
   await drag(a, "head-by:todo");
-  await drag(a, "head-asks");
   await drag(q, "head-by:todo");
   assert.match(words(), /when you answer it/);
   assert.equal(JSON.parse(cli("history")).length, changes, "nothing else is changed");
@@ -1905,6 +1904,128 @@ test("dragging to another group changes the status", async () => {
   assert.equal(status(a), "done");
   await drag(a, "head-by:todo");
   assert.equal(status(a), "todo", "and back");
+  await drag(a, "head-asks");
+  assert.equal(status(a), "waiting");
+  assert.equal(listed(), "Waiting on you 2: How long? A To do 0: + Done 1: B");
+  await drag(a, "head-by:todo");
+  assert.equal(status(a), "todo", "unlike a question, it leaves by hand");
+});
+
+test("every status, from its menu", async () => {
+  const [a, b, c, q] = [added("A"), added("B"), added("C"), ask("How long?", ...LASTING)];
+  await reread();
+  const status = (id) => task(id).status;
+  panel.select(a);
+  await press("shift-s");
+  assert.deepEqual(ticked(), ["To do"]);
+  assert.match(words(), /Status In progress 1 To do 2 Done 3 Waiting on you until you act 4 Landed merged, not out yet 5 Parked kept, not now 6 Dropped decided against 7/);
+  assert.ok(drawn("sheet"), "in the list it is at the bottom, as other menus are");
+  await press("4");
+  assert.equal(panel.menu, null);
+  assert.equal(status(a), "waiting");
+  assert.equal(listed(), "Waiting on you 2: How long? A Tasks 2: B C", "it is with the questions");
+  assert.equal(panel.place.task, a);
+  panel.select(b);
+  await press("n", "n");
+  assert.equal(panel.place.open, a, "and among what waits");
+  await press("escape", "escape");
+  // The one it has already changes nothing.
+  const changes = JSON.parse(cli("history")).length;
+  panel.select(a);
+  await press("shift-s", "enter");
+  assert.equal(JSON.parse(cli("history")).length, changes);
+  await press("s");
+  assert.equal(status(a), "doing", "s starts it");
+
+  // By status, one after another can be put aside.
+  await press("v");
+  panel.select(b);
+  await press("shift-s", "6");
+  assert.equal(panel.place.task, c, "the next one is selected");
+  await press("shift-s", "7");
+  assert.equal(listed(), "Waiting on you 1: How long? In progress 1: A To do 0: + Parked 1: B Done 1: C");
+  assert.deepEqual([status(b), status(c)], ["parked", "dropped"]);
+  assert.ok(task(c).finished);
+  assert.equal(drawn(`tick-${b}`).$tooltip, "Parked: kept, not now");
+  await press("cmd-z", "cmd-z");
+  assert.deepEqual([status(b), status(c)], ["todo", "todo"]);
+  // A folded group opens for it.
+  panel.select(b);
+  await press("shift-s", "6");
+  panel.fold("by:parked", true);
+  panel.select(c);
+  await press("shift-s", "6");
+  assert.match(listed(), /Parked 2: (B C|C B)/);
+  panel.select(c);
+  await press("space", "space");
+  assert.equal(status(c), "todo", "finished, and reopened");
+
+  // A question can only be dropped, and that is no answer.
+  panel.select(q);
+  await press("shift-s");
+  assert.deepEqual(panel.menu.items.map((item) => [item.label, item.about]), [["Dropped", "without an answer"]]);
+  await press("1");
+  assert.deepEqual([status(q), task(q).answer], ["dropped", null]);
+  await press("v");
+  panel.select(q);
+  await press("o");
+  assert.match(words(), /Dropped just now .*Closed without an answer/);
+  await click("take-back");
+  assert.equal(status(q), "todo");
+});
+
+test("the status of an open task has its menu right there", async () => {
+  const list = panel;
+  const [a, b] = [added("A"), added("B")];
+  await reread();
+  list.select(a);
+  await press("o");
+  const e = { position: { x: 40, y: 500 }, click_count: 1, modifiers: {} };
+  const push = async () => {
+    const [button, menu] = [drawn("status"), drawn("menu")];
+    menu?.on.on_mouse_down_out?.(e, now());
+    button.on["on_mouse_down:left"](e, now());
+    await click("status", e);
+  };
+  await push();
+  assert.equal(panel.menu.by, "status");
+  assert.equal(drawn("sheet"), null, "not at the bottom of the panel");
+  await push();
+  assert.equal(panel.menu, null, "the same button closes it");
+  await push();
+  await press("5");
+  assert.equal(task(a).status, "landed");
+  assert.match(words(), /Landed Edit text Mark as done/);
+
+  // It stays when something else changes. Once its task is gone it closes, so
+  // the keys work again.
+  await press("shift-s");
+  cli("start", b);
+  await reread();
+  assert.equal(panel.menu?.by, "status");
+  cli("remove", a);
+  await reread();
+  assert.deepEqual([panel.menu, panel.place.open], [null, null]);
+  cli("undo");
+  await reread();
+
+  // The same in the pane beside an agent.
+  host.panes = [...PANES, BESIDE];
+  const pane = new Reader();
+  const show = async (id) => { panel = list; panel.place.open = null; list.select(id); await settle(); panel = pane; await settle(); };
+  panel = pane;
+  pane.init(null, now());
+  await show(a);
+  pane.sized({ width: 440, height: 600 });
+  pane.list.focus();
+  await press("shift-s");
+  assert.equal(pane.menu.by, "status");
+  assert.ok(drawn("menu"));
+  await show(b);
+  assert.equal(pane.menu, null, "it was about the other one");
+  await press("shift-s", "down", "down", "enter");
+  assert.equal(task(b).status, "done");
+  panel = list;
 });
 
 test("a task that isn't listed by status is shown in the outline", async () => {

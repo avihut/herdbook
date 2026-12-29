@@ -916,7 +916,7 @@ fn what_waits_for_an_answer() {
     ok(&dir, &["spaces", "--add", "other"]);
     let at = |space: &str, args: &[&str]| ok(&dir, &[&["--space", space], args].concat());
     let none = at("auth", &["waiting"]);
-    assert_eq!(none, "Nothing is waiting for an answer\n");
+    assert_eq!(none, "Nothing is waiting on the person\n");
     at("auth", &["ask", "First?"]);
     at("auth", &["ask", "Went on", "-o", "A", "--assume", "1"]);
     at("api", &["ask", "Below?"]);
@@ -956,6 +956,39 @@ fn what_waits_for_an_answer() {
         "- [?] #2 Soon?  !low",
     ];
     assert_eq!(order, want);
+
+    // A task can wait on the person as well.
+    at("other", &["status", top, "waiting"]);
+    let order = titles(&at("other", &["waiting"]));
+    assert_eq!(order[1..3], ["- [?] #3 Now?  !high", "- [!] A task  !high"]);
+    let json: Value = serde_json::from_str(&at("other", &["--json", "waiting"])).unwrap();
+    assert_eq!(json["waiting"][1]["num"], Value::Null);
+}
+
+#[test]
+fn every_status_has_a_mark() {
+    let dir = desk();
+    let id = ok(&dir, &["--space", "auth", "add", "Rotate tokens"]);
+    let id = id.trim().rsplit('^').next().unwrap();
+    for (status, mark) in [
+        ("doing", '/'),
+        ("waiting", '!'),
+        ("landed", '>'),
+        ("parked", '|'),
+        ("done", 'x'),
+        ("dropped", '-'),
+        ("todo", ' '),
+    ] {
+        ok(&dir, &["status", id, status]);
+        let said = ok(&dir, &["--space", "auth", "list"]);
+        assert!(
+            said.contains(&format!("- [{mark}] Rotate tokens")),
+            "{said}"
+        );
+        let json: Value = serde_json::from_str(&ok(&dir, &["--json", "show", id])).unwrap();
+        assert_eq!(json["status"], status);
+    }
+    assert!(fails(&dir, &["status", id, "later"]).contains("possible values: todo, doing"));
 }
 
 #[cfg(unix)]

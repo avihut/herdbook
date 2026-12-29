@@ -18,8 +18,10 @@ In a Herdr terminal the command knows your space and your name. `herdbook --help
 | a question that only the person can answer | `herdbook ask`, not a task with a question in its title |
 | the same, but you can go on without the answer | `herdbook ask` with `--assume 2`, not "(assumed)" in a title |
 | something the person has to do with their own hands | `herdbook add`, then `herdbook assign k3f you` |
+| the same, and work stands still until they did it | then also `herdbook status k3f waiting` |
 | work that somebody will do | `herdbook add` |
 | work that you begin, or have finished | `herdbook start k3f`, `herdbook done k3f` |
+| work that is merged but not out yet, kept but not now, or decided against | `herdbook status k3f landed`, `parked` or `dropped` |
 | something urgent, or something that can wait | `--importance high` or `--importance low` |
 | a part of a task | `herdbook add` with `--under k3f` |
 | findings, background, an overview | the text of a task, not a task of its own: `herdbook add "Rotate tokens" --text "Why it matters"`, or `herdbook body k3f < notes.md` |
@@ -28,7 +30,7 @@ In a Herdr terminal the command knows your space and your name. `herdbook --help
 
 A task is something that can be finished. **Never add a task to sort others under it,** such as "Waiting on you", "Decide first", "Can wait", "Decided" or "Phase 2".
 
-- The list does that by itself. Open questions are in a group at the top, "Waiting on you", the important ones first. What is in progress and what is finished looks different, and finished tasks can be hidden.
+- The list does that by itself. Open questions and tasks with the status `waiting` are in a group at the top, "Waiting on you", the important ones first. Every other status looks different and has a group of its own, and finished tasks can be hidden.
 - Under a task means "a part of it". Finishing a task finishes everything under it, and closes the questions there without an answer. So a heading either stays open forever, or takes the others with it.
 - To be sure, ask: once all of these are finished, is that one thing done that has a name? "Move sign-in to tokens" is. "Waiting on you" isn't. Then leave it out, and put its tasks at the top of the space.
 
@@ -73,6 +75,7 @@ herdbook answer k3f -o 2 "But show it in the settings"
 - `herdbook start k3f` when you begin and `herdbook done k3f` when it is finished and checked, not before. What is left to do then is a task of its own.
 - A title says what will be true, in a few words: "Keep the old token valid for 30 seconds". No status, date, name or number in it. The list has those.
 - Don't reword, move, tick off or delete what the person or another agent added, unless they ask. Don't add your private to-dos.
+- `waiting` is for what holds somebody up right now. If it can wait, only assign it: a group at the top that is full of those hides the ones that count. You don't hear when the person has done it. If you have to, ask a question instead. Then set it to `doing` or `done`.
 - `herdbook undo` takes back your own latest change, and never somebody else's.
 - If the project has a plan in git, `herdbook plan` shows it, and `herdbook add --plan S1.2` makes a task of a row.
 

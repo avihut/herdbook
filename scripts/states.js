@@ -101,6 +101,20 @@ const byStatus = (view, more = {}) => {
   view.place.task = long.id;
   Object.assign(view.place, more);
 };
+// One of each status a task can have.
+const phone = task("Plug in the phone, and tell it to trust this Mac", [], { status: "waiting", assignee: "you", created_by: "auth/builder" });
+const parked = task("Sign in with a passkey", [task("Try it on the phone")], { status: "parked", changed: now - 3 * 1440 * MIN });
+const each = [
+  phone, parked,
+  task("Send refused rotations to the log viewer", [], { status: "landed", assignee: "auth/builder", changed: now - 300 * MIN }),
+  task("Keep a copy of the cookies", [], { status: "dropped", finished: now - 20 * MIN, finished_by: "you" }),
+  task("Name the service", [], { status: "done", finished: now - 50 * MIN, finished_by: "auth/builder" }),
+];
+const everyStatus = (view, more = {}) => {
+  withNested(view);
+  view.spaces = view.spaces.map((s) => (s.id === "auth" ? { ...s, tasks: [...s.tasks.filter((t) => ![went, answered, drawnOptions, reading].includes(t)), ...each] } : s));
+  Object.assign(view.place, { task: phone.id }, more);
+};
 const changed = (view, old, more) => { view.spaces = view.spaces.map((s) => ({ ...s, tasks: s.tasks.map((t) => (t === old ? { ...t, ...more } : t)) })); };
 
 const dragging = (view, to) => {
@@ -172,6 +186,14 @@ export const states = {
   "by status, dragging": (v) => { byStatus(v); v.drag = { id: decision.id, on: true, moving: new Set([decision.id]), at: { x: 80, y: 120, width: 360, height: 500 }, over: null, to: { mode: "group", group: "by:doing" } }; },
   "by status, nothing yet": (v) => { v.byStatus = true; v.place.space = "docs"; },
   "by status, filtering": (v) => { byStatus(v); v.finding = true; v.query.set_value("token"); },
+  "every status": (v) => everyStatus(v),
+  "every status, by status": (v) => { everyStatus(v); v.byStatus = true; },
+  "every status, what is put aside": (v) => { everyStatus(v, { task: parked.id }); v.byStatus = true; v.folded = new Set(["asks", "by:doing", "by:todo"]); },
+  "every status, in a narrow panel": (v) => { everyStatus(v, { scope: "all" }); v.byStatus = true; v.width = 280; },
+  "the status menu": (v) => { everyStatus(v); v.statusMenu(phone.id); },
+  "the status menu of a question": (v) => { everyStatus(v, { task: question.id }); v.statusMenu(question.id); },
+  "the status menu on a page": (v) => { everyStatus(v, { open: phone.id }); v.statusMenu(phone.id); },
+  "a page in a narrow panel": (v) => { everyStatus(v, { open: phone.id }); v.width = 280; },
   "the view menu": (v) => { withNested(v); v.viewMenu(); },
   "the view menu, by status": (v) => { byStatus(v); v.viewMenu(); },
   "the plan's view menu": (v) => { atPlan(v); v.viewMenu(); },
@@ -209,6 +231,9 @@ export const pane = {
   },
   "pane: writing a text": (v) => { linked(v); v.wanted = reading.id; v.edit = { id: reading.id, on: "text", text: reading.body, whole: true }; v.notes.set_value(reading.body); },
   "pane: finishing, slowly": reads(long.id, (v) => { v.slow = true; v.acting.add(long.id); }),
+  "pane: a task that waits": (v) => { everyStatus(v); v.wanted = phone.id; },
+  "pane: the status menu": (v) => { everyStatus(v); v.wanted = v.place.open = parked.id; v.statusMenu(parked.id); },
+  "pane: a dropped task": (v) => { everyStatus(v); v.wanted = each[3].id; },
   "pane: a task": reads(decision.id),
   "pane: a task without a text": reads(long.id),
   "pane: a row of the plan": (v) => { atPlan(v); v.wanted = planId("tide", "S1.2"); },

@@ -139,7 +139,7 @@ enum Cmd {
         #[arg(long, short = 'o', value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
         option: Option<u16>,
     },
-    /// Show the questions that wait for an answer, in this space's project
+    /// Show what waits on the person: questions and tasks, in this space's project
     Waiting {
         /// In every project
         #[arg(long)]
@@ -170,6 +170,8 @@ enum Cmd {
     Done { id: Id },
     /// Mark a task as to do again
     Reopen { id: Id },
+    /// Set any status, such as waiting on the person, parked or dropped
+    Status { id: Id, status: Status },
     /// Change a task's title, its text, or both
     Edit {
         id: Id,
@@ -283,6 +285,7 @@ impl Cmd {
             | Self::Start { id }
             | Self::Done { id }
             | Self::Reopen { id }
+            | Self::Status { id, .. }
             | Self::Remove { id }
             | Self::Body { id }
             | Self::Edit { id, .. }
@@ -657,7 +660,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             if cli.json {
                 writeln!(out, "{}", json!({ "waiting": found }))?;
             } else if out.is_empty() {
-                writeln!(out, "Nothing is waiting for an answer")?;
+                writeln!(out, "Nothing is waiting on the person")?;
             }
             return Ok(out);
         }
@@ -878,6 +881,9 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         }
         Cmd::Reopen { id } => {
             store.change(&at.by(), now, |b, _| ops::set_status(b, &id, Status::Todo))?
+        }
+        Cmd::Status { id, status } => {
+            store.change(&at.by(), now, |b, _| ops::set_status(b, &id, status))?
         }
         Cmd::Edit { id, title, text } => {
             let text = text.map(|text| keep(&text, Path::new(""), shelf));
@@ -1276,7 +1282,11 @@ fn line(book: &Book, id: &str) -> String {
         _ if task.open_question() => '?',
         Status::Todo => ' ',
         Status::Doing => '/',
+        Status::Waiting => '!',
+        Status::Landed => '>',
+        Status::Parked => '|',
         Status::Done => 'x',
+        Status::Dropped => '-',
     };
     let num = (task.ask.as_ref()).map_or(String::new(), |a| format!("#{} ", a.num));
     let answer = (task.answer.as_ref()).map_or(String::new(), |a| {

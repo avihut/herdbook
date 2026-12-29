@@ -671,12 +671,12 @@ fn stamp(before: &Book, after: &mut Book, by: &str, now: i64) {
         let moved = before.slot(&id) != after.slot(&id);
         let was = before.get(&id);
         let task = after.get_mut(&id).expect("walked");
-        match (task.status, task.finished) {
-            (Status::Done, None) => {
+        match (task.status.finished(), task.finished) {
+            (true, None) => {
                 task.finished = Some(now);
                 task.finished_by = Some(by.to_string());
             }
-            (Status::Todo | Status::Doing, Some(_)) => {
+            (false, Some(_)) => {
                 task.finished = None;
                 task.finished_by = None;
             }
