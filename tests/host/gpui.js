@@ -32,7 +32,7 @@ export const HoverCard = { new: (id) => element(id) };
 // Its content is drawn above everything else, and only while there is any.
 export const Popup = { new(id, trigger) { const el = element(id).child(trigger); el.content = (menu) => el.child(menu); return el; } };
 export const TextView = { markdown: (id) => element(id) };
-export const ScrollHandle = { new: () => ({ scroll_to_item() {}, offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 368, height: 600 }) }) };
+export const ScrollHandle = { new: () => ({ asked: [], scroll_to_item(i) { this.asked.push(i); }, offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 368, height: 600 }) }) };
 
 export const focus = { now: null };
 const focusable = (more) => {
@@ -51,7 +51,7 @@ export const handle = () => { const self = focusable({}); self.is_focused = () =
 const state = { new: () => {
   let value = "";
   const self = focusable({
-    value: () => value, set_value(v) { value = v; }, set_auto_grow() {}, selected_range: () => ({ start: value.length, end: value.length }), set_selected_range() {},
+    value: () => value, set_value(v) { value = v; }, set_auto_grow(...rows) { self.rows = rows; }, selected_range: () => ({ start: value.length, end: value.length }), set_selected_range() {},
     on(event, f) { self.handlers[event] = f; return true; },
     // Typing, a character at a time, as the app does it. Enter is also told by
     // itself, with the keys that were held.

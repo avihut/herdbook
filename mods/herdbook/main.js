@@ -70,6 +70,9 @@ export default class Herdbook extends View {
     this.inside = Boolean(props()?.overlay);
     this.list = cx.focus_handle();
     this.scroll = ScrollHandle.new();
+    this.page = ScrollHandle.new(); // the same for the text of a task
+    this.pageOf = null; // that task
+    this.most = 10; // rows a note grows to
     this.heights = new Map(); // of the rows drawn so far
     this.width = 360;
     this.spaces = null; // null: not read yet
@@ -109,12 +112,12 @@ export default class Herdbook extends View {
     this.query.on("submit", (_e, cx) => { this.list.focus(); cx.notify(); });
     this.field = TextareaState.new({ rows: 1, placeholder: "What needs doing?" });
     this.field.set_auto_grow(1, 12);
-    this.field.on("change", (_e, cx) => this.typed(cx));
+    this.field.on("change", (_e, cx) => { this.keepUp(cx); this.typed(cx); });
     this.field.on("submit", (e, cx) => this.entered(cx, e.shift));
     // What there is to know about it. Enter starts a new line here.
     this.notes = TextareaState.new({ rows: 1, placeholder: "Add a description" });
     this.wrote = ["", ""]; // what it says, and said before the last key
-    this.notes.on("change", (_e, cx) => { this.wrote = [this.notes.value(), this.wrote[0]]; cx.notify(); });
+    this.notes.on("change", (_e, cx) => { this.wrote = [this.notes.value(), this.wrote[0]]; this.keepUp(cx); cx.notify(); });
     this.notes.on("submit", (e, cx) => {
       if (!e.secondary || this.edit?.on !== "text") return;
       this.notes.set_value(unbroken(this.notes.value(), this.notes.selected_range().start, this.wrote));
@@ -130,7 +133,7 @@ export default class Herdbook extends View {
     this.query.on("blur", (_e, cx) => this.inField(cx, this.query, false));
     // A note, or an answer in one's own words.
     this.say = TextareaState.new({ rows: 1, placeholder: "Add a note, or answer in your own words" });
-    this.say.set_auto_grow(1, 10);
+    this.say.set_auto_grow(1, this.most);
     this.say.on("change", (_e, cx) => this.said(cx));
     // Enter alone starts a new line, and may never send anything.
     this.say.on("submit", (e, cx) => { if (e.secondary && this.saying) this.send(cx, this.saying); });
@@ -625,7 +628,9 @@ export default class Herdbook extends View {
     const text = this.say.value();
     if (!id || text === this.filled) return;
     this.filled = text;
-    cx.notify();
+    const most = this.fits(18, 10);
+    if (most !== this.most) this.say.set_auto_grow(1, (this.most = most));
+    this.keepUp(cx);
     cx.timer.after(400, () => { if (this.saying === id && this.filled === text) this.keepNote(); });
   }
   close() { this.keepNote(); } // Herdr calls this when the pane goes away
@@ -1067,11 +1072,28 @@ export default class Herdbook extends View {
     this.field.set_value((this.was = title));
     this.wrote = [text ?? "", text ?? ""];
     this.notes.set_value(text ?? "");
-    // It scrolls by itself, so that the cursor stays in view.
-    this.notes.set_auto_grow(...(whole ? [6, Math.max(6, Math.floor(((this.height || 0) / this.zoom() - 190) / 20))] : [1, 8]));
+    const most = this.fits(20, Math.max(6, Math.floor(((this.height || 0) / this.zoom() - 190) / 20)));
+    this.notes.set_auto_grow(...(whole ? [Math.min(6, most), most] : [1, 8]));
     (on === "text" ? this.notes : this.field).focus();
     this.target = this.edit.id ?? "draft";
     cx.notify();
+  }
+
+  // While you type, a field grows with what is in it. The next drawing brings
+  // it into view again, and with it the cursor.
+  keepUp(cx) {
+    if (this.writing === this.say || this.edit?.whole) this.grown = true;
+    else if (this.edit) this.target = this.edit.id ?? "draft";
+    else return;
+    cx.notify();
+  }
+
+  // How many rows of a field there is room for on a task's page, up to `most`.
+  // A field with more than that scrolls by itself, or the cursor could be in a
+  // part of it that is out of view.
+  fits(line, most) {
+    const { height } = this.page.viewport_size();
+    return Math.max(1, Math.min(most, Math.floor(((height || 600) - 36) / line)));
   }
 
   // From the title to the text below it, or back.
@@ -2195,10 +2217,14 @@ export default class Herdbook extends View {
         .child(div().flex_1().min_w(0).child(`${short(ask.by)} went with “${went.title}” and kept working. Keep it, or pick another: ${short(ask.by)} hears either way.`))] : []),
       ...(ask.options.filter((o) => o.picture).length > 1 ? [h_flex().justify_end().gap(6).text_size(12).child(this.link("compare", "Compare them large", t, () => this.look(task.id))).child(div().text_color(t.muted).child("c"))] : []),
       ...this.options(task, t),
-      ...(open ? [div().id("note").w_full().px(10).py(7).rounded(9).border_1().border_color(t.input).cursor_text().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.say.focus(); })
-        .child(Textarea.new(this.say).w_full().text_size(13).line_height("18px"))] : []),
       ...(answer?.text ? [v_flex().gap(3).px(11).py(9).rounded(9).border_1().border_color(answer.option === null ? t.accent : t.border).child(this.small(t, answer.option === null ? "In your own words" : "Note")).child(div().w_full().min_w(0).line_height("19px").child(answer.text))] : []),
     ];
+  }
+
+  // For a note, or for an answer that isn't among the options.
+  ownWords(t) {
+    return div().id("note").w_full().px(10).py(7).rounded(9).border_1().border_color(t.input).cursor_text().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.say.focus(); })
+      .child(Textarea.new(this.say).w_full().text_size(13).line_height("18px"));
   }
 
   // Where the answer goes, or has gone. It stays in view.
@@ -2293,8 +2319,11 @@ export default class Herdbook extends View {
 
   // One task: its text, and what there is to decide.
   reading(t) {
-    if (planKey(this.place.open)) return this.readingPlan(t);
-    const { task, space } = this.get(this.place.open);
+    const { open } = this.place;
+    const fresh = this.pageOf !== open;
+    this.pageOf = open;
+    if (planKey(open)) return this.readingPlan(t);
+    const { task, space } = this.get(open);
     const { ask } = task;
     const { name } = this.spaces.find((s) => s.id === space);
     const writing = Boolean(this.edit?.whole) && this.edit.id === task.id;
@@ -2306,12 +2335,22 @@ export default class Herdbook extends View {
       ...(task.importance === "normal" ? [] : [`${task.importance === "high" ? "High" : "Low"} importance`]),
       ...(task.assignee ? [`Assigned to ${local(task.assignee, name)}`] : []),
     ];
-    const text = v_flex().id(`reading-${task.id}`).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(11).gap(6)
-      .when(facts.length > 0, (el) => el.child(this.small(t, facts.join(" · "))))
-      .child(this.small(t, `${ask ? "Asked" : "Added"} ${ago(task.created, now)} by ${local(ask?.by ?? task.created_by, name)}${!ask && task.finished ? ` · ${task.status === "dropped" ? "dropped" : "finished"} ${ago(task.finished, now)}` : task.changed > task.created ? ` · changed ${ago(task.changed, now)}` : ""}`))
-      .when(Boolean(writing || task.body || !(task.plan || ask)), (el) => el.child(v_flex().pt(8).gap(6).children(writing ? [this.whole(t)] : task.body ? this.text(task, t) : [this.link("add-text", "Add a description", t, (cx) => this.compose(cx, task.id))])))
-      .when(Boolean(task.plan), (el) => el.child(this.planBox(task, t)))
-      .when(Boolean(ask), (el) => el.child(v_flex().pt(10).gap(8).children(this.decision(task, t))));
+    // The field is a part of its own, with the space below it, so that it can be
+    // brought into view.
+    const field = writing ? v_flex().pt(8).pb(11).child(this.whole(t)) : isAsked(task) ? v_flex().pt(2).pb(11).child(this.ownWords(t)) : null;
+    const parts = [
+      this.small(t, facts.join(" · ")),
+      this.small(t, `${ask ? "Asked" : "Added"} ${ago(task.created, now)} by ${local(ask?.by ?? task.created_by, name)}${!ask && task.finished ? ` · ${task.status === "dropped" ? "dropped" : "finished"} ${ago(task.finished, now)}` : task.changed > task.created ? ` · changed ${ago(task.changed, now)}` : ""}`),
+      writing ? field : task.body ? v_flex().pt(8).gap(6).children(this.text(task, t)) : task.plan || ask ? null : v_flex().pt(8).child(this.link("add-text", "Add a description", t, (cx) => this.compose(cx, task.id))),
+      task.plan && this.planBox(task, t),
+      ask && v_flex().pt(10).gap(8).children(this.decision(task, t)),
+      !writing && field,
+    ].filter(Boolean).slice(facts.length ? 0 : 1);
+    if (fresh) this.page.scroll_to_item(0); // each one starts at its top
+    else if (this.grown && field) this.page.scroll_to_item(parts.indexOf(field));
+    this.grown = false;
+    parts[0].pt(11); // not the page's own space, or its top would be below it
+    const text = v_flex().id(`reading-${task.id}`).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.page).px(16).gap(6).when(parts.at(-1) !== field, (el) => el.pb(11)).children(parts);
     return v_flex().flex_1().min_h(0).child(text).child(writing ? this.saveRow(t) : ask ? this.sendRow(task, t) : this.doneRow(task, t));
   }
 
@@ -2391,6 +2430,7 @@ export default class Herdbook extends View {
     const plan = this.place.scope === "plan";
     if (plan && !this.plan()?.groups) return this.waiting(t);
     if (this.place.open) return this.reading(t);
+    this.pageOf = null;
     const rows = (this.drawn = withDraft(this.rows(), this.edit?.draft));
     if (!rows.length) return this.empty(t);
     const kinds = { [ASKS]: (row) => this.group(row, t, row === rows[0]), group: (row) => this.group(row, t, row === rows[0]), more: (row) => this.more(row, t), add: (row) => this.newLine(row.space, this.place.scope === "space" ? "New task" : `New task in ${this.spaces.find((s) => s.id === row.space)?.name}`, t), space: (row) => this.space(row, t, row === rows[0]), head: (row) => this.head(row, t, row === rows[0]), draft: (row) => this.draftRow(row, t), plan: (row) => this.planRow(row, t), task: (row) => this.task(row, t) };

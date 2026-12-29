@@ -193,6 +193,7 @@ A text may come from an agent that read something it shouldn't trust. So reading
 - **Below the title.** While you type a title there is a line under it, "Add a description". `⇧↩` or a click goes there, `↩` starts a new line, and `⌘↩` saves both, as one change. Left empty, it goes away. A title is quick to type and most tasks need no more, so the text never stands in the way.
 - **In the pane.** A text that is long or has pictures would push the list apart. Below its title there is only its first line, and `e` in the pane edits all of it. So does the button there.
 - **A question's text is the asker's.** Its title can be edited, and there is a field for the answer.
+- **The cursor stays in view.** A field grows with what is in it, and the page or the list scrolls along. A field never gets higher than the page: from there on it scrolls by itself. Each task still opens at its top.
 - **Nothing that was written is lost by accident.** Clicking elsewhere saves it. `esc` goes back to the title, and in the pane it saves. A text without a title gets its first line as one. A long text that couldn't be saved stays in its field.
 - Only what you changed is saved, so an agent's newer text isn't replaced when you correct a title.
 

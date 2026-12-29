@@ -918,6 +918,68 @@ test("an answer in one's own words, and a note", async () => {
   assert.equal(panel.say.value(), "");
 });
 
+// The part of a page or of the list that was last asked to be in view, by the
+// ids of what is in it.
+const broughtUp = (handle) => {
+  let area = null;
+  const walk = (el) => { if (typeof el !== "object") return; if (el.$track_scroll === handle) area = el; el.kids.forEach(walk); };
+  handle.asked.length = 0;
+  walk(panel.render(now()));
+  const ids = (el) => (typeof el !== "object" ? [] : [el.id_, ...el.kids.flatMap(ids)].filter(Boolean));
+  assert.ok(area, "it is on screen");
+  return handle.asked.length ? ids(area.kids[handle.asked.at(-1)]) : null;
+};
+
+test("the cursor stays in view while a note grows", async () => {
+  const [one, two] = [ask("How long?", ...LASTING), ask("How short?", ...LASTING)];
+  await reread();
+  panel.go(now(), { task: one, open: one });
+  const top = broughtUp(panel.page);
+  assert.ok(top && !top.includes("note"), "it starts at its top");
+  assert.equal(broughtUp(panel.page), null, "and then stays where you scroll to");
+  await press("1");
+  assert.equal(broughtUp(panel.page), null, "choosing moves nothing");
+  panel.say.focus();
+  assert.equal(broughtUp(panel.page), null);
+  panel.say.type("a");
+  const part = broughtUp(panel.page);
+  assert.ok(part.includes("note") && !part.includes("option-0"), "the field alone: with the options it could be too high to fit");
+  assert.equal(broughtUp(panel.page), null, "once for each change");
+  // Where little fits, the field scrolls by itself before it is higher than that.
+  assert.deepEqual(panel.say.rows, [1, 10]);
+  panel.page.viewport_size = () => ({ width: 368, height: 130 });
+  panel.say.type("b");
+  assert.deepEqual(panel.say.rows, [1, 5]);
+  panel.go(now(), { task: two, open: two });
+  assert.ok(!broughtUp(panel.page).includes("note"), "the next one starts at its top");
+  await settle();
+});
+
+test("the cursor stays in view while a title or a text grows", async () => {
+  await press("enter");
+  await type("One\n");
+  broughtUp(panel.scroll);
+  assert.equal(broughtUp(panel.scroll), null);
+  panel.field.type("Two");
+  assert.ok(broughtUp(panel.scroll).includes("field"));
+  await type("\n");
+  await press("escape");
+  panel.rename(now(), id("One"));
+  panel.turnTo(now(), "text");
+  broughtUp(panel.scroll);
+  panel.notes.type("Because");
+  assert.ok(broughtUp(panel.scroll).includes(`task-${id("One")}`));
+  await press("escape");
+  // All of a text, on the task's page.
+  panel.go(now(), { task: id("Two"), open: id("Two") });
+  await settle();
+  panel.compose(now(), id("Two"));
+  broughtUp(panel.page);
+  panel.notes.type("Because");
+  assert.ok(broughtUp(panel.page).includes("whole"));
+  await settle();
+});
+
 test("keeping or changing what an agent went on with", async () => {
   const id = ask("Which hash?", "-o", "SHA-256", "-o", "Argon2", "--assume", "1");
   await reread();
