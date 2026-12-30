@@ -1887,6 +1887,11 @@ test("what is about the list, the pane passes on", async () => {
   host.shared["herdbook.open"] = { tab: "b2", id: a };
   await settle();
   assert.match(words(), /^tide \/ auth B Added/);
+  // The app starts again, and the list has last spoken to the other tab's pane.
+  panel = new Reader();
+  panel.init(null, now());
+  await settle();
+  assert.match(words(), /^tide \/ auth B Added/, "it shows again what it showed");
   host.shared["herdbook.open"] = { tab: "b1", id: "zzz" };
   await settle();
   assert.match(words(), /Nothing to read here/);

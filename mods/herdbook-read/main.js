@@ -12,6 +12,9 @@ const WIDTH = 440;
 const NAMES = /^(Task|Plan|Decision #\d+)$/; // what it calls itself. Any other name is yours.
 const PASSED_ON = ["up", "down", "j", "k", "n", "u", "shift-u", "o", "x", "[", "]", "{", "}"]; // keys that are about the list
 
+// What the pane of each tab shows.
+const opened = () => { try { return JSON.parse(localStorage.getItem("opened")) ?? {}; } catch { return {}; } };
+
 export default class Reader extends Herdbook {
   init(props, cx) {
     super.init(props, cx);
@@ -24,6 +27,9 @@ export default class Reader extends Herdbook {
     // Other tabs have a list of their own.
     const { tab, id } = shared(`${NAME}.open`) ?? {};
     if (id && tab === this.tab()) this.wanted = id;
+    // The list has told only the last tab's pane. After a restart the others
+    // go by what they showed.
+    else if (this.wanted === undefined && this.tab()) this.wanted = opened()[this.tab()] ?? null;
     const { place } = this;
     const plan = planKey(this.wanted);
     const space = plan?.top ?? this.get(this.wanted)?.space;
@@ -37,9 +43,22 @@ export default class Reader extends Herdbook {
     this.picked(cx);
     this.fill(cx);
     this.entitle();
+    this.remember(cx);
     this.previewed(cx);
     this.rest(cx, this.list.is_focused() ? place.open : null);
     this.share(cx, "writing", Boolean(this.writing)); // nothing may take its place then
+  }
+
+  remember(cx) {
+    const { open } = this.place;
+    const tab = this.tab();
+    if (!open || !tab || open === this.noted) return;
+    this.noted = open;
+    cx.spawn(async () => {
+      await null; // drawing is under way
+      const { [tab]: _, ...others } = opened();
+      localStorage.setItem("opened", JSON.stringify(Object.fromEntries([...Object.entries(others).slice(-39), [tab, open]])));
+    });
   }
 
   // The name of the pane says what is in it.
