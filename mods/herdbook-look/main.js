@@ -1,10 +1,10 @@
 // A task's pictures, large: what its options look like side by side, or one
 // picture by itself. The list and the pane open it, and hand it what to show. Of
-// a movie it has the still, and the browser plays it.
+// a movie or a page it has the still, and the browser shows the rest.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button } from "gpui-base";
 import { closeOverlay, exec, props, run, settings, shared, theme } from "herdr";
-import { fade, fitted, readable } from "./lib.js";
+import { fade, fitted, kindOf, opening, readable } from "./lib.js";
 
 export default class Look extends View {
   init(_props, cx) {
@@ -81,9 +81,10 @@ export default class Look extends View {
   badge({ movie }, w, h) {
     const size = Math.min(64, w - 8, h - 8);
     const busy = this.playing === movie;
-    const icon = svg(`mods/${this.list}/${busy ? "spinner" : "play"}.svg`).size(size * 0.45).flex_none().text_color("#ffffff");
+    const { does, sign } = opening(movie);
+    const icon = svg(`mods/${this.list}/${busy ? "spinner" : sign}.svg`).size(size * 0.45).flex_none().text_color("#ffffff");
     return h_flex().absolute().left(0).top(0).w(w).h(h).items_center().justify_center()
-      .child(div().id(`play-${movie}`).size(size).rounded_full().flex().items_center().justify_center().bg("#000000b0").cursor_pointer().hover((s) => s.bg("#000000d8")).accessibility_label("Play in the browser").tooltip("Play in the browser")
+      .child(div().id(`play-${movie}`).size(size).rounded_full().flex().items_center().justify_center().bg("#000000b0").cursor_pointer().hover((s) => s.bg("#000000d8")).accessibility_label(does).tooltip(does)
         .on_click((_e, cx) => { cx.stop_propagation(); this.play(cx, movie); cx.notify(); }).child(busy ? icon.spin(900) : icon));
   }
 
@@ -97,7 +98,7 @@ export default class Look extends View {
       .when(Boolean(onClick), (el) => el.cursor_pointer().when(!chosen, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => { onClick(); cx.notify(); }))
       .child(h_flex().max_w(room - 24).gap(8).items_center()
         .when(p.option !== undefined, (el) => el.child(this.many ? tick() : box().child(String(p.option + 1))))
-        .child(div().min_w(0).line_height("19px").font_semibold().child(p.label || (p.movie ? "Movie" : "Picture")))
+        .child(div().min_w(0).line_height("19px").font_semibold().child(p.label || kindOf(p)))
         .when(Boolean(p.note), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(p.note)))
         .when(this.many && p.option !== undefined, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(String(p.option + 1)))))
       .child(div().relative().w(w + 2).h(h + 2).flex_none().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(t.hover).child(image(`${this.folder}/${p.file}`).w(w).h(h)).when(Boolean(p.movie), (el) => el.child(this.badge(p, w, h))));
@@ -121,7 +122,7 @@ export default class Look extends View {
     return v_flex().id("herdbook-look").on_size_change((size, cx) => { this.size = size; cx.notify(); }).size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
       .child(h_flex().h(46).flex_none().pl(18).pr(10).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(this.title ?? "Pictures"))
-        .when(Boolean(this.movie()), (el) => el.child(this.button("play", "Play in the browser", "p", t, (cx) => this.play(cx))))
+        .when(Boolean(this.movie()), (el) => el.child(this.button("play", opening(this.movie()).does, "p", t, (cx) => this.play(cx))))
         .when(!side && this.all.length > 1, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(`${this.at + 1} of ${this.all.length}`)).child(this.button("before", "Previous", "←", t, () => this.step(-1))).child(this.button("next", "Next", "→", t, () => this.step(1))))
         .when(this.options.length > 1, (el) => el.child(this.button("side", side ? "One at a time" : "Side by side", "c", t, () => { this.at = side ? 0 : null; })))
         .child(this.button("close", "Close", "esc", t, () => this.close())))

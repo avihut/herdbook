@@ -173,7 +173,7 @@ export function answerLabel(task, answer) {
 export function gist(task) {
   const { ask, answer } = task;
   if (answer) return `→ ${answer.choice ?? firstLine(answer.text)}`;
-  if (!isAsked(task)) return firstLine(task.body) || (pieces(task.body).map((p) => (p.movie ? "Movie" : "Picture"))[0] ?? "");
+  if (!isAsked(task)) return firstLine(task.body) || (pieces(task.body).filter((p) => p.file).map(kindOf)[0] ?? "");
   const went = assumed(task);
   const n = ask.options.length;
   return went ? `${short(ask.by)} went with “${went.title}”` : `${short(ask.by)} ${ask.by === "you" ? "ask" : "asks"}${ask.many ? `, pick any of ${n}` : n ? `, ${n} option${n > 1 ? "s" : ""}` : ""}`;
@@ -700,12 +700,17 @@ export const initial = (who) => ([...short(who)][0] ?? "?").toUpperCase();
 
 // Only a copy that the command made and named is ever drawn: see pictures.rs.
 const KEPT = "[0-9a-f]{16}-(\\d{1,5})x(\\d{1,5})\\.(?:png|jpg)";
-const MOVIE = "[0-9a-f]{16}\\.mp4"; // it can't be drawn, so its still is
+const MOVIE = "[0-9a-f]{16}\\.(?:mp4|page)"; // or a page. Neither can be drawn, so its still is
 const CAPTION = "((?:(?!\\]\\().)*)";
 const shown = new RegExp(`!\\[${CAPTION}\\]\\((?:(${KEPT})\\)|(${MOVIE})\\)\\{still=(${KEPT})\\})`, "g");
 const named = new RegExp(`^${KEPT}$`);
 const film = new RegExp(`^${MOVIE}$`);
 const captions = new RegExp(`!\\[${CAPTION}\\]\\([^)]*\\)(?:\\{still=[^}]*\\})?`, "g");
+
+const isPage = (movie) => Boolean(movie?.endsWith(".page"));
+export const kindOf = ({ movie }) => (isPage(movie) ? "Page" : movie ? "Movie" : "Picture");
+// What a click on one does that can't show here, and its icon.
+export const opening = (movie) => (isPage(movie) ? { does: "Open in the browser", sign: "open" } : { does: "Play in the browser", sign: "play" });
 
 export function pictureOf(file, label = "", movie = null) {
   const size = named.exec(file ?? "");

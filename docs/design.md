@@ -165,7 +165,7 @@ Questions without an answer, and tasks with that status, are in a group at the t
 - The group sorts itself, so nothing can be moved into it or within it. A row can still be dragged [into a chat](#into-a-chat).
 - It folds like a space. In a tab with a single space, the other tasks get a heading, "Tasks". When nothing waits, there is neither.
 - The View menu can switch the group off. Then everything stays where it is kept and can be moved, and `n` still goes through what waits.
-- An option can have a [picture](#pictures) or a [movie](#movies). `c` shows them large, side by side or one at a time. `p` plays the movies, and `1` `2` `3` choose there too.
+- An option can have a [picture](#pictures), a [movie](#movies) or a [page](#pages). `c` shows them large, side by side or one at a time. `p` plays the movies or opens the pages, and `1` `2` `3` choose there too.
 
 ### How an agent hears of it
 
@@ -196,6 +196,19 @@ What an option says and what a note says is Markdown too. A new line in a note s
 - The page plays the movies of all options side by side, since they are there to be compared. They start together, play once at their real speed, and stop on their last picture. `space` stops and goes on, `R` starts again, `S` plays at a quarter of the speed, and `←` `→` go picture by picture. All of them follow one clock. Nothing plays by itself if the system asks for less motion.
 - The page is a file beside the list and loads nothing but the movies and stills there. What an agent wrote is only ever text in it. `herdbook play` plays no movie that the task doesn't name.
 - Nobody tells the agent whether you watched it.
+
+### Pages
+
+- For what a movie can't say, such as how a menu feels, an agent can make an HTML page. It comes into a task as a movie does, `![The menu](menu.html)` or `--picture 2=menu.html`, and is shown by a picture that the agent has to give: `{still=menu.png}` or `--still 2=menu.png`. Taking one would mean to run the page before anybody asked for it.
+- A click opens a page of ours in the browser, with those of all options side by side, each in a box. "Start again" loads them anew.
+- **Why a box:** a page is a program, and an agent that has read something bad may have written it for somebody else. Opened as a file it could send what it finds to anyone.
+  - In its box ([sandbox](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/iframe#sandbox)) it runs its scripts but has no address, no storage and no way to the page around it. It can't open windows or files, submit forms or go somewhere else.
+  - A [rule](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) keeps it from loading or sending anything. All it needs has to be in the file. Saving a page that asks for more is an error, so that the agent hears it and not you.
+  - The page around it has no script at all, and what an agent wrote is only ever text in it.
+  - **What is left:** Chrome lets a page make calls (WebRTC) and open connections ahead of time (`preconnect`) in spite of the rule. The calls are taken away before the page starts, but a page made for it can get them back. With either it can tell somebody that it was opened, and what it has in it. It knows nothing else: not your files, not other sites, not the list.
+  - This was tried in Chrome, with 17 pages that each look for another way out. Other browsers know the same rules, but nobody has tried them yet.
+  - Its copy beside the list is called `….page`. Agents and terminals show where it is, and a click there shouldn't open it outside its box.
+- Movies and pages of the same question open separately.
 
 ### Links
 

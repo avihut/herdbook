@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -415,6 +415,10 @@ test("a movie is shown by its still", () => {
   for (const no of [`![x](${movie})`, `![x](${movie}){still=x.png}`, `![x](a/${movie}){still=${still}}`]) assert.deepEqual(pieces(no), [no]);
   assert.equal(firstLine(`![Steps](${movie}){still=${still}}`), "Steps");
   assert.equal(gist({ body: `![](${movie}){still=${still}}` }), "Movie");
+  const page = movie.replace("mp4", "page");
+  assert.deepEqual(pieces(`![Menu](${page}){still=${still}}`), [{ ...one, label: "Menu", movie: page }]);
+  assert.deepEqual([page, movie, null].map((m) => kindOf(pictureOf(still, "", m))), ["Page", "Movie", "Picture"]);
+  assert.equal(pictureOf(still, "", page.replace("page", "html")).movie, undefined);
 });
 
 test("without a link, only what is asked for is taken apart", () => {

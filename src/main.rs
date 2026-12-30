@@ -4,6 +4,7 @@ mod herdr;
 mod links;
 mod movies;
 mod ops;
+mod pages;
 mod pictures;
 mod plan;
 mod skill;
@@ -126,16 +127,16 @@ enum Cmd {
         /// Go on with this option for now. Whoever answers can still change it
         #[arg(long, value_name = "N", conflicts_with = "many", value_parser = clap::value_parser!(u16).range(1..))]
         assume: Option<u16>,
-        /// What an option looks like, as 1=shot.png, or how it moves, as 1=steps.mp4.
-        /// Give it once for each. PNG, JPEG or MP4, 10 MB at most
+        /// What an option looks like, as 1=shot.png, how it moves, as 1=steps.mp4,
+        /// or how it behaves, as 1=page.html. Give it once for each. 10 MB at most
         #[arg(long, value_name = "N=FILE", value_parser = numbered)]
         picture: Vec<(usize, PathBuf)>,
-        /// The picture that an option's movie is shown by, as 1=last.png
+        /// The picture that an option's movie or page is shown by, as 1=last.png
         /// [default: the movie's last one, taken with ffmpeg]
         #[arg(long, value_name = "N=FILE", value_parser = numbered)]
         still: Vec<(usize, PathBuf)>,
         /// What there is to know, in Markdown. - reads what is piped in.
-        /// Pictures and movies in it, ![caption](shot.png), are copied and shown
+        /// Pictures, movies and pages in it, ![caption](shot.png), are copied and shown
         #[arg(long, value_name = "FILE")]
         file: Option<PathBuf>,
         /// Ask about this task, or ask a question anew
@@ -193,7 +194,7 @@ enum Cmd {
     /// Write a file about a task, which the panel lets you drop into a chat
     #[command(hide = true)]
     Refer { id: Id },
-    /// Play a movie of a task in the browser. The panel runs this
+    /// Show a movie or a page of a task in the browser. The panel runs this
     #[command(hide = true)]
     Play { id: Id, movie: String },
     /// Mark a task as in progress
@@ -658,7 +659,11 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         Cmd::Play { id, movie } => {
             let book = store.book()?;
             let task = book.get(&id).ok_or_else(|| ops::missing(&id))?;
-            let page = movies::page(shelf, &id, &task.title, &playing(task, shelf, &movie)?)?;
+            let all = playing(task, shelf, &movie)?;
+            let page = match is_page(&movie) {
+                true => pages::page(shelf, &id, &task.title, &all)?,
+                false => movies::page(shelf, &id, &task.title, &all)?,
+            };
             movies::open(&page)?;
             if cli.json {
                 writeln!(out, "{}", json!({ "id": id, "page": page }))?;
@@ -891,7 +896,9 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             if let Some((n, _)) =
                 (still.iter()).find(|(n, _)| !picture.iter().any(|(of, _)| of == n))
             {
-                return Err(format!("--still {n}: option {n} has no movie, see --picture").into());
+                return Err(
+                    format!("--still {n}: option {n} has no movie or page, see --picture").into(),
+                );
             }
             let question = ops::Question {
                 from: at.terminal(),
@@ -1271,7 +1278,8 @@ fn question(task: &book::Task, shelf: &Shelf) -> String {
             out += &format!("   Picture: {}\n", shelf.path(picture));
         }
         if let Some(movie) = &option.movie {
-            out += &format!("   Movie: {}\n", shelf.path(movie));
+            let what = if is_page(movie) { "Page" } else { "Movie" };
+            out += &format!("   {what}: {}\n", shelf.path(movie));
         }
     }
     if let Some(answer) = &task.answer {
@@ -1283,8 +1291,13 @@ fn question(task: &book::Task, shelf: &Shelf) -> String {
     out
 }
 
+fn is_page(name: &str) -> bool {
+    pages::is_page(Path::new(name))
+}
+
 /// The movies that go on one page: the one asked for, and if it is an option's,
-/// those of the other options beside it. Nothing plays that the task doesn't name.
+/// those of the other options beside it. The same for the pages of agents, which
+/// never share one with a movie. Nothing plays that the task doesn't name.
 fn playing(task: &book::Task, shelf: &Shelf, movie: &str) -> Result<Vec<Movie>> {
     let ask = task.ask.as_ref();
     let options: Vec<_> = (ask.iter().flat_map(|a| &a.options).enumerate())
@@ -1301,11 +1314,12 @@ fn playing(task: &book::Task, shelf: &Shelf, movie: &str) -> Result<Vec<Movie>> 
         })
         .collect();
     if options.iter().any(|m| m.file == movie) {
-        return Ok(options);
+        let alike = |m: &Movie| is_page(&m.file) == is_page(movie);
+        return Ok(options.into_iter().filter(alike).collect());
     }
     let named = shelf.movies(task.body.as_deref().unwrap_or_default());
     let found = named.into_iter().find(|(_, file, _)| file == movie);
-    let (title, file, still) = found.ok_or("this task has no such movie")?;
+    let (title, file, still) = found.ok_or("this task has no such movie or page")?;
     Ok(vec![Movie {
         title,
         note: "",
@@ -1314,20 +1328,25 @@ fn playing(task: &book::Task, shelf: &Shelf, movie: &str) -> Result<Vec<Movie>> 
     }])
 }
 
-/// What an agent should do after asking, and what becomes of its movies.
+/// What an agent should do after asking, and what becomes of its movies and pages.
 fn hint(task: &book::Task) -> String {
     let Some(ask) = &task.ask else {
         return String::new();
     };
-    let movies = ask.options.iter().filter(|o| o.movie.is_some()).count();
-    let shown = match movies {
-        0 => "",
-        1 => "The movie is shown by a picture, and plays in the browser with a click.\n",
-        _ => {
-            "The movies are shown by pictures, and play side by side in the browser with a click.\n"
-        }
-    };
-    shown.to_string() + &next(task, ask)
+    let mut shown = String::new();
+    for (of_page, one, does) in [(false, "movie", "play"), (true, "page", "open")] {
+        let all = ask.options.iter().filter_map(|o| o.movie.as_deref());
+        shown += &match all.filter(|m| is_page(m) == of_page).count() {
+            0 => continue,
+            1 => format!(
+                "The {one} is shown by a picture, and {does}s in the browser with a click.\n"
+            ),
+            _ => format!(
+                "The {one}s are shown by pictures, and {does} side by side in the browser with a click.\n"
+            ),
+        };
+    }
+    shown + &next(task, ask)
 }
 
 fn next(task: &book::Task, ask: &book::Ask) -> String {

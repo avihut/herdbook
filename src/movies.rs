@@ -51,7 +51,7 @@ pub fn last_picture(movie: &Path) -> Result<Vec<u8>> {
     }
 }
 
-/// One movie on a page.
+/// One movie on a page, or a page in a box: see `pages`.
 pub struct Movie {
     pub title: String,
     /// "Recommended", or nothing.
@@ -103,7 +103,7 @@ pub fn open(page: &Path) -> Result<()> {
     }
 }
 
-fn escaped(text: &str) -> String {
+pub fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

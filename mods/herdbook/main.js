@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, opening, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -38,7 +38,7 @@ const KEYS = [
   ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Add a description while you type a title", "⇧↩"],
   ["Next question for you", "n"], ["Clear the highlight", "x"], ["Choose or tick an option, send the answer", "1 2 3  ⌘↩"], ["None of them, where you can tick several", "0"],
   ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"],
-  ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["See its pictures and movies large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
+  ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["See its pictures, movies and pages large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
   ["Outline, or by status", "v"], ["Grouping and sorting", "⇧V"], ["Hide finished tasks", "d"],
   ["Next tab", "."], ["Back and forward", "[  ]"], ["Filter", "/"], ["Back to the terminal", "esc"],
 ];
@@ -65,11 +65,11 @@ const folder = () => DIR ?? `${appHome()}/memory`; // where the list is
 const amber = (t) => (t.is_dark ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
 const marker = (t) => (t.is_dark ? "#4da3ff" : "#1f7ae0"); // what an agent highlights
 const stop = (_e, cx) => cx.stop_propagation();
-// Over the still of a movie: a click plays it.
-const playBadge = (w, h, busy) => {
+// Over the still of a movie or a page: a click plays or opens it.
+const playBadge = (w, h, busy, sign) => {
   const size = Math.min(44, w - 8, h - 8);
   return h_flex().absolute().left(0).top(0).w(w).h(h).items_center().justify_center()
-    .child(div().size(size).rounded_full().flex().items_center().justify_center().bg("#000000b0").child(busy ? icon("spinner", size * 0.45, "#ffffff").spin(900) : icon("play", size * 0.45, "#ffffff")));
+    .child(div().size(size).rounded_full().flex().items_center().justify_center().bg("#000000b0").child(busy ? icon("spinner", size * 0.45, "#ffffff").spin(900) : icon(sign, size * 0.45, "#ffffff")));
 };
 // On a very busy computer, Herdr may never say what became of something. Whatever
 // waits for that would wait forever.
@@ -2345,21 +2345,23 @@ export default class Herdbook extends View {
     const { w, h } = fitted(one, room - 2, TALL);
     const path = shelf();
     const { movie } = one;
-    const what = movie ? "Movie" : "Picture";
+    const what = kindOf(one);
+    const { does, sign } = opening(movie);
     if (!path) return this.small(t, `${what}${one.label ? `: ${one.label}` : ""}`);
-    return div().id(`picture-${i}`).relative().w(w + 2).h(h + 2).flex_none().rounded(7).overflow_hidden().border_1().border_color(t.border).bg(t.hover).cursor_pointer().hover((s) => s.border_color(t.muted)).accessibility_label(`${movie ? "Play in the browser: " : ""}${one.label || what}`)
+    return div().id(`picture-${i}`).relative().w(w + 2).h(h + 2).flex_none().rounded(7).overflow_hidden().border_1().border_color(t.border).bg(t.hover).cursor_pointer().hover((s) => s.border_color(t.muted)).accessibility_label(`${movie ? `${does}: ` : ""}${one.label || what}`)
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); cx.notify(); })
       .child(image(`${path}/${one.file}`).w(w).h(h))
-      .when(Boolean(movie), (el) => el.child(playBadge(w, h, this.playing === movie)).tooltip("Play in the browser"));
+      .when(Boolean(movie), (el) => el.child(playBadge(w, h, this.playing === movie, sign)).tooltip(does));
   }
 
-  // A picture shows large. A movie plays, and those of the other options with it.
+  // A picture shows large. A movie plays, a page opens, and those of the other
+  // options with it.
   showOne(cx, id, one, at = null) {
     if (one.movie) this.play(cx, id, one.movie);
     else this.look(id, at);
   }
 
-  // Herdr can't play it, so a page in the browser does.
+  // Herdr can't show either, so the browser does.
   play(cx, id, movie) {
     if (this.playing) return;
     this.playing = movie;

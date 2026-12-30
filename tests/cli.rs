@@ -959,6 +959,117 @@ fn pictures_are_kept_beside_the_list() {
     assert!(!list(&dir).contains("#2"), "nothing was asked then");
 }
 
+/// Stands in for the browser: where it writes what it opened, and its `PATH`.
+fn browser(dir: &TempDir) -> (std::path::PathBuf, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let opened = dir.path().join("opened");
+    for name in ["open", "xdg-open"] {
+        let path = dir.path().join(name);
+        let script = format!("#!/bin/sh\necho \"$1\" > \"{}\"\n", opened.display());
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    (opened, format!("{}:/usr/bin:/bin", dir.path().display()))
+}
+
+#[test]
+fn pages_open_in_a_box() {
+    let dir = desk();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend([8u32.to_be_bytes(), 4u32.to_be_bytes()].concat());
+    let still = file("still.png", &png);
+    for name in ["one", "two", "text"] {
+        let page = format!("<title>{name}</title><script>'{name}'</script>");
+        file(&format!("{name}.html"), page.as_bytes());
+    }
+    file("three.mp4", b"\0\0\0\x18ftypisom");
+    let n = |n: usize, name: &str| format!("{n}={}", dir.path().join(name).display());
+    let ask = |more: &[&str]| {
+        let start = "--space auth ask Which? --many --recommend 1,2 -o A -o B -o C -o D";
+        raw(
+            &dir,
+            &[&start.split(' ').collect::<Vec<_>>(), more].concat(),
+        )
+    };
+    let notes = file(
+        "notes.md",
+        format!("![Try](text.html){{still={still}}}").as_bytes(),
+    );
+    let mut given: Vec<String> = vec!["--file".into(), notes];
+    for (i, name) in ["one.html", "two.html", "three.mp4"].iter().enumerate() {
+        given.extend([
+            "--picture".into(),
+            n(i + 1, name),
+            "--still".into(),
+            n(i + 1, "still.png"),
+        ]);
+    }
+    let asked = ask(&given.iter().map(String::as_str).collect::<Vec<_>>());
+    let asked = String::from_utf8([asked.stderr, asked.stdout].concat()).unwrap();
+    assert!(asked.contains("The movie is shown"), "{asked}");
+    assert!(
+        asked.contains("The pages are shown by pictures, and open side by side"),
+        "{asked}"
+    );
+    let shown = ok(&dir, &["--space", "auth", "show", "1"]);
+    assert_eq!(shown.matches("   Page: ").count(), 2, "{shown}");
+    assert!(!shown.contains(".html"), "a browser would open it: {shown}");
+
+    let (opened, path) = browser(&dir);
+    let play = |name: &str| {
+        let mut c = command(&dir, &["--space", "auth", "play", "1", name]);
+        let out = c.env("PATH", &path).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{err}");
+        std::fs::read_to_string(std::fs::read_to_string(&opened).unwrap().trim()).unwrap()
+    };
+    let task: Value =
+        serde_json::from_str(&ok(&dir, &["--space", "auth", "--json", "show", "1"])).unwrap();
+    let page = play(task["ask"]["options"][1]["movie"].as_str().unwrap());
+    assert_eq!(page.matches("<iframe").count(), 2, "not the movie: {page}");
+    assert_eq!(
+        page.matches("<span>Recommended</span>").count(),
+        2,
+        "{page}"
+    );
+    assert!(page.contains("&#39;one&#39;") && page.contains("&#39;two&#39;"));
+    let body = task["body"].as_str().unwrap();
+    let page = play(&body["![Try](".len()..body.find(')').unwrap()]);
+    assert!(page.contains("<b>Try</b>") && page.contains("&#39;text&#39;"));
+    assert_eq!(page.matches("<iframe").count(), 1);
+
+    file("cdn.html", b"<script src=https://a.example/x.js></script>");
+    file("latin.html", b"<p>\xe9");
+    let still = n(1, "still.png");
+    for (more, why) in [
+        (
+            vec!["--picture", &n(1, "one.html")],
+            "--still for an option",
+        ),
+        (
+            vec!["--picture", &n(1, "cdn.html"), "--still", &still],
+            "https://a.example/x.js",
+        ),
+        (
+            vec!["--picture", &n(1, "latin.html"), "--still", &still],
+            "UTF-8",
+        ),
+    ] {
+        let out = ask(&more);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            !out.status.success() && err.contains(why),
+            "{more:?}: {err}"
+        );
+    }
+    assert!(!list(&dir).contains("#2"), "nothing was asked then");
+}
+
 #[test]
 fn movies_play_in_the_browser() {
     let dir = desk();
@@ -1001,15 +1112,7 @@ fn movies_play_in_the_browser() {
     let (id, name) = (&task["id"], &task["ask"]["options"][1]["movie"]);
     let (id, name) = (id.as_str().unwrap(), name.as_str().unwrap());
 
-    // Stands in for the browser.
-    let opened = dir.path().join("opened");
-    for name in ["open", "xdg-open"] {
-        use std::os::unix::fs::PermissionsExt;
-        let script = format!("#!/bin/sh\necho \"$1\" > \"{}\"\n", opened.display());
-        let path = file(name, script.as_bytes());
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let path = format!("{}:/usr/bin:/bin", dir.path().display());
+    let (opened, path) = browser(&dir);
     let play = |movie: &str| {
         let mut c = command(&dir, &["play", id, movie]);
         c.env("PATH", &path).output().unwrap()

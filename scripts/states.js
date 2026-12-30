@@ -23,10 +23,13 @@ const shot = (n, size) => `${String(n).repeat(16)}-${size}.png`;
 const drawnOptions = ask("Where does the warning go?", [["A line under the title", "It moves everything below it"], ["A button in the row"], ["Only on its page"]], { body: `Today it shows nowhere:\n\n![The page as it is, with the warning missing](${shot(1, "1600x500")})\n\n- On a phone ![](${shot(2, "1170x2532")})\n- And elsewhere` });
 drawnOptions.ask.options.forEach((o, i) => { if (i < 2) o.picture = shot(i + 3, "800x288"); });
 const film = (n) => `${String(n).repeat(16)}.mp4`;
+const paged = (n) => `${String(n).repeat(16)}.page`;
 const moving = ask("How does the panel come in?", [["Slide", "It comes from **the side it belongs to**, as in [the guide](https://docs.example/guide)"], ["Fade", "In place, over `160 ms`"], ["None"]], { body: `Today it is there at once:\n\n![As it is](${film(1)}){still=${shot(1, "1600x500")}}` });
 moving.ask.options.forEach((o, i) => { if (i < 2) Object.assign(o, { picture: shot(i + 3, "390x844"), movie: film(i + 2) }); });
 const several = ask("Which of these should I do about the tests?", [["Run the slow ones at the same time", "Saves about **four minutes** each time"], ["Drop the ones that nobody reads", "`legacy/` has 40 of them, and they only fail when the clock changes"], ["Say which test was slow", "One line below the results"], ["Move them to the machine in the cellar", "It is faster, but somebody has to look after it, and only one of us knows how that is done"], ["Leave them as they are at night"]], { body: "They take eleven minutes now. All of these can go together." });
 several.ask.many = [0, 2];
+const tried = ask("Which menu feels right?", [["Beside the button", "It stays next to what you clicked"], ["Below it", "As the other menus do"]]);
+tried.ask.options.forEach((o, i) => Object.assign(o, { picture: shot(i + 3, "390x844"), movie: paged(i + 4) }));
 const noted = ask("Which hash for new passwords?", [["Argon2"], ["Scrypt"]], { status: "done", finished: now - 20 * MIN, answer: { option: 0, choice: "Argon2", text: "But only for **new** ones:\nthe others when they\n\n- sign in, or\n- change it", by: "you" }, told: "told" });
 const deep = task("Say which ones failed while the laptop was asleep, and why each of them did, in a list that can be copied and sent to somebody who may know more about it");
 const nested = task("Uploads", [task("When they fail", [task("Retry them", [deep])])]);
@@ -240,6 +243,7 @@ export const pane = {
   "pane: an error": reads(question.id, (v) => { v.note = { text: "“How long…” has an answer already", bad: true }; }),
   "pane: options with pictures": reads(drawnOptions.id),
   "pane: options that move": also(moving),
+  "pane: options to try": also(tried),
   "pane: a movie is on its way": also(moving, (v) => { v.playing = film(2); }),
   "pane: a note with Markdown": also(noted),
   "pane: pick any": also(several, () => { live.shared["herdbook.unsent"] = { [several.id]: { ticked: several.ask.options.slice(0, 2).map((o) => o.title) } }; }),
@@ -266,6 +270,7 @@ export const pane = {
 
 // What the large view is given, and what it shows then.
 const all = drawnOptions.ask.options.flatMap((o, option) => (o.picture ? [{ file: o.picture, label: o.title, width: 800, height: 288, option }] : []));
+const paging = tried.ask.options.flatMap((o, option) => (o.picture ? [{ file: o.picture, movie: o.movie, label: o.title, width: 390, height: 844, option }] : []));
 const movies = moving.ask.options.flatMap((o, option) => (o.picture ? [{ file: o.picture, movie: o.movie, label: o.title, width: 390, height: 844, option }] : []));
 const given = { list: "herdbook", folder: "memory/herdbook", id: drawnOptions.id, title: drawnOptions.title, all, open: true, size: { width: 1400, height: 700 } };
 export const look = {
@@ -273,6 +278,7 @@ export const look = {
   "look: one is chosen": (v) => { look["look: side by side"](v); live.shared["herdbook.unsent"] = { [drawnOptions.id]: { choice: "A button in the row" } }; },
   "look: some are ticked": (v) => { look["look: side by side"](v); v.many = true; live.shared["herdbook.unsent"] = { [drawnOptions.id]: { ticked: [all[0].label] } }; },
   "look: movies": (v) => Object.assign(v, given, { at: null, all: movies, options: movies }),
+  "look: pages": (v) => Object.assign(v, given, { at: null, all: paging, options: paging }),
   "look: a movie didn't play": (v) => Object.assign(v, given, { at: 0, all: movies, options: movies, trouble: "no browser opened. The page is /tmp/play/k3f.html" }),
   "look: one of them": (v) => Object.assign(v, given, { at: 1, options: all }),
 };

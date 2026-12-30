@@ -36,14 +36,25 @@ herdbook ask "How does the panel come in?" -o "Slide" -o "Fade" --picture 1=slid
 - The last picture is taken with ffmpeg. If it isn't installed, or another moment says more, give the picture yourself: `--still 1=slide.png`.
 - Say in words what differs too. Not everybody opens the movie before answering.
 
+If it has to be tried, such as a menu or a drag, give a page instead of a movie:
+
+```sh
+herdbook ask "Which menu?" -o "Beside the button" -o "Below it" --picture 1=beside.html --still 1=beside.png --picture 2=below.html --still 2=below.png
+```
+
+- A page needs a picture of itself. Take it in the state that says most.
+- Everything has to be in the one file: styles and scripts in it, pictures and fonts as `data:`. It runs in a box that loads and sends nothing, so no CDN, no `fetch`, no `localStorage`, no links to elsewhere.
+- All options open side by side, each about 340 to 700 pixels wide. Make it work at any width, in light and dark.
+
 ## Markdown
 
 Texts, what an option says after its colon, and notes can have links, lists, `code` and **bold**. The app's font hardly shows bold, so don't rely on it. Titles are plain: there the marks show as they are.
 
-## Pictures, movies and links in a text
+## Pictures, movies, pages and links in a text
 
 - `![What to look at](shot.png)`, on a line of its own. The picture is copied, so the file can go afterwards.
 - `![What to look at](steps.mp4)` for a movie, with `{still=steps.png}` right after it if it should be shown by a picture of your own.
+- `![What to try](page.html){still=page.png}` for a page. The picture is needed.
 - `[the issue](https://…)`, with words that say what is behind it. Its title and picture show when the pointer rests on it.
 - Say so if only the person can open a page.
 

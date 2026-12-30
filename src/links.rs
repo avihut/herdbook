@@ -302,7 +302,7 @@ fn describe(html: &str) -> Preview {
 }
 
 /// The attributes of a tag, up to its end.
-fn attributes(tag: &str) -> Vec<(String, String)> {
+pub fn attributes(tag: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut rest = tag.trim_start();
     while !rest.is_empty() && !rest.starts_with('>') {

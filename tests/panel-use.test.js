@@ -1802,6 +1802,13 @@ test("a movie plays in the browser", async () => {
     assert.match(words(), /Play in the browser p/);
     assert.deepEqual(await plays(() => panel.key({ keystroke: "p" }, now())), ["1. Slide", "2. Fade"]);
     assert.equal(panel.trouble, null);
+
+    // A page isn't played.
+    const { options } = panel;
+    panel.options = options.map((p) => ({ ...p, movie: `${"a".repeat(16)}.page` }));
+    assert.match(words(), /Open in the browser p/);
+    assert.equal(drawn(`play-${"a".repeat(16)}.page`).$tooltip, "Open in the browser");
+    panel.options = options;
     execFileSync(BIN, ["--dir", DIR, "body", id], { input: "Without it" });
     panel.at = 2;
     panel.play(now());

@@ -4,10 +4,11 @@
 //! names the copy. Nothing else is ever drawn.
 //!
 //! A movie is copied too, see `movies`. The app can't play one, so it comes with
-//! a picture of it: `![caption](steps.mp4){still=last.png}`.
+//! a picture of it: `![caption](steps.mp4){still=last.png}`. So does an HTML page,
+//! see `pages`.
 
-use crate::movies;
 use crate::store::Result;
+use crate::{movies, pages};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -19,8 +20,9 @@ const TOO_LARGE: &str = "it can have 10 MB at most";
 
 /// The names of copies.
 pub struct Kept {
-    /// The picture, or what a movie is shown by.
+    /// The picture, or what a movie or a page is shown by.
     pub picture: String,
+    /// What plays: the movie or the page.
     pub movie: Option<String>,
 }
 
@@ -41,12 +43,30 @@ impl Shelf {
 
     /// Copies what an option shows or a text names. A movie needs a picture to
     /// be shown by. Without one it is its last, which is how a movie leaves off.
+    /// A page needs one too, and only who made it can take that.
     pub fn keep_either(&self, from: &Path, still: Option<&Path>) -> Result<Kept> {
         let no = |why: &str| format!("{}: {why}", from.display());
         let bytes = read(from)?;
+        if pages::is_page(from) {
+            let text = std::str::from_utf8(&bytes).map_err(|_| no("a page has to be UTF-8"))?;
+            if let Some(url) = pages::outside(text) {
+                let why = format!("it can load nothing, so “{url}” has to be in it");
+                return Err(no(&why).into());
+            }
+            let still = still.ok_or_else(|| {
+                no("a page is shown by a picture. Give it one: {still=shot.png}, or --still for an option")
+            })?;
+            let picture = self.keep(still)?;
+            let page = format!("{:016x}{}", sum(&bytes), pages::KEPT);
+            self.put(&page, &bytes)?;
+            return Ok(Kept {
+                picture,
+                movie: Some(page),
+            });
+        }
         if !movies::is_movie(&bytes) {
             if still.is_some() {
-                return Err(no("only a movie needs a still").into());
+                return Err(no("only a movie or a page needs a still").into());
             }
             let picture = self.keep_bytes(&bytes).map_err(|e| no(&e.to_string()))?;
             return Ok(Kept {
@@ -73,8 +93,9 @@ impl Shelf {
         if bytes.len() as u64 > LARGEST {
             return Err(TOO_LARGE.into());
         }
-        let (kind, width, height) = measure(bytes)
-            .ok_or("only PNG and JPEG pictures can be shown, and MP4 movies can be played")?;
+        let (kind, width, height) = measure(bytes).ok_or(
+            "only PNG and JPEG pictures can be shown, and MP4 movies and HTML pages be played",
+        )?;
         if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MOST_PIXELS {
             return Err(format!("{width} × {height} is no size to show").into());
         }
@@ -118,7 +139,7 @@ impl Shelf {
                 return Ok(None);
             }
             let there = |name: &str| self.has(name).then(|| self.0.join(name));
-            let shown = still.map_or(!is_movie_name(target), |s| there(s).is_some());
+            let shown = still.map_or(!plays(target), |s| there(s).is_some());
             if there(target).is_some() && shown {
                 return Ok(None);
             }
@@ -145,7 +166,7 @@ impl Shelf {
     pub fn movies(&self, text: &str) -> Vec<(String, String, Option<String>)> {
         let mut out = Vec::new();
         let _ = each(text, |named| {
-            if is_movie_name(named.target) && self.has(named.target) {
+            if plays(named.target) && self.has(named.target) {
                 let still = named.still.filter(|s| self.has(s));
                 out.push((
                     named.caption.trim().into(),
@@ -177,7 +198,7 @@ impl Shelf {
     }
 
     fn has(&self, name: &str) -> bool {
-        (is_name(name) || is_movie_name(name)) && self.0.join(name).is_file()
+        (is_name(name) || plays(name)) && self.0.join(name).is_file()
     }
 }
 
@@ -195,8 +216,9 @@ fn read(from: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn is_movie_name(name: &str) -> bool {
-    (name.strip_suffix(".mp4"))
+/// The same for a movie or a page.
+pub fn plays(name: &str) -> bool {
+    (name.strip_suffix(".mp4").or(name.strip_suffix(pages::KEPT)))
         .is_some_and(|sum| sum.len() == 16 && sum.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
@@ -438,10 +460,7 @@ mod tests {
             panic!("{text}");
         };
         assert_eq!(caption, "Steps");
-        assert!(
-            is_movie_name(movie) && still.ends_with("-8x4.png"),
-            "{text}"
-        );
+        assert!(plays(movie) && still.ends_with("-8x4.png"), "{text}");
         assert_eq!(text, format!("![Steps]({movie}){{still={still}}}"));
         assert_eq!(kept(&text).unwrap(), text, "a copy isn't copied again");
         assert_eq!(kept(&shelf.spelled(&text)).unwrap(), text, "there and back");
@@ -453,7 +472,7 @@ mod tests {
         );
         file("photo.mp4", b"\0\0\0\x18ftypheic and the rest");
         for (no, why) in [
-            ("![x](last.png){still=other.png}", "only a movie"),
+            ("![x](last.png){still=other.png}", "only a movie or a page"),
             ("![x](photo.mp4)", "only PNG and JPEG"),
             // Its copy alone can't be shown, so a still is needed again. These
             // few bytes have none to take.
