@@ -1754,6 +1754,21 @@ test("pictures in a text, and of options", async () => {
   assert.match(words(), /Picture: As it is/);
 });
 
+test("Markdown in options and notes", async () => {
+  const id = ask("How long?", "-o", "A week: **simple**, see https://x.example/a", "-o", "A day: safer", "-o", "Never: use `refresh`", "-o", "Later: <b>");
+  await reread();
+  panel.select(id);
+  await press("o");
+  assert.match(words(), /3 Never use\s+refresh 4/, "its marks are gone");
+  assert.equal(drawn(`body-${id}-option-2/0`), null, "and it is drawn word by word, so a click there chooses");
+  assert.equal(drawn(`body-${id}-option-3/0`).$selectable, false, "what can't be drawn that way is left to the app");
+  assert.equal(drawn(`body-${id}-option-1/0`), null, "nothing in it to read");
+  assert.ok(drawn(`link-${id}-option-0/0-0`), "a link has its card");
+  cli("answer", id, "-o", "2", "Not **now**\nbut soon");
+  await reread();
+  assert.equal(drawn(`body-${id}-answer/0`).kids[0], "Not **now**  \nbut soon");
+});
+
 test("a row's buttons show where the pointer is", async () => {
   const [a, b] = ["One", "Two"].map((title) => JSON.parse(cli("--space", "s2", "add", title)).id);
   await reread();

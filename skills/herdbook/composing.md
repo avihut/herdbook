@@ -25,6 +25,10 @@ herdbook ask "Where does the warning go?" -o "A line under the title" -o "A butt
 
 The person sees them large and side by side with `c`.
 
+## Markdown
+
+Texts, what an option says after its colon, and notes can have links, lists, `code` and **bold**. The app's font hardly shows bold, so don't rely on it. Titles are plain: there the marks show as they are.
+
 ## Pictures and links in a text
 
 - `![What to look at](shot.png)`, on a line of its own. The picture is copied, so the file can go afterwards.

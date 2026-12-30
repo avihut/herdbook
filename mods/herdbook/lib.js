@@ -738,6 +738,20 @@ export const firstLine = (body) =>
 // such as `vec! [1, 2]` right.
 export const withoutImages = (body) => body.replace(/!(?=\[)/g, "! ");
 
+// Whether there is anything in it that Markdown would change.
+export const marked = (text) => /[*_`~[\]<>|\\&]|https?:|^\s*(?:#{1,6}|[-+]|\d+[.)])\s/m.test(text);
+
+// In a note, a new line is meant as one. Markdown needs to be told.
+export function asTyped(text) {
+  let fence = null;
+  const all = text.split("\n");
+  return all.map((line, i) => {
+    const mark = /^\s*(```|~~~)/.exec(line)?.[1];
+    if (mark && (!fence || fence === mark)) fence = fence ? null : mark;
+    return fence || mark || !line.trim() || !all[i + 1]?.trim() ? line : `${line.trimEnd()}  `;
+  }).join("\n");
+}
+
 // ---- links
 
 const PART = "[^\\s()<>\"`|\\]\\\\]*";
@@ -794,9 +808,9 @@ function atoms(runs) {
   return out.filter((a) => a.runs.length);
 }
 
-// A paragraph or a list with a link in it. Null for anything else.
-function linked(block) {
-  if (!/https?:/.test(block) || block.length > 2000 || /^ {4}|\t| {2,}\n/.test(block)) return null;
+// A paragraph or a list with a link in it, or `any`. Null for anything else.
+function linked(block, any) {
+  if ((!any && !/https?:/.test(block)) || block.length > 2000 || /^ {4}|\t| {2,}\n/.test(block)) return null;
   const out = [];
   for (const line of block.split("\n")) {
     const m = item.exec(line);
@@ -805,15 +819,16 @@ function linked(block) {
     else out.at(-1).text += ` ${line.trim()}`;
   }
   const read = out.map(({ text, ...line }) => ({ ...line, runs: runs(text) }));
-  if (read.some((l) => !l.runs) || !read.some((l) => l.runs.some((r) => r.url))) return null;
+  if (read.some((l) => !l.runs) || (!any && !read.some((l) => l.runs.some((r) => r.url)))) return null;
   return read.map(({ runs, ...line }) => ({ ...line, atoms: atoms(runs) }));
 }
 
 // The app can't tell that the pointer is on a link inside a text. So what has
 // links in it is taken apart here, to be drawn word by word. The rest stays
-// Markdown, and so does everything that would come out different.
-export function prose(text) {
-  if (!/https?:/.test(text) || /^ {0,3}\[[^\]]+\]:/m.test(text)) return [text];
+// Markdown, and so does everything that would come out different. With `any`, what
+// has no links is taken apart too: a click on it goes to what is behind it.
+export function prose(text, any = false) {
+  if ((!any && !/https?:/.test(text)) || /^ {0,3}\[[^\]]+\]:/m.test(text)) return [text];
   const blocks = [[]];
   let fence = null;
   for (const line of text.split("\n")) {
@@ -828,7 +843,7 @@ export function prose(text) {
   const all = blocks.filter((b) => b.length).map((b) => b.join("\n"));
   all.forEach((block, i) => {
     // What is indented after it belongs to it.
-    const lines = /^\s/.test(all[i + 1] ?? "") ? null : linked(block);
+    const lines = /^\s/.test(all[i + 1] ?? "") ? null : linked(block, any);
     if (lines) out.push(lines);
     else if (typeof out.at(-1) === "string") out.push(`${out.pop()}\n\n${block}`);
     else out.push(block);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, herdrSpaces, INTO, inView, keyMove, landing, left, linksIn, local, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, herdrSpaces, INTO, inView, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -387,6 +387,21 @@ test("a text and its pictures", () => {
   assert.equal(firstLine(`![](${name(1)})\nText`), "Text");
   assert.equal(firstLine(`![Before](${name(1)})`), "Before");
   assert.equal(gist({ body: `![](${name(1)})` }), "Picture");
+});
+
+test("without a link, only what is asked for is taken apart", () => {
+  const text = "In **bold** and `code`\n\n- one\n- two";
+  assert.deepEqual(prose(text), [text]);
+  const [first, list] = prose(text, true);
+  assert.deepEqual(first[0].atoms.map((a) => a.runs.map((r) => [r.text, r.as])), [[["In", undefined]], [["bold", "bold"]], [["and", undefined]], [["code", "code"]]]);
+  assert.deepEqual(list.map((l) => l.mark), ["•", "•"]);
+  assert.deepEqual(prose("| a |\n|---|\n| 1 |", true), ["| a |\n|---|\n| 1 |"]);
+});
+
+test("what a note says stays as it was typed", () => {
+  assert.equal(asTyped("One\ntwo\n\nthree\n```\na\nb\n```"), "One  \ntwo\n\nthree  \n```\na\nb\n```");
+  for (const yes of ["a **b**", "`x`", "see https://x.y", "- a\n- b", "1. a", "# a", "a_b", "<b>"]) assert.ok(marked(yes), yes);
+  for (const no of ["Simple: 12 letters, no more.", "#12 is fine - so is this", "2027 (or later)", "Two\nlines"]) assert.ok(!marked(no), no);
 });
 
 test("text that can be read on a color", () => {

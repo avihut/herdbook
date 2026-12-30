@@ -176,6 +176,8 @@ Questions without an answer, and tasks with that status, are in a group at the t
 
 A text may come from an agent that read something it shouldn't trust. So reading it never loads anything: HTML is shown as text, the only images drawn are the copies described below, and only web links open, when clicked.
 
+What an option says and what a note says is Markdown too. A new line in a note stays one. Titles are plain text everywhere.
+
 ### Pictures
 
 - A text names a file, as in `![The new page](shot.png)`, and an option gets one with `--picture 2=shot.png`. The command copies it into a folder beside the list, so it is still there when the agent's own file is gone. The app couldn't draw it from anywhere else either.

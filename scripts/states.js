@@ -22,6 +22,7 @@ const answered = ask("Where do the logs go?", [["A file"], ["The collector", "An
 const shot = (n, size) => `${String(n).repeat(16)}-${size}.png`;
 const drawnOptions = ask("Where does the warning go?", [["A line under the title", "It moves everything below it"], ["A button in the row"], ["Only on its page"]], { body: `Today it shows nowhere:\n\n![The page as it is, with the warning missing](${shot(1, "1600x500")})\n\n- On a phone ![](${shot(2, "1170x2532")})\n- And elsewhere` });
 drawnOptions.ask.options.forEach((o, i) => { if (i < 2) o.picture = shot(i + 3, "800x288"); });
+const noted = ask("Which hash for new passwords?", [["Argon2"], ["Scrypt"]], { status: "done", finished: now - 20 * MIN, answer: { option: 0, choice: "Argon2", text: "But only for **new** ones:\nthe others when they\n\n- sign in, or\n- change it", by: "you" }, told: "told" });
 const deep = task("Say which ones failed while the laptop was asleep, and why each of them did, in a list that can be copied and sent to somebody who may know more about it");
 const nested = task("Uploads", [task("When they fail", [task("Retry them", [deep])])]);
 const reading = task("Read how others renew a session", [], { body: "Start with [the standard](https://tokens.example/standard), section **6**, and then:\n\n1. `refresh` in [the guide everybody on the team should have read](https://docs.example/guide)\n2. https://news.example/a/story/with/a/long/address/that/does/not/fit/on/one/line\n\n| a | b |\n|---|---|\n| 1 | 2 |" });
@@ -218,6 +219,7 @@ export const states = {
 
 // The same for the pane beside an agent.
 const reads = (id, more) => (v) => { withAsks(v); v.wanted = id; more?.(v); };
+const also = (one, more) => reads(one.id, (v) => { v.spaces = v.spaces.map((s) => (s.id === "auth" ? { ...s, tasks: [...s.tasks, one] } : s)); more?.(v); });
 export const pane = {
   "pane: loading": (v) => { v.spaces = null; },
   "pane: nothing selected": reads(null),
@@ -232,6 +234,7 @@ export const pane = {
   "pane: closed without an answer": reads(question.id, (v) => changed(v, question, { status: "done", finished: now })),
   "pane: an error": reads(question.id, (v) => { v.note = { text: "“How long…” has an answer already", bad: true }; }),
   "pane: options with pictures": reads(drawnOptions.id),
+  "pane: a note with Markdown": also(noted),
   "pane: a text with links": (v) => { linked(v); v.wanted = reading.id; },
   "pane: inside other tasks": (v) => { states["a long title, far down"](v); v.place.open = null; v.wanted = deep.id; },
   "pane: long names, and no color": (v) => {

@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, landing, left, linksIn, local, mentioned, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -2096,8 +2096,8 @@ export default class Herdbook extends View {
   }
 
   // Agents write these, so nothing in them may load or open by itself.
-  markdown(id, text) {
-    return TextView.markdown(`body-${id}`, withoutImages(text)).raw_html(false).selectable(true)
+  markdown(id, text, selectable = true) {
+    return TextView.markdown(`body-${id}`, withoutImages(text)).raw_html(false).selectable(selectable)
       .on_link_click((url, cx) => { if (/^https?:\/\//i.test(url)) cx.open_url(url); });
   }
 
@@ -2107,21 +2107,30 @@ export default class Herdbook extends View {
     return prose(text).map((part, i) => (typeof part === "string" ? this.markdown(i ? `${id}/${i}` : id, part) : this.linkedText(`${id}/${i}`, part, t)));
   }
 
-  linkedText(id, lines, t) {
+  // What an option or a note says. Most of it has no Markdown in it, and stays
+  // as it is. An option is chosen with a click, so its text can't be selected.
+  inBrief(id, text, t, { height, selectable }) {
+    const el = v_flex().w_full().min_w(0).gap(4).line_height(height);
+    if (!marked(text)) return el.child(text);
+    return el.children(prose(text, !selectable).map((part, i) => (typeof part === "string" ? this.markdown(`${id}/${i}`, part, selectable) : this.linkedText(`${id}/${i}`, part, t, height))));
+  }
+
+  linkedText(id, lines, t, height = "21px") {
     let n = 0;
     const word = (run) => {
       const el = div().flex_none().child(run.text)
-        .when(run.as === "bold", (el) => el.font_semibold()).when(run.as === "italic", (el) => el.italic())
+        .when(run.as === "bold", (el) => el.font_semibold().text_color(t.foreground)) // the app's font may have one weight only
+        .when(run.as === "italic", (el) => el.italic())
         .when(run.as === "code", (el) => el.my(3).px(3).line_height("15px").rounded(4).bg(t.hover).font_family(settings().font ?? "Menlo").text_size(12));
       if (!run.url) return el;
       const key = `${id}-${n++}`;
       return HoverCard.new(`card-${key}`).open_delay(300).close_delay(150).content(this.card(run.url, t))
         .trigger(el.id(`link-${key}`).cursor_pointer().text_color(t.accent).underline().on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(run.url); }));
     };
-    const line = ({ atoms }) => h_flex().flex_1().min_w(0).flex_wrap().line_height("21px")
+    const line = ({ atoms }) => h_flex().flex_1().min_w(0).flex_wrap().line_height(height)
       .children(atoms.map(({ runs, space }) => h_flex().flex_none().children(runs.map(word)).when(space, (el) => el.child(div().flex_none().mr(-1).child(" ")))));
     return v_flex().w_full().gap(2).children(lines.map((l) => h_flex().w_full().items_start().pl(l.depth * 16)
-      .when(Boolean(l.mark), (el) => el.child(div().pl(8).min_w(18).pr(3).flex_none().line_height("21px").text_color(t.muted).child(l.mark))).child(line(l))));
+      .when(Boolean(l.mark), (el) => el.child(div().pl(8).min_w(18).pr(3).flex_none().line_height(height).text_color(t.muted).child(l.mark))).child(line(l))));
   }
 
   // What a page says about itself, and always where the link really leads.
@@ -2212,7 +2221,7 @@ export default class Herdbook extends View {
         .child(v_flex().flex_1().min_w(0).gap(3)
           .child(h_flex().w_full().items_start().gap(8).child(div().flex_1().min_w(0).line_height("18px").font_semibold().child(option.title))
             .when(Boolean(tag), (el) => el.child(div().flex_none().text_size(11.5).line_height("18px").text_color(task.assumed === i ? amber(t) : t.muted).child(tag))))
-          .when(Boolean(option.text), (el) => el.child(div().w_full().min_w(0).text_size(12.5).line_height("18px").text_color(t.muted).child(option.text)))))
+          .when(Boolean(option.text), (el) => el.child(div().w_full().min_w(0).text_size(12.5).text_color(t.muted).child(this.inBrief(`${id}-option-${i}`, option.text, t, { height: "18px", selectable: false }))))))
         .when(Boolean(look), (el) => el.child(this.picture(look, at, t, this.room() - 24, () => this.look(id))));
     });
   }
@@ -2228,7 +2237,7 @@ export default class Herdbook extends View {
         .child(div().flex_1().min_w(0).child(`${short(ask.by)} went with “${went.title}” and kept working. Keep it, or pick another: ${short(ask.by)} hears either way.`))] : []),
       ...(ask.options.filter((o) => o.picture).length > 1 ? [h_flex().justify_end().gap(6).text_size(12).child(this.link("compare", "Compare them large", t, () => this.look(task.id))).child(div().text_color(t.muted).child("c"))] : []),
       ...this.options(task, t),
-      ...(answer?.text ? [v_flex().gap(3).px(11).py(9).rounded(9).border_1().border_color(answer.option === null ? t.accent : t.border).child(this.small(t, answer.option === null ? "In your own words" : "Note")).child(div().w_full().min_w(0).line_height("19px").child(answer.text))] : []),
+      ...(answer?.text ? [v_flex().gap(3).px(11).py(9).rounded(9).border_1().border_color(answer.option === null ? t.accent : t.border).child(this.small(t, answer.option === null ? "In your own words" : "Note")).child(this.inBrief(`${task.id}-answer`, asTyped(answer.text), t, { height: "19px", selectable: true }))] : []),
     ];
   }
 

@@ -31,7 +31,7 @@ export const Button = { new: (id) => element(id) };
 export const HoverCard = { new: (id) => element(id) };
 // Its content is drawn above everything else, and only while there is any.
 export const Popup = { new(id, trigger) { const el = element(id).child(trigger); el.content = (menu) => el.child(menu); return el; } };
-export const TextView = { markdown: (id) => element(id) };
+export const TextView = { markdown: (id, text) => element(id).child(text) };
 export const ScrollHandle = { new: () => ({ asked: [], scroll_to_item(i) { this.asked.push(i); }, offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 368, height: 600 }) }) };
 
 export const focus = { now: null };
