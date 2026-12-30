@@ -3,7 +3,7 @@
 import { test, before, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BIN, DIR, HOLD, SENT } from "./host/use.js";
@@ -1235,12 +1235,19 @@ const WISH = join(DIR, "herdbook/focus.json");
 let asked = 0;
 async function point(what, { terminal = "t7", by = "auth/builder", at = Date.now() + ++asked } = {}) {
   mkdirSync(join(DIR, "herdbook"), { recursive: true });
-  writeFileSync(WISH, JSON.stringify({ [Array.isArray(what) ? "ids" : "id"]: what, terminal, by, at }));
+  // Replaced at once, as the command does it. The last answer may still be reading it.
+  writeFileSync(`${WISH}.asked`, JSON.stringify({ [Array.isArray(what) ? "ids" : "id"]: what, terminal, by, at }));
+  renameSync(`${WISH}.asked`, WISH);
   host.ran = [];
   host.props = { overlay: "o1" };
-  new Focus().init(null, now());
+  const cx = now();
+  const { after } = cx.timer;
+  let late;
+  cx.timer.after = (...args) => (late = after(...args));
+  new Focus().init(null, cx);
   host.props = {};
-  for (let i = 0; i < 20 && !host.ran.some(([what]) => what === "overlay.close"); i++) await new Promise((go) => setTimeout(go, 2));
+  for (const end = performance.now() + 5000; performance.now() < end && !host.ran.some(([what]) => what === "overlay.close");) await new Promise((go) => setTimeout(go, 2));
+  late.cancel(); // what a mod left behind goes when it closes
   assert.deepEqual(host.ran.pop(), ["overlay.close", "o1"], "open, the next one would only close it");
   assert.equal(host.closedAfter, null, "and before the agent hears anything");
   for (let i = 0; i < 40 && (!toldAgent() || panel.pointing); i++) { await settle(); await new Promise((go) => setTimeout(go, panel.pointing ? 20 : 2)); }

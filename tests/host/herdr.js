@@ -1,7 +1,7 @@
 // Stands in for the `herdr` module. Programs really run.
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 export const host = { spaces: [], shared: {}, ran: [], overlays: [], calls: [], watchers: [], panes: [], waiting: [], slow: 0, missing: false, deaf: false, full: false, columns: 160 };
 const colors = new Proxy({}, { get: () => "#112233" });
@@ -14,10 +14,11 @@ export const panes = () => host.panes;
 export const focused = () => host.focused ?? { terminal: "t7", tab: "b1" };
 export const layout = () => host.layout ?? null;
 export const readTextFile = (path) => readFile(path, "utf8").catch(() => null);
+// Herdr compares and replaces it at once, too.
 export async function writeTextFile(path, text, expected) {
-  if ((await readTextFile(path)) !== expected) throw new Error("stale");
-  await writeFile(`${path}.new`, text); // Herdr replaces it at once, too
-  await rename(`${path}.new`, path);
+  if ((existsSync(path) ? readFileSync(path, "utf8") : null) !== expected) throw new Error("stale");
+  writeFileSync(`${path}.new`, text);
+  renameSync(`${path}.new`, path);
 }
 export const keys = () => [];
 export const settings = () => ({ zoom: 1, dark: true });
