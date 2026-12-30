@@ -137,19 +137,34 @@ export function nextAsk(spaces, from, sort) {
   return { id: (next ?? all[0])?.id ?? null, waiting: waiting.length };
 }
 
-// What would be sent now: an option, a text or both. null: nothing yet.
-export function answerOf(task, { choice = null, text = "" } = {}) {
+// `many`: any number of the options can be picked, and several be recommended.
+export const advised = ({ many, recommended }, i) => (many ? many.includes(i) : recommended === i);
+
+// What would be sent now: an option, a text or both. null: nothing yet. Where any
+// number can be picked, none is an answer too, but only if you said so: `ticked`
+// is null until then.
+export function answerOf(task, { choice = null, ticked = null, text = "" } = {}) {
   const note = text.trim();
+  if (task.ask.many) {
+    const found = task.ask.options.flatMap((o, i) => (ticked?.includes(o.title) ? [i] : []));
+    const picked = found.length || ticked?.length === 0 ? found : null;
+    return picked || note ? { option: null, picked, text: note } : null;
+  }
   const picked = task.ask.options.findIndex((o) => o.title === choice);
   const option = picked >= 0 ? picked : note ? null : task.assumed;
   return option === null && !note ? null : { option, text: note };
 }
 
-export const answerArgs = (id, { option, text }) => ["answer", id, ...(option === null ? [] : ["--option", String(option + 1)]), ...(text ? ["--", text] : [])];
+export function answerArgs(id, { option, picked, text }) {
+  const all = picked ?? (option === null ? null : [option]);
+  const which = !all ? [] : all.length ? ["--option", all.map((i) => i + 1).join(",")] : ["--none"];
+  return ["answer", id, ...which, ...(text ? ["--", text] : [])];
+}
 
 // What the button says.
 export function answerLabel(task, answer) {
   const went = assumed(task);
+  if (answer?.picked) return answer.picked.length ? `Send ${answer.picked.length} of ${task.ask.options.length}` : "Send “None of them”";
   if (!went || !answer || answer.option === null) return "Send answer";
   return answer.option === task.assumed ? `Keep “${went.title}”` : `Change to “${task.ask.options[answer.option].title}”`;
 }
@@ -161,7 +176,7 @@ export function gist(task) {
   if (!isAsked(task)) return firstLine(task.body) || (pieces(task.body).map((p) => (p.movie ? "Movie" : "Picture"))[0] ?? "");
   const went = assumed(task);
   const n = ask.options.length;
-  return went ? `${short(ask.by)} went with “${went.title}”` : `${short(ask.by)} ${ask.by === "you" ? "ask" : "asks"}${n ? `, ${n} option${n > 1 ? "s" : ""}` : ""}`;
+  return went ? `${short(ask.by)} went with “${went.title}”` : `${short(ask.by)} ${ask.by === "you" ? "ask" : "asks"}${ask.many ? `, pick any of ${n}` : n ? `, ${n} option${n > 1 ? "s" : ""}` : ""}`;
 }
 
 // ms: an answer that is on its way for longer than this is held up. Herdr types

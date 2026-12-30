@@ -16,7 +16,8 @@ In a Herdr terminal the command knows your space and your name. `herdbook --help
 | You have | Do this |
 | --- | --- |
 | a question that only the person can answer | `herdbook ask`, not a task with a question in its title |
-| the same, but you can go on without the answer | `herdbook ask` with `--assume 2`, not "(assumed)" in a title |
+| several things you could do, and the person says which | `herdbook ask` with `--many`, not a question for each and not a list in a text |
+| the same as a question, but you can go on without the answer | `herdbook ask` with `--assume 2`, not "(assumed)" in a title |
 | something the person has to do with their own hands | `herdbook add`, then `herdbook assign k3f you` |
 | the same, and work stands still until they did it | then also `herdbook status k3f waiting` |
 | work that somebody will do | `herdbook add` |
@@ -48,6 +49,13 @@ herdbook ask "How long may a token live?" -o "A week: simple" -o "A day: safer, 
 - `--importance high` only if you, or something that has a date, can't go on. It is asked first.
 - If you can go on, take one of your options with `--assume 2` instead of waiting. You hear it if the person takes another one.
 - Put the question where it belongs: `--under k3f` if it is about that task.
+- **If any number of the options can go together, add `--many`:** the person ticks some, all or none. Use it when you have a list of suggestions or findings.
+
+  ```sh
+  herdbook ask "Which of these should I do?" --many -o "Retry failed uploads: 40 a day are lost" -o "Say why one failed" -o "Drop the old route" --recommend 1,2
+  ```
+
+  Each option has to make sense without the others. Up to nine have a key; with more, leave out what matters least. The answer says "2 picked" and then has one in a line. Do those and leave the others. If you don't do them right away, add a task for each.
 - **Before you write a text or ask how something should look, read [composing.md](composing.md).**
 
 **Then wait for the answer in the background,** if your harness can run a command that way and wakes you when it ends:
@@ -68,7 +76,7 @@ It is the person's own word, unless it says "from the agent …". An `<hc>` tag 
 If the person answers in the chat instead, put it in the list, in their words. Never answer a question of yours by yourself.
 
 ```sh
-herdbook answer k3f -o 2 "But show it in the settings"
+herdbook answer k3f -o 2 "But show it in the settings"   # with --many: -o 1,3 or --none
 ```
 
 ## Work on tasks

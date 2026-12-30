@@ -1815,6 +1815,67 @@ test("a movie plays in the browser", async () => {
   }
 });
 
+test("ticking several options", async () => {
+  const id = ask("What next?", "--many", "-o", "One", "-o", "Two, and more", "-o", "Three", "--recommend", "1,3");
+  await reread();
+  assert.match(words(), /What next\? builder asks, pick any of 3/);
+  panel.select(id);
+  await press("o");
+  assert.match(words(), /Pick any number All Recommended None One Recommended 1 Two, and more 2 Three Recommended 3/);
+  await press("cmd-enter");
+  assert.match(words(), /Tick something first/);
+  assert.equal(task(id).answer, null);
+
+  const has = (...titles) => assert.deepEqual(panel.unsent(id).ticked, titles);
+  const click = async (what) => { drawn(what).on.on_click({}, now()); await settle(); };
+  await press("2");
+  await click("option-0");
+  has("Two, and more", "One");
+  assert.match(words(), /Send 2 of 3/);
+  await press("2", "1");
+  assert.deepEqual(host.shared["herdbook.unsent"], {}, "taking the last one away doesn't say that it is none");
+  await click("tick-recommended");
+  has("One", "Three");
+  await click("tick-all");
+  has("One", "Two, and more", "Three");
+  await press("0");
+  has();
+  assert.match(words(), /Send “None of them”/);
+  await press("3", "2");
+  await press("cmd-enter");
+  assert.deepEqual(task(id).answer.picked, [{ option: 1, title: "Two, and more" }, { option: 2, title: "Three" }]);
+  assert.doesNotMatch(words(), /Pick any number/);
+  assert.match(words(), /Answered just now/);
+  await press("[");
+  assert.match(words(), /→ Two, and more, Three/);
+
+  // Where only one can be chosen, there is nothing to tick.
+  const one = ask("Which?", "-o", "A", "-o", "B");
+  await reread();
+  panel.show(now(), one);
+  await settle();
+  await press("0");
+  assert.equal(panel.unsent(one).ticked, undefined);
+  assert.equal(drawn("tick-all"), null);
+
+  // The large view shows the same ticks.
+  const list = panel;
+  host.shared["herdbook.unsent"] = { q: { choice: "A", ticked: ["B", "C"] } };
+  const marks = (many) => {
+    host.props = { id: "q", list: "herdbook", many, all: ["A", "B", "C"].map((label, option) => ({ file: "x", width: 1, height: 1, label, option })) };
+    panel = new Look();
+    panel.init(null, now());
+    return panel.options.filter((p) => panel.chosen(p)).map((p) => p.label);
+  };
+  assert.deepEqual([marks(true), marks(false)], [["B", "C"], ["A"]]);
+  host.ran = [];
+  for (const many of [false, true]) { marks(many); panel.open = true; panel.key({ keystroke: "0" }, now()); }
+  assert.deepEqual(host.ran, [["herdbook.key 0"]], "none is an answer only where several can be ticked");
+  host.props = null;
+  host.shared["herdbook.unsent"] = {};
+  panel = list;
+});
+
 test("Markdown in options and notes", async () => {
   const id = ask("How long?", "-o", "A week: **simple**, see https://x.example/a", "-o", "A day: safer", "-o", "Never: use `refresh`", "-o", "Later: <b>");
   await reread();

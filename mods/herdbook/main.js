@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -36,7 +36,7 @@ const COLORS = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#
 const KEYS = [
   ["Move between tasks", "↑ ↓  or  j k"], ["Fold, or go to the parent", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
   ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Add a description while you type a title", "⇧↩"],
-  ["Next question for you", "n"], ["Clear the highlight", "x"], ["Choose an option, send the answer", "1 2 3  ⌘↩"],
+  ["Next question for you", "n"], ["Clear the highlight", "x"], ["Choose or tick an option, send the answer", "1 2 3  ⌘↩"], ["None of them, where you can tick several", "0"],
   ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"],
   ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["See its pictures and movies large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
   ["Outline, or by status", "v"], ["Grouping and sorting", "⇧V"], ["Hide finished tasks", "d"],
@@ -629,7 +629,7 @@ export default class Herdbook extends View {
     const had = shared(`${NAME}.unsent`) ?? {};
     const all = Object.fromEntries(Object.entries(had).filter(([x]) => x !== id && isAsked(this.get(x)?.task)));
     const next = { ...had[id], ...more };
-    if (more && isAsked(this.get(id)?.task) && (next.choice || next.text?.trim())) all[id] = next;
+    if (more && isAsked(this.get(id)?.task) && (next.choice || next.ticked || next.text?.trim())) all[id] = next;
     if (JSON.stringify(all) !== JSON.stringify(had)) setShared(`${NAME}.unsent`, all);
   }
 
@@ -663,9 +663,21 @@ export default class Herdbook extends View {
   keepNote() { if (this.saying) this.setUnsent(this.saying, { text: (this.filled = this.say.value()) }); }
 
   choose(cx, id, i) {
-    const option = this.get(id).task.ask.options[i];
-    if (!option) return;
-    this.setUnsent(id, { choice: this.unsent(id).choice === option.title ? null : option.title });
+    const { ask } = this.get(id).task;
+    const title = ask.options[i]?.title;
+    if (!title) return;
+    const { choice, ticked } = this.unsent(id);
+    if (!ask.many) this.setUnsent(id, { choice: choice === title ? null : title });
+    else if (ticked?.includes(title)) this.setUnsent(id, { ticked: ticked.length > 1 ? ticked.filter((x) => x !== title) : null });
+    else this.setUnsent(id, { ticked: [...(ticked ?? []), title] });
+    cx.notify();
+  }
+
+  // Ticks these, and only these. None of them has to be said: see answerOf().
+  tickOnly(cx, id, which) {
+    const { ask } = this.get(id).task;
+    if (!ask.many) return;
+    this.setUnsent(id, { ticked: ask.options.filter((_o, i) => which(i)).map((o) => o.title) });
     cx.notify();
   }
 
@@ -673,7 +685,7 @@ export default class Herdbook extends View {
     const { task } = this.get(id);
     if (!isAsked(task) || this.acting.has(id)) return;
     const answer = answerOf(task, this.unsent(id));
-    if (!answer) return this.tell(cx, task.ask.options.length ? "Choose an option first, or write an answer" : "Write an answer first", { bad: true });
+    if (!answer) return this.tell(cx, task.ask.many ? "Tick something first, or write an answer" : task.ask.options.length ? "Choose an option first, or write an answer" : "Write an answer first", { bad: true });
     this.act(cx, () => answerArgs(id, answer), { id, done: () => { this.setUnsent(id, null); this.filled = null; } });
   }
 
@@ -1407,6 +1419,7 @@ export default class Herdbook extends View {
     });
     const keys = {
       ...Object.fromEntries([...Array(9).keys()].map((i) => [String(i + 1), onAsk((id) => this.choose(cx, id, i))])),
+      0: onAsk((id) => this.tickOnly(cx, id, () => false)),
       "cmd-enter": onAsk((id) => this.send(cx, id)), n: () => this.nextAsk(cx),
       down, j: down, up, k: up, left: out, h: out, right: into, l: into,
       home: () => to(0), end: () => go(rows.length - 1, -1),
@@ -2225,19 +2238,23 @@ export default class Herdbook extends View {
   options(task, t) {
     const { id, ask, answer } = task;
     const open = isAsked(task);
-    const chosen = open ? answerOf(task, this.unsent(id))?.option : answer?.option;
+    const now = open ? answerOf(task, this.unsent(id)) : answer;
+    const chosen = now?.picked?.map((p) => p.option ?? p) ?? [now?.option]; // where an answer has them, they have their titles
+    const box = (on) => div().size(16).mt(1).flex_none().flex().items_center().justify_center().rounded(4).border_1().border_color(on ? t.accent : t.dim).when(on, (el) => el.bg(t.accent).child(icon("check", 11, readable(t.accent, t.accent_foreground, t.foreground, t.background))));
+    const number = (on, i) => div().size(18).flex_none().flex().items_center().justify_center().rounded(5).border_1().border_color(on ? t.accent : t.border).text_size(11).text_color(on ? t.foreground : t.muted).child(String(i + 1));
     return ask.options.map((option, i) => {
-      const on = chosen === i;
-      const tag = task.assumed === i ? `${short(ask.by)} went with this` : ask.recommended === i ? "Recommended" : null;
+      const on = chosen.includes(i);
+      const tag = task.assumed === i ? `${short(ask.by)} went with this` : advised(ask, i) ? "Recommended" : null;
       const look = pictureOf(option.picture, option.title, option.movie);
       const at = this.pictures(task).findIndex((p) => p.option === i);
       return v_flex().id(`option-${i}`).w_full().flex_none().gap(9).px(11).py(9).rounded(9).border_1().border_color(on ? t.accent : t.input).bg(on ? fade(t.accent, "24") : fade(t.hover, "00"))
         .when(open, (el) => el.cursor_pointer().when(!on, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => this.choose(cx, id, i)))
         .when(!open && !on, (el) => el.opacity(0.6))
-        .child(h_flex().w_full().items_start().gap(10).child(div().size(18).flex_none().flex().items_center().justify_center().rounded(5).border_1().border_color(on ? t.accent : t.border).text_size(11).text_color(on ? t.foreground : t.muted).child(String(i + 1)))
+        .child(h_flex().w_full().items_start().gap(10).child(ask.many ? box(on) : number(on, i))
         .child(v_flex().flex_1().min_w(0).gap(3)
           .child(h_flex().w_full().items_start().gap(8).child(div().flex_1().min_w(0).line_height("18px").font_semibold().child(option.title))
-            .when(Boolean(tag), (el) => el.child(div().flex_none().text_size(11.5).line_height("18px").text_color(task.assumed === i ? amber(t) : t.muted).child(tag))))
+            .when(Boolean(tag), (el) => el.child(div().flex_none().text_size(11.5).line_height("18px").text_color(task.assumed === i ? amber(t) : t.muted).child(tag)))
+            .when(Boolean(ask.many), (el) => el.child(div().min_w(14).flex_none().text_right().text_size(11).line_height("18px").text_color(t.muted).child(String(i + 1)))))
           .when(Boolean(option.text), (el) => el.child(div().w_full().min_w(0).text_size(12.5).text_color(t.muted).child(this.inBrief(`${id}-option-${i}`, option.text, t, { height: "18px", selectable: false }))))))
         .when(Boolean(look), (el) => el.child(this.picture(look, at, t, this.room() - 24, (cx) => this.showOne(cx, id, look))));
     });
@@ -2253,9 +2270,17 @@ export default class Herdbook extends View {
         .child(div().h(18).flex_none().flex().items_center().child(icon("check", 12, amber(t))))
         .child(div().flex_1().min_w(0).child(`${short(ask.by)} went with “${went.title}” and kept working. Keep it, or pick another: ${short(ask.by)} hears either way.`))] : []),
       ...(ask.options.filter((o) => o.picture).length > 1 ? [h_flex().justify_end().gap(6).text_size(12).child(this.link("compare", "Compare them large", t, () => this.look(task.id))).child(div().text_color(t.muted).child("c"))] : []),
+      ...(ask.many && open ? [this.tickRow(task, t)] : []),
       ...this.options(task, t),
-      ...(answer?.text ? [v_flex().gap(3).px(11).py(9).rounded(9).border_1().border_color(answer.option === null ? t.accent : t.border).child(this.small(t, answer.option === null ? "In your own words" : "Note")).child(this.inBrief(`${task.id}-answer`, asTyped(answer.text), t, { height: "19px", selectable: true }))] : []),
+      ...(answer?.text ? [v_flex().gap(3).px(11).py(9).rounded(9).border_1().border_color(answer.choice ? t.border : t.accent).child(this.small(t, answer.choice ? "Note" : "In your own words")).child(this.inBrief(`${task.id}-answer`, asTyped(answer.text), t, { height: "19px", selectable: true }))] : []),
     ];
+  }
+
+  // Above options that you can tick as you like.
+  tickRow({ id, ask }, t) {
+    const all = [["All", () => true], ...(ask.many.length ? [["Recommended", (i) => ask.many.includes(i)]] : []), ["None", () => false]];
+    return h_flex().w_full().gap(12).items_center().text_size(12).child(div().flex_1().min_w(0).text_color(t.muted).child("Pick any number"))
+      .children(all.map(([label, which]) => this.link(`tick-${label.toLowerCase()}`, label, t, (cx) => this.tickOnly(cx, id, which))));
   }
 
   // For a note, or for an answer that isn't among the options.
@@ -2347,7 +2372,7 @@ export default class Herdbook extends View {
 
   // All of a task's pictures: what its options look like, then those in its text.
   pictures(task) {
-    const options = (task.ask?.options ?? []).flatMap((o, option) => { const one = pictureOf(o.picture, o.title, o.movie); return one ? [{ ...one, option, note: task.ask.recommended === option ? "Recommended" : null }] : []; });
+    const options = (task.ask?.options ?? []).flatMap((o, option) => { const one = pictureOf(o.picture, o.title, o.movie); return one ? [{ ...one, option, note: advised(task.ask, option) ? "Recommended" : null }] : []; });
     return [...options, ...pieces(task.body).filter((p) => p.file)];
   }
 
@@ -2356,7 +2381,7 @@ export default class Herdbook extends View {
     const { task } = this.get(id) ?? {};
     const all = task ? this.pictures(task) : [];
     if (!all.length || !shelf()) return;
-    const props = { list: NAME, folder: shelf(), id, title: task.title, all, at, open: isAsked(task), command: [BIN, ...(DIR ? ["--dir", DIR] : [])] };
+    const props = { list: NAME, folder: shelf(), id, title: task.title, all, at, open: isAsked(task), many: Boolean(task.ask?.many), command: [BIN, ...(DIR ? ["--dir", DIR] : [])] };
     openOverlay({ mod: LOOK, kind: "dialog", width: 0.94, height: 0.92, props });
   }
 

@@ -1,6 +1,6 @@
 //! The rules of the list: what finishing, reopening, moving and so on mean.
 
-use crate::book::{Answer, Ask, Book, Choice, Id, Slot, Status, Task, Terminal};
+use crate::book::{Answer, Ask, Book, Choice, Id, Picked, Slot, Status, Task, Terminal};
 use crate::store::{Fresh, Result, Space};
 use std::cmp::Reverse;
 
@@ -150,7 +150,10 @@ pub struct Question {
     pub by: String,
     pub from: Option<Terminal>,
     pub options: Vec<Choice>,
-    pub recommended: Option<usize>,
+    /// Any number of them can be picked.
+    pub many: bool,
+    /// One at most, unless many can be picked.
+    pub recommended: Vec<usize>,
     pub assumed: Option<usize>,
     /// Its number elsewhere, when it comes from another list.
     pub num: Option<i64>,
@@ -185,7 +188,13 @@ pub fn ask(
     let label = format!("Ask {}", name(book, id));
     let space = book.space(id).ok_or_else(|| missing(id))?.clone();
     let root = top(spaces, &space);
-    for i in [new.recommended, new.assumed].into_iter().flatten() {
+    if new.many && new.options.is_empty() {
+        return Err("there is nothing to pick from. Give it options".into());
+    }
+    if !new.many && new.recommended.len() > 1 {
+        return Err("only one option can be recommended, unless many can be picked".into());
+    }
+    for &i in new.recommended.iter().chain(&new.assumed) {
         if i >= new.options.len() {
             return Err(no_option(i, &new.options).into());
         }
@@ -222,7 +231,8 @@ pub fn ask(
         by: new.by,
         from: new.from,
         options: new.options,
-        recommended: new.recommended,
+        recommended: (new.recommended.first().copied()).filter(|_| !new.many),
+        many: new.many.then_some(new.recommended),
     });
     task.assumed = new.assumed;
     if task.status == Status::Waiting {
@@ -292,10 +302,12 @@ fn answered(book: &Book, id: &str) -> String {
 }
 
 /// Answers a question with one of its options, in other words, or with both.
+/// When many can be picked, `options` are all of those, and none is an answer
+/// too. None as a whole: no word about the options.
 pub fn answer(
     book: &mut Book,
     id: &str,
-    option: Option<usize>,
+    options: Option<Vec<usize>>,
     text: Option<String>,
     by: &str,
 ) -> Result<String> {
@@ -307,16 +319,32 @@ pub fn answer(
     if on.answer.is_some() {
         return Err(answered(book, id).into());
     }
-    if option.is_none() && text.is_none() {
-        return Err("choose an option or write an answer".into());
+    let mut options = options;
+    if let Some(all) = &mut options {
+        all.sort_unstable();
+        all.dedup();
     }
-    let choice = match option {
-        Some(i) => Some(
-            ask.options
-                .get(i)
-                .ok_or_else(|| no_option(i, &ask.options))?,
-        ),
-        None => None,
+    let named = |&i: &usize| {
+        let title = (ask.options.get(i)).map(|o| o.title.clone());
+        title.ok_or_else(|| no_option(i, &ask.options))
+    };
+    let (option, choice, picked) = match &options {
+        None if text.is_none() => return Err("choose an option or write an answer".into()),
+        None => (None, None, None),
+        Some(all) if ask.many.is_some() => {
+            let titles = all.iter().map(named).collect::<Result<Vec<_>, _>>()?;
+            let line = match titles.is_empty() {
+                true => "None of them".to_string(),
+                false => titles.join(", "),
+            };
+            let picked = all.iter().zip(titles);
+            let picked = picked.map(|(&option, title)| Picked { option, title });
+            (None, Some(line), Some(picked.collect()))
+        }
+        Some(all) => match all[..] {
+            [i] => (Some(i), Some(named(&i)?), None),
+            _ => return Err("it asks for one of its options, or for your own words".into()),
+        },
     };
     let label = match on.assumed {
         None => format!("Answer {label}"),
@@ -325,7 +353,8 @@ pub fn answer(
     };
     let answer = Answer {
         option,
-        choice: choice.map(|c| c.title.clone()),
+        choice,
+        picked,
         text,
         by: by.to_string(),
     };

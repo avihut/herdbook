@@ -115,11 +115,16 @@ enum Cmd {
         /// Something to choose, as "Title: why". Give it once for each
         #[arg(long = "option", short = 'o', value_name = "OPTION")]
         options: Vec<String>,
-        /// Which option you would take: 1 for the first
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
-        recommend: Option<u16>,
+        /// Any number of the options can be picked, such as the things to do next
+        /// out of several. The answer says which
+        #[arg(long)]
+        many: bool,
+        /// Which option you would take: 1 for the first. With --many, all of
+        /// them, as 1,3
+        #[arg(long, value_name = "N", value_delimiter = ',', value_parser = clap::value_parser!(u16).range(1..))]
+        recommend: Vec<u16>,
         /// Go on with this option for now. Whoever answers can still change it
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
+        #[arg(long, value_name = "N", conflicts_with = "many", value_parser = clap::value_parser!(u16).range(1..))]
         assume: Option<u16>,
         /// What an option looks like, as 1=shot.png, or how it moves, as 1=steps.mp4.
         /// Give it once for each. PNG, JPEG or MP4, 10 MB at most
@@ -153,11 +158,15 @@ enum Cmd {
     /// Answer a question: with an option, in your own words, or both
     Answer {
         id: Id,
-        #[arg(required_unless_present = "option")]
+        #[arg(required_unless_present_any = ["option", "none"])]
         text: Vec<String>,
-        /// The option to take: 1 for the first
-        #[arg(long, short = 'o', value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
-        option: Option<u16>,
+        /// The option to take: 1 for the first. If many can be picked, all of
+        /// them, as 1,3
+        #[arg(long, short = 'o', value_name = "N", value_delimiter = ',', value_parser = clap::value_parser!(u16).range(1..))]
+        option: Vec<u16>,
+        /// None of the options, if many can be picked
+        #[arg(long, conflicts_with = "option")]
+        none: bool,
     },
     /// Show what waits on the person: questions and tasks, in this space's project
     Waiting {
@@ -845,6 +854,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         Cmd::Ask {
             title,
             options,
+            many,
             recommend,
             assume,
             picture,
@@ -864,8 +874,11 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             let by = at.by();
             let body = file.map(|f| read(f, shelf)).transpose()?;
             let title = title.join(" ");
-            let index = |n: Option<u16>| n.map(|n| usize::from(n) - 1);
-            let assumed = index(assume);
+            let assumed = assume.map(place);
+            let mut recommended: Vec<_> = recommend.into_iter().map(place).collect();
+            if recommended.is_empty() {
+                recommended.extend(assumed);
+            }
             let options = options.iter().map(|o| ops::choice(o));
             let mut options = options.collect::<Result<Vec<_>>>()?;
             for (n, file) in &picture {
@@ -884,7 +897,8 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 from: at.terminal(),
                 by: by.clone(),
                 options,
-                recommended: index(recommend).or(assumed),
+                many,
+                recommended,
                 assumed,
                 num: number,
             };
@@ -914,12 +928,18 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 ops::ask(book, &spaces, fresh, &id, question)
             })?
         }
-        Cmd::Answer { id, text, option } => {
+        Cmd::Answer {
+            id,
+            text,
+            option,
+            none,
+        } => {
             let by = at.by();
             let text = Some(text.join(" ").trim().to_string()).filter(|t| !t.is_empty());
-            let option = option.map(|n| usize::from(n) - 1);
+            let options: Vec<_> = option.into_iter().map(place).collect();
+            let options = (none || !options.is_empty()).then_some(options);
             store.change(&by, now, |book, _| {
-                ops::answer(book, &id, option, text, &by)
+                ops::answer(book, &id, options, text, &by)
             })?
         }
         Cmd::Add {
@@ -1193,6 +1213,11 @@ fn keep(text: &str, base: &Path, shelf: &Shelf) -> Result<Option<String>> {
     Ok((!text.is_empty()).then_some(text))
 }
 
+/// Where the option with this number is.
+fn place(n: u16) -> usize {
+    usize::from(n) - 1
+}
+
 /// "2=shot.png"
 fn numbered(text: &str) -> std::result::Result<(usize, PathBuf), String> {
     let found = text.split_once('=').and_then(|(n, file)| {
@@ -1219,19 +1244,26 @@ fn text(task: &book::Task, shelf: &Shelf) -> String {
 /// The options and the answer, below a question's text.
 fn question(task: &book::Task, shelf: &Shelf) -> String {
     let mut out = String::new();
+    let many = task.ask.as_ref().is_some_and(|a| a.many.is_some());
+    let picked = task.answer.iter().flat_map(|a| &a.picked).flatten();
+    let picked: Vec<_> = picked.map(|p| p.option).collect();
     for (i, option) in task.ask.iter().flat_map(|a| &a.options).enumerate() {
-        let is = |n: Option<usize>| n == Some(i);
-        let more = match task.ask.as_ref().is_some_and(|a| is(a.recommended)) {
-            _ if is(task.assumed) => " (went on with this)",
+        let more = match task.ask.as_ref().is_some_and(|a| a.recommends(i)) {
+            _ if task.assumed == Some(i) => " (went on with this)",
             true => " (recommended)",
             false => "",
         };
-        out += &format!(
-            "{}{}. {}{more}\n",
-            if i == 0 { "\n" } else { "" },
-            i + 1,
-            option.title
-        );
+        out += match (i, many) {
+            (0, true) => "\nAny number can be picked:\n\n",
+            (0, false) => "\n",
+            _ => "",
+        };
+        let tick = match picked.contains(&i) {
+            _ if !many => "",
+            true => "[x] ",
+            false => "[ ] ",
+        };
+        out += &format!("{}. {tick}{}{more}\n", i + 1, option.title);
         if let Some(text) = &option.text {
             out += &format!("   {}\n", text.replace('\n', "\n   "));
         }
@@ -1259,7 +1291,7 @@ fn playing(task: &book::Task, shelf: &Shelf, movie: &str) -> Result<Vec<Movie>> 
         .filter_map(|(i, o)| {
             Some(Movie {
                 title: format!("{}. {}", i + 1, o.title),
-                note: match ask.and_then(|a| a.recommended) == Some(i) {
+                note: match ask.is_some_and(|a| a.recommends(i)) {
                     true => "Recommended",
                     false => "",
                 },

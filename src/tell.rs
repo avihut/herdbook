@@ -87,7 +87,14 @@ pub fn words(
                 "you" => String::new(),
                 by => format!(" from the agent {by}"),
             };
-            let gist = answer.gist();
+            // One in a line: a title can have commas of its own.
+            let list = answer.picked.as_ref().filter(|all| !all.is_empty());
+            let gist = match list {
+                Some(all) => all.iter().fold(format!("{} picked", all.len()), |out, p| {
+                    format!("{out}\n{}. {}", p.option + 1, p.title)
+                }),
+                None => answer.gist().to_string(),
+            };
             let note = match (&answer.choice, &answer.text) {
                 (Some(_), Some(text)) => format!("\nNote: {text}"),
                 _ => String::new(),

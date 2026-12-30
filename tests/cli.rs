@@ -829,6 +829,76 @@ fn asking_and_answering() {
 }
 
 #[test]
+fn picking_several() {
+    let dir = desk();
+    let run = |args: &[&str]| ok(&dir, &[&["--space", "auth"], args].concat());
+    let no = |args: &[&str], why: &str| {
+        let out = fails(&dir, &[&["--space", "auth"], args].concat());
+        assert!(out.contains(why), "{args:?}: {out}");
+    };
+    let ask = |more: &[&str]| {
+        let options = ["-o", "Retry, twice: a", "-o", "Say why", "-o", "Nothing"];
+        run(&[&["ask", "What next?"], &options[..], more].concat())
+    };
+    ask(&["--many", "--recommend", "1,3"]);
+    let shown = run(&["show", "1"]);
+    assert!(
+        shown.ends_with(
+            "\nAny number can be picked:\n\n1. [ ] Retry, twice (recommended)\n   a\n\
+             2. [ ] Say why\n3. [ ] Nothing (recommended)\n"
+        ),
+        "{shown}"
+    );
+    no(&["answer", "1", "-o", "1,4"], "only 1 to 3");
+    no(&["answer", "1", "-o", "1", "--none"], "cannot be used");
+    run(&["answer", "1", "-o", "3,1", "-o", "1", "Soon"]);
+    let shown = run(&["show", "1"]);
+    assert!(
+        shown.contains("2. [ ] Say why\n3. [x] Nothing (recommended)"),
+        "{shown}"
+    );
+    assert!(
+        shown.ends_with("Answer from you: Retry, twice, Nothing\nNote: Soon\n"),
+        "{shown}"
+    );
+    assert_eq!(
+        run(&["wait", "1"]),
+        "Answer to #1 “What next?”: 2 picked\n1. Retry, twice\n3. Nothing\nNote: Soon\n"
+    );
+    let json: Value = serde_json::from_str(&run(&["--json", "show", "1"])).unwrap();
+    assert_eq!(json["ask"]["many"], serde_json::json!([0, 2]));
+    assert_eq!(
+        json["answer"]["picked"][1],
+        serde_json::json!({ "option": 2, "title": "Nothing" })
+    );
+
+    ask(&["--many"]);
+    run(&["answer", "2", "--none"]);
+    assert_eq!(
+        run(&["wait", "2"]),
+        "Answer to #2 “What next?”: None of them\n"
+    );
+    ask(&["--many"]);
+    run(&["answer", "3", "Something else"]);
+    assert_eq!(
+        run(&["wait", "3"]),
+        "Answer to #3 “What next?”: Something else\n"
+    );
+
+    // Where one is asked for, only one can be taken.
+    ask(&[]);
+    no(&["answer", "4", "-o", "1,2"], "asks for one");
+    no(&["answer", "4", "--none"], "asks for one");
+    let two = ["ask", "What?", "-o", "A", "-o", "B", "--recommend", "1,2"];
+    no(&two, "only one option can be recommended");
+    no(&["ask", "What?", "--many"], "nothing to pick from");
+    no(
+        &["ask", "What?", "-o", "A", "--many", "--assume", "1"],
+        "cannot be used",
+    );
+}
+
+#[test]
 fn pictures_are_kept_beside_the_list() {
     let dir = desk();
     let png = |name: &str, side: u32| {

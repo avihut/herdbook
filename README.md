@@ -80,8 +80,8 @@ Undid 3 changes
 | `highlight ID...`, `highlight --off` | light up some tasks in the list, such as the four that matter most, or take that away |
 | `add TITLE [--text TEXT] [--under ID] [--importance high]`, `edit ID TITLE [--text TEXT]`, `body ID < notes.md` | write |
 | `start`, `done`, `reopen`, `status ID waiting\|landed\|parked\|dropped` | status |
-| `ask TITLE -o "OPTION: why" [--recommend N] [--assume N] [--importance high] [--picture N=FILE] [--still N=FILE]` | put a [decision](docs/design.md#decisions-and-bodies) in the list |
-| `waiting`, `answer ID [-o N] [TEXT]`, `wait ID` | what waits for an answer, answer it, wait for the answer |
+| `ask TITLE -o "OPTION: why" [--many] [--recommend N] [--assume N] [--importance high] [--picture N=FILE] [--still N=FILE]` | put a [decision](docs/design.md#decisions-and-bodies) in the list |
+| `waiting`, `answer ID [-o N\|--none] [TEXT]`, `wait ID` | what waits for an answer, answer it, wait for the answer |
 | `assign ID [NAME]`, `importance ID low\|normal\|high` | who, and how urgent |
 | `move ID --under\|--before\|--after ID`, `remove ID` | arrange |
 | `plan [ROW]`, `add --plan ROW` | the [plan](docs/design.md#the-plan) in git, and tasks made from it |

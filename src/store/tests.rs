@@ -57,9 +57,14 @@ impl Desk {
             match dice.roll(kinds) {
                 // A question isn't ticked off, it is answered.
                 2 | 3 if on.open_question() => {
-                    let option = (dice.roll(3) > 0).then(|| dice.roll(2));
-                    let text = option.is_none().then(|| format!("Answer {now}"));
-                    ops::answer(book, &id, option, text, by)
+                    let many = on.ask.is_some_and(|a| a.many.is_some());
+                    let options = match dice.roll(3) {
+                        0 => None,
+                        _ if many => Some((0..2).filter(|_| dice.roll(2) == 0).collect()),
+                        _ => Some(vec![dice.roll(2)]),
+                    };
+                    let text = options.is_none().then(|| format!("Answer {now}"));
+                    ops::answer(book, &id, options, text, by)
                 }
                 0 | 1 => ops::add(
                     book,
@@ -214,7 +219,8 @@ fn question(by: &str, assumed: Option<usize>) -> ops::Question {
         options: ["One: first", "Two"]
             .map(|o| ops::choice(o).unwrap())
             .into(),
-        recommended: Some(0),
+        many: false,
+        recommended: vec![0],
         assumed,
         num: None,
     }
@@ -232,7 +238,15 @@ fn askers_hear_the_last_word() {
         for slot in desk.spaces.clone().into_iter().map(Slot::Space) {
             for _ in 0..4 {
                 let assumed = (dice.roll(3) == 0).then_some(0);
-                ask(&mut desk.store, &slot, "agent", 1, assumed);
+                let id = ask(&mut desk.store, &slot, "agent", 1, assumed);
+                if assumed.is_none() && dice.roll(2) == 0 {
+                    let made = desk.store.change("agent", 1, |book, _| {
+                        let ask = ops::task(book, &id)?.ask.as_mut().unwrap();
+                        ask.many = Some(vec![0]);
+                        Ok("Ask".into())
+                    });
+                    made.unwrap();
+                }
             }
         }
         let mut last: HashMap<Id, String> = HashMap::new();
@@ -625,7 +639,7 @@ fn ask(store: &mut Store, slot: &Slot, by: &str, now: i64, assumed: Option<usize
 fn answer(store: &mut Store, now: i64, id: &str, option: usize) {
     store
         .change("you", now, |book, _| {
-            ops::answer(book, id, Some(option), None, "you")
+            ops::answer(book, id, Some(vec![option]), None, "you")
         })
         .unwrap();
 }

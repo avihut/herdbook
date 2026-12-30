@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -280,6 +280,20 @@ test("what an answer would be", () => {
   // Words alone are an answer of their own, and not a note to what it went on with.
   assert.deepEqual(answerOf(went, { text: "Neither" }), { option: null, text: "Neither" });
   assert.equal(answerLabel(went, answerOf(went, { text: "Neither" })), "Send answer");
+});
+
+test("what an answer would be where any number can be picked", () => {
+  const open = asked("q", { ask: { ...asked("q").ask, options: ["A", "B", "C"].map((title) => ({ title, text: null })), recommended: null, many: [0, 2] } });
+  assert.deepEqual([0, 1, 2].map((i) => advised(open.ask, i)), [true, false, true]);
+  assert.deepEqual([0, 1].map((i) => advised(asked("q").ask, i)), [false, true]);
+  const would = (unsent) => { const a = answerOf(open, unsent); return a && [answerArgs("q", a).slice(2), answerLabel(open, a)]; };
+  assert.equal(would({}), null, "what is recommended isn't ticked");
+  assert.equal(would({ choice: "A" }), null, "from when it asked for one");
+  assert.equal(would({ ticked: ["gone"] }), null, "which isn't the same as none of them");
+  assert.deepEqual(would({ ticked: ["C", "A", "gone"], text: " x" }), [["--option", "1,3", "--", "x"], "Send 2 of 3"]);
+  assert.deepEqual(would({ ticked: [] }), [["--none"], "Send “None of them”"]);
+  assert.deepEqual(would({ text: "Something else" }), [["--", "Something else"], "Send answer"]);
+  assert.equal(gist(open), "builder asks, pick any of 3");
 });
 
 test("what the list says about a question", () => {

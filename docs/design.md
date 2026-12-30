@@ -148,6 +148,10 @@ A question is a task, so it can be moved, nested and assigned like any other.
 - It has a number, counted per project and never given out twice. `#12` is how you and the agents speak of it.
 - Its checkbox shows `?` until it is answered. It can't be ticked off: `space` opens it. Finishing the task above closes it without an answer.
 - `1` `2` `3` choose, `⌘↩` sends, `n` goes to the next one. Choosing does nothing until it is sent, one option can be recommended, and none is preselected. There is always a field for a note, or for an answer that isn't on the list. What isn't sent yet is kept when you look at something else.
+- **Pick any:** some questions come with a list, such as what to do next, and any part of it can be the answer (`herdbook ask --many`). Then each option has a checkbox, and its number still ticks it. Several can be recommended. "All", "Recommended" and "None" are above them, and `0` is none.
+  - Nothing is ticked at first, and what is recommended isn't either: sending it unread would be the agent's answer and not yours. Taking the last tick away is no answer. "None" is one, since you said so.
+  - The agent hears how many you picked and then one in a line, with the number of each. No task is made from them by itself.
+  - It doesn't go with `--assume`: nobody can go on with a list that hasn't been picked from.
 - **Assumed:** an agent that can't wait goes on with one of its options and says which (`herdbook ask --assume 1`). Its checkbox has a dashed tick, and it doesn't count as waiting. You keep the choice or change it, and the agent hears either.
 - `herdbook waiting` lists what waits in the project. A button that opens the list can show how many there are.
 

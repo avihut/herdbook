@@ -4,11 +4,11 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button } from "gpui-base";
 import { closeOverlay, exec, props, run, settings, shared, theme } from "herdr";
-import { fade, fitted } from "./lib.js";
+import { fade, fitted, readable } from "./lib.js";
 
 export default class Look extends View {
   init(_props, cx) {
-    const { all = [], at = null, command, folder, id, list, open, overlay, title } = props() ?? {};
+    const { all = [], at = null, command, folder, id, list, many, open, overlay, title } = props() ?? {};
     this.all = all; // every picture: { file, width, height, label, option, movie }
     this.at = at; // which of them shows. null: the options, side by side
     this.command = command; // what runs herdbook
@@ -17,6 +17,7 @@ export default class Look extends View {
     this.folder = folder;
     this.id = id;
     this.list = list; // the name of the mod that has the list
+    this.many = many; // whether you can tick several options
     this.open = open; // whether the question still waits for an answer
     this.overlay = overlay;
     this.title = title;
@@ -34,6 +35,11 @@ export default class Look extends View {
 
   // The list knows what may be chosen, and keeps it until it is sent.
   choose(option) { if (this.open && option !== undefined) run(`${this.list}.key ${option + 1}`); }
+
+  chosen({ label, option }) {
+    const mine = shared(`${this.list}.unsent`)?.[this.id];
+    return option !== undefined && Boolean(this.many ? mine?.ticked?.includes(label) : label && mine?.choice === label);
+  }
 
   // What a click on "Play" is about: this one, or the first of those side by side.
   movie() { return this.at === null ? this.options.find((p) => p.movie)?.movie : this.all[this.at]?.movie; }
@@ -60,6 +66,7 @@ export default class Look extends View {
     else if (k === "c" && this.options.length > 1) this.at = this.at === null ? 0 : null;
     else if (k === "c" || k === "escape") this.close();
     else if (k === "p" && this.movie()) this.play(cx);
+    else if (k === "0" && this.many && this.open) run(`${this.list}.key 0`);
     else if (this.options.some((p) => String(p.option + 1) === k)) this.choose(Number(k) - 1);
     else return;
     cx.stop_propagation();
@@ -82,14 +89,17 @@ export default class Look extends View {
 
   one(p, t, room, height, onClick) {
     const { w, h } = fitted(p, room - 26, height); // 12 px on each side, and its border
-    const chosen = p.label && shared(`${this.list}.unsent`)?.[this.id]?.choice === p.label && p.option !== undefined;
+    const chosen = this.chosen(p);
     const i = this.all.indexOf(p);
+    const box = () => div().size(18).flex_none().flex().items_center().justify_center().rounded(5).border_1().border_color(chosen ? t.accent : t.border).text_size(11).text_color(t.muted);
+    const tick = () => box().when(!chosen, (el) => el.border_color(t.muted)).when(chosen, (el) => el.bg(t.accent).child(svg(`mods/${this.list}/check.svg`).size(12).text_color(readable(t.accent, t.accent_foreground, t.foreground, t.background))));
     return v_flex().id(`look-${i}`).w(room).flex_none().gap(10).items_center().rounded(9).py(12).border_1().border_color(chosen ? t.accent : fade(t.border, "00")).bg(chosen ? fade(t.accent, "1c") : fade(t.hover, "00"))
       .when(Boolean(onClick), (el) => el.cursor_pointer().when(!chosen, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => { onClick(); cx.notify(); }))
       .child(h_flex().max_w(room - 24).gap(8).items_center()
-        .when(p.option !== undefined, (el) => el.child(div().size(18).flex_none().flex().items_center().justify_center().rounded(5).border_1().border_color(chosen ? t.accent : t.border).text_size(11).text_color(t.muted).child(String(p.option + 1))))
+        .when(p.option !== undefined, (el) => el.child(this.many ? tick() : box().child(String(p.option + 1))))
         .child(div().min_w(0).line_height("19px").font_semibold().child(p.label || (p.movie ? "Movie" : "Picture")))
-        .when(Boolean(p.note), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(p.note))))
+        .when(Boolean(p.note), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(p.note)))
+        .when(this.many && p.option !== undefined, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(String(p.option + 1)))))
       .child(div().relative().w(w + 2).h(h + 2).flex_none().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(t.hover).child(image(`${this.folder}/${p.file}`).w(w).h(h)).when(Boolean(p.movie), (el) => el.child(this.badge(p, w, h))));
   }
 

@@ -72,6 +72,19 @@ pub struct Ask {
     /// Without any, the answer is in one's own words.
     pub options: Vec<Choice>,
     pub recommended: Option<usize>,
+    /// With this, any number of the options can be picked. It says which are
+    /// recommended, and `recommended` says nothing then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub many: Option<Vec<usize>>,
+}
+
+impl Ask {
+    pub fn recommends(&self, i: usize) -> bool {
+        match &self.many {
+            Some(all) => all.contains(&i),
+            None => self.recommended == Some(i),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -96,11 +109,21 @@ pub struct Choice {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Answer {
     pub option: Option<usize>,
-    /// What that option was called, should the question change later.
+    /// What that option was called, should the question change later. When any
+    /// number could be picked: all of them in one line.
     pub choice: Option<String>,
+    /// Those that were picked, perhaps none, when it could be any number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<Vec<Picked>>,
     /// A note, or an answer that wasn't among the options.
     pub text: Option<String>,
     pub by: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Picked {
+    pub option: usize,
+    pub title: String,
 }
 
 impl Answer {
@@ -275,5 +298,21 @@ impl Book {
 
     pub fn len(&self) -> usize {
         self.tasks.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_asked_before_stays_as_it_was() {
+        let ask = r#"{"num":1,"by":"a","from":null,"options":[],"recommended":1}"#;
+        let answer = r#"{"option":1,"choice":"B","text":null,"by":"you"}"#;
+        let read: Ask = serde_json::from_str(ask).unwrap();
+        assert!(read.recommends(1) && !read.recommends(0));
+        assert_eq!(serde_json::to_string(&read).unwrap(), ask);
+        let read: Answer = serde_json::from_str(answer).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), answer);
     }
 }
