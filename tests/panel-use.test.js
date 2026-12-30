@@ -2545,3 +2545,32 @@ test("a filter finds everything by status too", async () => {
   assert.match(words(), /New task in auth/, "elsewhere it says in which space");
   assert.match(words(), /Other auth /);
 });
+
+// Herdr stops a drawing that takes too long, and a busy computer makes any of
+// them long. There can be hundreds of spaces, and most of them are closed.
+test("drawing again doesn't go through all spaces again, with tasks highlighted or not", async () => {
+  const id = added("Rotate");
+  await reread();
+  panel.go(now(), { scope: "all" });
+  await settle();
+  let asked = 0;
+  const { spaces } = panel;
+  const many = Array.from({ length: 300 }, (_, i) => ({ id: `old${i}`, name: `old ${i}`, herdr: `gone${i}`, parent: i % 3 ? `old${i - (i % 3)}` : null, tasks: [] }));
+  const counted = [...spaces, ...many].map((s) => { const { parent, ...rest } = s; return Object.defineProperty(rest, "parent", { enumerable: true, get() { asked++; return parent; } }); });
+  panel.take(counted);
+  for (const marks of [{}, { t7: { by: "auth/builder", ids: [id] } }]) {
+    host.shared["herdbook.marks"] = marks;
+    panel.render(now());
+    assert.equal(panel.lit.has(id), "t7" in marks);
+    asked = 0;
+    panel.render(now());
+    panel.render(now());
+    assert.ok(asked < 50, `they were looked at ${asked} times`);
+  }
+  // A change makes it work them out again, and once is enough.
+  asked = 0;
+  panel.take([...counted]);
+  panel.render(now());
+  assert.ok(asked < 3000, `they were looked at ${asked} times`);
+  host.shared["herdbook.marks"] = {};
+});

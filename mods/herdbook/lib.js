@@ -34,10 +34,27 @@ export function closedSpaces(spaces, live, machines) {
   return new Set(spaces.filter((s) => s.herdr && !open.has(s.herdr) && !waits(s.herdr)).map((s) => s.id));
 }
 
+// The spaces by their id, and those under each. Worked out once for a list, which
+// is never changed: a new one takes its place. Closed spaces are in it too, so
+// there can be hundreds.
+const known = new WeakMap();
+function family(spaces) {
+  if (!known.has(spaces)) {
+    const under = new Map();
+    for (const s of spaces) under.has(s.parent) ? under.get(s.parent).push(s) : under.set(s.parent, [s]);
+    known.set(spaces, { by: new Map(spaces.map((s) => [s.id, s])), under });
+  }
+  return known.get(spaces);
+}
+const inOrder = (spaces, order) => {
+  const at = new Map(order.map((id, i) => [id, i]));
+  return [...spaces].sort((a, b) => (at.get(a.herdr) ?? order.length) - (at.get(b.herdr) ?? order.length));
+};
+
 // The spaces of one project, its top one first, children under their parent.
 // `order` is Herdr's, and closed spaces come last.
 export function project(spaces, id, order = []) {
-  const by = new Map(spaces.map((s) => [s.id, s]));
+  const { by, under } = family(spaces);
   let top = by.get(id);
   if (!top) return [];
   const seen = new Set([top.id]);
@@ -45,15 +62,22 @@ export function project(spaces, id, order = []) {
     top = by.get(top.parent);
     seen.add(top.id);
   }
-  const at = (s) => (order.includes(s.herdr) ? order.indexOf(s.herdr) : order.length);
-  const out = [];
+  const out = new Set();
   const put = (space) => {
-    if (out.includes(space)) return;
-    out.push(space);
-    spaces.filter((s) => s.parent === space.id).sort((a, b) => at(a) - at(b)).forEach(put);
+    if (out.has(space)) return;
+    out.add(space);
+    const kids = under.get(space.id);
+    if (kids) inOrder(kids, order).forEach(put);
   };
   put(top);
-  return out;
+  return [...out];
+}
+
+// Those of every project, one project after the other.
+export function projects(spaces, order = []) {
+  const out = new Set();
+  for (const s of inOrder(spaces, order)) if (!out.has(s)) for (const m of project(spaces, s.id, order)) out.add(m);
+  return [...out];
 }
 
 // ---- tasks

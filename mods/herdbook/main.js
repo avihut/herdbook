@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, opening, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, opening, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -339,8 +339,11 @@ export default class Herdbook extends View {
   marked() {
     const ids = new Set(Object.values(this.marks()).flatMap((m) => m.ids));
     if (!ids.size || !this.spaces || this.place.scope === "plan") return [];
-    const here = new Set(this.shown().map((s) => s.id));
-    return [...ids].filter((id) => here.has(this.get(id)?.space));
+    const shown = this.shown();
+    return this.keep("marked", [shown, [...ids].join()], () => {
+      const here = new Set(shown.map((s) => s.id));
+      return [...ids].filter((id) => here.has(this.get(id)?.space));
+    });
   }
 
   // Takes them away, whoever highlighted them.
@@ -863,11 +866,7 @@ export default class Herdbook extends View {
     const all = this.spaces ?? [];
     if (scope === "space") return all.filter((s) => s.id === space);
     if (scope === "project") return this.members();
-    const order = spaces().map((s) => s.id);
-    const at = (s) => (order.includes(s.herdr) ? order.indexOf(s.herdr) : order.length);
-    const out = [];
-    for (const s of [...all].sort((a, b) => at(a) - at(b))) for (const m of project(all, s.id, order)) if (m.tasks.length && !out.includes(m)) out.push(m);
-    return out;
+    return this.keep("shown", [all, this.synced], () => projects(all, spaces().map((s) => s.id)).filter((s) => s.tasks.length));
   }
 
   closed() {

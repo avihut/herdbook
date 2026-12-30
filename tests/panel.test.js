@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -530,4 +530,28 @@ test("a task in a chat is a tag", () => {
 
 test("who it was, on a page about a space", () => {
   assert.deepEqual(["auth/builder", "auth-2/builder", "docs/builder", "you", "auth"].map((who) => local(who, "auth")), ["builder", "auth-2/builder", "docs/builder", "you", "auth"]);
+});
+
+test("the spaces of all projects come in Herdr's order, whatever they look like", () => {
+  let seed = 7;
+  const any = (n) => (seed = (seed * 16807) % 2147483647) % n;
+  // Slow, but plainly right: each space with its whole project, unless it was there before.
+  const slowly = (spaces, order) => {
+    const at = (s) => (order.includes(s.herdr) ? order.indexOf(s.herdr) : order.length);
+    const top = (s, seen = []) => { const up = spaces.find((x) => x.id === s.parent); return up && !seen.includes(up) ? top(up, [...seen, up]) : s; };
+    const out = [];
+    const put = (s) => { if (out.includes(s)) return; out.push(s); spaces.filter((x) => x.parent === s.id).sort((a, b) => at(a) - at(b)).forEach(put); };
+    [...spaces].sort((a, b) => at(a) - at(b)).forEach((s) => put(top(s)));
+    return out;
+  };
+  for (let round = 0; round < 200; round++) {
+    const n = 1 + any(12);
+    // Each is under one that came before it, or under none, or under one that is gone.
+    const spaces = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, parent: i && any(3) ? `p${any(i)}` : any(5) ? null : "gone", herdr: any(4) ? `s${i}` : null }));
+    const order = spaces.map((s) => s.herdr).filter((id) => id && any(5)).sort(() => any(3) - 1);
+    const mixed = [...spaces].sort(() => any(3) - 1);
+    assert.deepEqual(projects(mixed, order).map((s) => s.id), slowly(mixed, order).map((s) => s.id));
+  }
+  // Two that are under each other: Herdr has none, but this must come to an end.
+  assert.equal(projects([{ id: "a", parent: "b" }, { id: "b", parent: "a" }]).length, 2);
 });
