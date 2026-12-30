@@ -322,19 +322,28 @@ test("a list that Herdr forgets to read is read again", async () => {
 });
 
 test("a change that nobody tells of shows up within a minute", async () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
+  const [sleep, clock] = [setTimeout, performance]; // these stay real: so does the command
+  const settled = async () => {
+    for (const end = clock.now() + 10_000; clock.now() < end;) {
+      panel.render(now());
+      await new Promise((go) => sleep(go, 5));
+      if (panel.watching && !panel.busy && !panel.stale) return;
+    }
+  };
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   try {
     panel = new Panel();
     panel.init(null, now());
-    panel.render(now());
-    for (let i = 0; i < 400 && !panel.watching; i++) await new Promise((go) => setImmediate(go));
-    for (let i = 0; i < 400 && panel.busy; i++) await new Promise((go) => setImmediate(go));
-    await new Promise((go) => setImmediate(go));
+    await settled();
     cli("--space", "s2", "add", "Unheard");
-    mock.timers.tick(60_000);
-    await new Promise((go) => setImmediate(go));
+    mock.timers.tick(59_000);
+    await settled();
+    assert.doesNotMatch(words(), /Unheard/);
+    mock.timers.tick(1000);
+    await new Promise((go) => sleep(go, 5));
+    await settled();
+    assert.match(words(), /Unheard/);
   } finally { mock.timers.reset(); }
-  assert.ok(await until(/Unheard/, 1000));
 });
 
 test("scopes, following the space, and back and forward", async () => {
