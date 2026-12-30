@@ -1601,3 +1601,215 @@ fn the_skill_is_installed_and_taken_away() {
     assert!(ok && !said.contains("Linked"), "{said}");
     assert!(one.join("herdbook/composing.md").exists());
 }
+
+#[test]
+fn files_come_as_links_and_pictures() {
+    let dir = desk();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend([8u32.to_be_bytes(), 4u32.to_be_bytes()].concat());
+    let shot = file("Shot [1].png", &png);
+    let notes = file("My notes.txt", b"Hello");
+    let text = ok(&dir, &["attach", &shot, &notes]);
+    let (picture, link) = text.trim_end().split_once('\n').unwrap();
+    assert!(picture.starts_with("![Shot (1)]("), "{text}");
+    assert!(picture.ends_with("-8x4.png)"), "{text}");
+    assert!(link.starts_with("[My notes.txt]("), "{text}");
+    assert!(link.ends_with("_My-notes.txt)"), "{text}");
+    let json: Value = serde_json::from_str(&ok(&dir, &["--json", "attach", &notes])).unwrap();
+    assert_eq!(json["texts"][0], link);
+    let copy = link.split(['(', ')']).nth(1).unwrap();
+    let path = dir.path().join("herdbook").join(copy);
+    assert_eq!(std::fs::read(&path).unwrap(), b"Hello");
+    let whole = path.to_str().unwrap();
+
+    // Whoever reads the task gets the whole path, and can write it back.
+    let id = add(&dir, "Read this", &["--text", &text]);
+    let shown = ok(&dir, &["show", &id]);
+    assert!(
+        shown.contains(&format!("[My notes.txt]({whole})")),
+        "{shown}"
+    );
+    let body = |dir: &TempDir| {
+        let json: Value = serde_json::from_str(&ok(dir, &["--json", "show", &id])).unwrap();
+        json["body"].as_str().unwrap().to_string()
+    };
+    assert_eq!(body(&dir), text.trim_end());
+    ok(
+        &dir,
+        &["edit", &id, "--text", &format!("[My notes.txt]({whole})")],
+    );
+    assert_eq!(body(&dir), link);
+
+    // What is no picture after all, or a page that needs the web, is a file.
+    let fake = file("fake.png", b"no picture");
+    let page = file("page.html", b"<img src=https://example.com/a.png>");
+    for (from, end) in [(&fake, "_fake.png)\n"), (&page, "_page.html)\n")] {
+        let text = ok(&dir, &["attach", from]);
+        assert!(text.starts_with('[') && text.ends_with(end), "{text}");
+    }
+    let folder = dir.path().to_str().unwrap();
+    for (what, why) in [(folder, "folder"), ("gone.txt", "gone.txt")] {
+        assert!(fails(&dir, &["attach", what]).contains(why), "{what}");
+    }
+
+    // The panel can show a copy in its folder, and nothing else.
+    let (opened, path) = browser(&dir);
+    let reveal = |file: &str| {
+        let mut c = command(&dir, &["reveal", file]);
+        c.env("PATH", &path).output().unwrap()
+    };
+    assert!(reveal(copy).status.success());
+    let opened = std::fs::read_to_string(opened).unwrap();
+    let with = if cfg!(target_os = "macos") {
+        "-R"
+    } else {
+        "herdbook"
+    };
+    assert!(opened.trim_end().ends_with(with), "{opened}");
+    for no in ["../My notes.txt", whole, "0123456789abcdef_gone.txt"] {
+        assert!(!reveal(no).status.success(), "{no}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_gets_what_was_dropped_on_an_answer() {
+    let herdr = Herdr::new();
+    let from = herdr.dir.path().join("log.txt");
+    std::fs::write(&from, "Hello").unwrap();
+    let link = herdr.you(&["attach", from.to_str().unwrap()]);
+    let link = link.trim_end();
+    let folder = herdr.dir.path().join("herdbook");
+    let whole = link.replace("](", &format!("]({}/", folder.display()));
+    let whole = whole.as_str();
+    herdr.run(Some("t2"), &ASK);
+    // As a note, and as an answer by itself. Both when it is typed into the
+    // terminal, and when somebody waits for it.
+    for (answer, says, shows) in [
+        (
+            vec!["answer", "1", "-o", "1", link],
+            format!("A week\nNote: {whole}"),
+            format!("\nNote: {whole}\n"),
+        ),
+        (
+            vec!["answer", "1", link],
+            whole.into(),
+            format!("Answer from you: {whole}\n"),
+        ),
+    ] {
+        herdr.you(&answer);
+        herdr.until("typed", |h| h.sent().contains(&says));
+        let text = herdr.run(Some("t3"), &["wait", "1"]);
+        assert_eq!(text, format!("Answer to #1 “How long?”: {says}\n"));
+        assert!(herdr.you(&["show", "1"]).contains(&shows));
+        herdr.you(&["reopen", "1"]);
+    }
+}
+
+/// What a paste holds that isn't text. On a pasteboard of its own: nobody else's
+/// is read, or written to.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_was_copied_can_be_attached() {
+    let dir = desk();
+    let board = format!("herdbook-test-{}", std::process::id());
+    let copy = |what: &str| {
+        let script = format!(
+            "ObjC.import('AppKit'); const b = $.NSPasteboard.pasteboardWithName('{board}'); b.clearContents; {what}"
+        );
+        let mut c = Command::new("osascript");
+        c.args(["-l", "JavaScript", "-e", &script]);
+        assert!(c.output().unwrap().status.success(), "{script}");
+    };
+    let paste = || {
+        let mut c = command(&dir, &["attach", "--pasted"]);
+        c.env("HERDBOOK_PASTEBOARD", &board).output().unwrap()
+    };
+    let text = |out: Output| String::from_utf8(out.stdout).unwrap();
+    // A window that is drawn gives a TIFF, and a screenshot a PNG.
+    let draw = "const i = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel($(), 40, 20, 8, 4, true, false, 'NSDeviceRGBColorSpace', 0, 0);";
+    for put in [
+        "b.setDataForType(i.TIFFRepresentation, 'public.tiff')",
+        "b.setDataForType(i.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $()), 'public.png')",
+    ] {
+        copy(&format!("{draw} {put}"));
+        let text = text(paste());
+        assert!(text.starts_with("![Pasted picture]("), "{text}");
+        assert!(text.ends_with("-40x20.png)\n"), "{text}");
+    }
+    let file = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        path.display().to_string()
+    };
+    let files =
+        [file("one 1.txt"), file("two.txt")].map(|f| format!("$.NSURL.fileURLWithPath('{f}')"));
+    copy(&format!("b.writeObjects($([{}]))", files.join(",")));
+    let all = text(paste());
+    assert!(
+        all.starts_with("[one 1.txt](") && all.contains("\n[two.txt]("),
+        "{all}"
+    );
+    copy("b.setStringForType('Hello', 'public.utf8-plain-text')");
+    let out = paste();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("nothing to attach")
+    );
+    copy("b.releaseGlobally");
+}
+
+/// macOS brings what makes a picture of these.
+#[cfg(target_os = "macos")]
+#[test]
+fn other_pictures_are_converted() {
+    let dir = desk();
+    let at = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='9' height='9'/></svg>";
+    std::fs::write(at("drawing.svg"), svg).unwrap();
+    let text = ok(&dir, &["attach", &at("drawing.svg")]);
+    let (picture, link) = text.trim_end().split_once('\n').expect(&text);
+    assert!(picture.ends_with("-40x20.png)"), "{text}");
+    assert!(
+        link.ends_with("_drawing.svg)"),
+        "a picture of it isn't all: {text}"
+    );
+
+    // A photo that was taken with the camera on its side.
+    let sips = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("sips")
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        )
+    };
+    sips(&[
+        "-s",
+        "format",
+        "jpeg",
+        &at("drawing.svg"),
+        "--out",
+        &at("flat.jpg"),
+    ]);
+    let flat = std::fs::read(at("flat.jpg")).unwrap();
+    let note =
+        b"\xff\xe1\0\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+    std::fs::write(at("photo.jpg"), [&flat[..2], note, &flat[2..]].concat()).unwrap();
+    let text = ok(&dir, &["attach", &at("photo.jpg")]);
+    assert!(text.ends_with("-20x40.jpg)\n"), "{text}");
+    let copy = text.split(['(', ')']).nth(1).unwrap();
+    let copy = std::fs::read(dir.path().join("herdbook").join(copy)).unwrap();
+    let mark = b"\x01\x12\0\x03\0\0\0\x01\0";
+    let found = copy.windows(mark.len()).position(|w| w == mark).unwrap();
+    assert_eq!(copy[found + mark.len()], 1, "nobody turns it once more");
+}

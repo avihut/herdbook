@@ -5,18 +5,22 @@
 //!
 //! A movie is copied too, see `movies`. The app can't play one, so it comes with
 //! a picture of it: `![caption](steps.mp4){still=last.png}`. So does an HTML page,
-//! see `pages`.
+//! see `pages`. And a link can lead to the copy of any other file, see `files`.
 
 use crate::store::Result;
-use crate::{movies, pages};
-use std::io::Read;
+use crate::{files, movies, pages};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 const LARGEST: u64 = 10 * 1024 * 1024;
+/// Of a movie, or a file that is only linked to.
+const LARGEST_FILE: u64 = 100 * 1024 * 1024;
 /// Drawn, every pixel takes four bytes of the app's memory.
 const MOST_PIXELS: u64 = 40_000_000;
 
 const TOO_LARGE: &str = "it can have 10 MB at most";
+const TOO_LARGE_FILE: &str = "it can have 100 MB at most";
 
 /// The names of copies.
 pub struct Kept {
@@ -46,8 +50,9 @@ impl Shelf {
     /// A page needs one too, and only who made it can take that.
     pub fn keep_either(&self, from: &Path, still: Option<&Path>) -> Result<Kept> {
         let no = |why: &str| format!("{}: {why}", from.display());
-        let bytes = read(from)?;
+        let head = start(from).map_err(|e| no(&e.to_string()))?;
         if pages::is_page(from) {
+            let bytes = read(from)?;
             let text = std::str::from_utf8(&bytes).map_err(|_| no("a page has to be UTF-8"))?;
             if let Some(url) = pages::outside(text) {
                 let why = format!("it can load nothing, so “{url}” has to be in it");
@@ -64,7 +69,8 @@ impl Shelf {
                 movie: Some(page),
             });
         }
-        if !movies::is_movie(&bytes) {
+        if !movies::is_movie(&head) {
+            let bytes = read(from)?;
             if still.is_some() {
                 return Err(no("only a movie or a page needs a still").into());
             }
@@ -81,8 +87,8 @@ impl Shelf {
                 self.keep_bytes(&last).map_err(|e| no(&e.to_string()))?
             }
         };
-        let movie = format!("{:016x}.mp4", sum(&bytes));
-        self.put(&movie, &bytes)?;
+        let movie =
+            (self.copy(from, |sum| format!("{sum:016x}.mp4"))).map_err(|e| no(&e.to_string()))?;
         Ok(Kept {
             picture,
             movie: Some(movie),
@@ -104,6 +110,48 @@ impl Shelf {
         Ok(name)
     }
 
+    /// Copies any other file. `called` is what its name ends with.
+    pub fn keep_file(&self, from: &Path, called: &str) -> Result<String> {
+        self.copy(from, |sum| format!("{sum:016x}_{called}"))
+    }
+
+    /// Copies a file that may be too large to be read at once.
+    fn copy(&self, from: &Path, name: impl Fn(u64) -> String) -> Result<String> {
+        if std::fs::metadata(from)?.len() > LARGEST_FILE {
+            return Err(TOO_LARGE_FILE.into());
+        }
+        std::fs::create_dir_all(&self.0)?;
+        let part = self.part("copy");
+        let copy = || {
+            // On a Mac this takes no room, and keeps the note that a file came
+            // from the web.
+            std::fs::copy(from, &part)?;
+            let mut all = SEED;
+            let mut bytes = BufReader::with_capacity(1 << 16, File::open(&part)?);
+            while let read @ 1.. = bytes.fill_buf()?.len() {
+                all = more(all, bytes.buffer());
+                bytes.consume(read);
+            }
+            let name = name(all);
+            let to = self.0.join(&name);
+            if !to.exists() {
+                std::fs::rename(&part, &to)?;
+            } else if !same(&part, &to)? {
+                return Err("another file has its name".into());
+            }
+            Ok(name)
+        };
+        let done = copy();
+        let _ = std::fs::remove_file(&part);
+        done
+    }
+
+    /// Where a file is until all of it is there.
+    fn part(&self, name: &str) -> PathBuf {
+        let me = (std::process::id(), std::thread::current().id());
+        self.0.join(format!(".{name}.{}.{:?}", me.0, me.1))
+    }
+
     fn put(&self, name: &str, bytes: &[u8]) -> Result<()> {
         let to = self.0.join(name);
         match std::fs::read(&to) {
@@ -112,8 +160,7 @@ impl Shelf {
             Err(_) => std::fs::create_dir_all(&self.0)?,
         }
         // Whoever looks finds all of it or nothing.
-        let me = (std::process::id(), std::thread::current().id());
-        let part = self.0.join(format!(".{name}.{}.{:?}", me.0, me.1));
+        let part = self.part(name);
         std::fs::write(&part, bytes)?;
         std::fs::rename(&part, &to)?;
         Ok(())
@@ -133,17 +180,27 @@ impl Shelf {
         };
         each(text, |named| {
             let Named { target, still, .. } = *named;
+            if named.link {
+                let own = self.own(target).filter(|own| *own != target);
+                return Ok(own.map(|own| (own.into(), None)));
+            }
             if target.contains("://") && !target.starts_with("file://")
                 || target.starts_with("data:")
             {
                 return Ok(None);
             }
-            let there = |name: &str| self.has(name).then(|| self.0.join(name));
-            let shown = still.map_or(!plays(target), |s| there(s).is_some());
-            if there(target).is_some() && shown {
-                return Ok(None);
+            if let Some(own) = self.own(target) {
+                let shown = still.map(|s| self.own(s));
+                let done = match shown {
+                    None if !plays(own) => Some(None),
+                    Some(Some(still)) => Some(Some(still.to_string())),
+                    _ => None,
+                };
+                if let Some(still) = done {
+                    return Ok(Some((own.into(), still)));
+                }
             }
-            let path = |name: &str| there(name).unwrap_or_else(|| find(name));
+            let path = |name: &str| (self.own(name)).map_or_else(|| find(name), |n| self.0.join(n));
             let kept = self.keep_either(&path(target), still.map(path).as_deref())?;
             Ok(Some(match kept.movie {
                 Some(movie) => (movie, Some(kept.picture)),
@@ -152,14 +209,20 @@ impl Shelf {
         })
     }
 
-    /// The text with the whole path of every picture and movie, for whoever
-    /// wants to open it.
+    /// The text with the whole path of every copy, for whoever wants to open it.
     pub fn spelled(&self, text: &str) -> String {
         let path = |name: &str| self.has(name).then(|| self.path(name));
         each(text, |named| {
             Ok(path(named.target).map(|p| (p, named.still.map(|s| path(s).unwrap_or(s.into())))))
         })
         .unwrap_or_else(|_| text.to_string())
+    }
+
+    /// The name of a copy, given that or its whole path.
+    fn own<'a>(&self, target: &'a str) -> Option<&'a str> {
+        let path = Path::new(target.strip_prefix("file://").unwrap_or(target));
+        let name = path.strip_prefix(&self.0).unwrap_or(path).to_str()?;
+        self.has(name).then_some(name)
     }
 
     /// The movies a text names, as they are kept: caption, name and still.
@@ -197,14 +260,35 @@ impl Shelf {
         self.0.join(name).display().to_string()
     }
 
-    fn has(&self, name: &str) -> bool {
-        (is_name(name) || plays(name)) && self.0.join(name).is_file()
+    pub fn has(&self, name: &str) -> bool {
+        (is_name(name) || plays(name) || files::is_file(name)) && self.0.join(name).is_file()
     }
 }
 
-fn read(from: &Path) -> Result<Vec<u8>> {
+/// The first bytes, which tell what kind of file it is.
+pub fn start(from: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(from)?.take(16).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn same(a: &Path, b: &Path) -> Result<bool> {
+    let mut a = BufReader::with_capacity(1 << 16, File::open(a)?);
+    let mut b = BufReader::with_capacity(1 << 16, File::open(b)?);
+    loop {
+        let (x, y) = (a.fill_buf()?, b.fill_buf()?);
+        let both = x.len().min(y.len());
+        if both == 0 || x[..both] != y[..both] {
+            return Ok(x.len() == y.len() && both == 0);
+        }
+        a.consume(both);
+        b.consume(both);
+    }
+}
+
+pub fn read(from: &Path) -> Result<Vec<u8>> {
     let no = |why: &str| format!("{}: {why}", from.display());
-    let file = std::fs::File::open(from).map_err(|e| no(&e.to_string()))?;
+    let file = File::open(from).map_err(|e| no(&e.to_string()))?;
     if !file.metadata()?.is_file() {
         return Err(no("not a file").into());
     }
@@ -239,7 +323,14 @@ fn is_name(name: &str) -> bool {
 
 /// FNV-1a. It only has to tell pictures apart, and to stay the same for good.
 pub fn sum(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |sum, b| {
+    more(SEED, bytes)
+}
+
+const SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// Goes on with it.
+fn more(sum: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(sum, |sum, b| {
         (sum ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
     })
 }
@@ -269,8 +360,9 @@ fn measure(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
 }
 
 /// One picture or movie in a text: `![caption](target)`, and after a movie
-/// perhaps `{still=picture}`.
+/// perhaps `{still=picture}`. Or a link to the copy of another file.
 struct Named<'a> {
+    link: bool,
     caption: &'a str,
     target: &'a str,
     still: Option<&'a str>,
@@ -279,8 +371,8 @@ struct Named<'a> {
 /// What comes in the place of the target and of the still.
 type Instead = Option<(String, Option<String>)>;
 
-/// Goes through the pictures and movies of a text, and puts what `f` says in the
-/// place of their files. Code stays as it is.
+/// Goes through the pictures and movies of a text and the links to copies, and puts
+/// what `f` says in the place of their files. Code stays as it is.
 fn each(text: &str, mut f: impl FnMut(&Named) -> Result<Instead>) -> Result<String> {
     let mut out = String::with_capacity(text.len());
     let mut fence: Option<&str> = None;
@@ -307,7 +399,7 @@ fn in_line(
     f: &mut impl FnMut(&Named) -> Result<Instead>,
 ) -> Result<()> {
     let mut rest = line;
-    while let Some(at) = rest.find(['`', '\\', '!']) {
+    while let Some(at) = rest.find(['`', '\\', '!', '[']) {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         let taken = if rest.starts_with('`') {
@@ -316,10 +408,11 @@ fn in_line(
             ticks + close.map_or(0, |i| i + ticks)
         } else if let Some(next) = rest.strip_prefix('\\') {
             1 + next.chars().next().map_or(0, char::len_utf8)
-        } else if let Some((named, all)) = picture(rest) {
+        } else if let Some((named, all)) = picture(rest).or_else(|| link(rest)) {
             match f(&named)? {
                 Some((new, still)) => {
-                    out.push_str(&format!("![{}]({new})", named.caption));
+                    let mark = if named.link { "" } else { "!" };
+                    out.push_str(&format!("{mark}[{}]({new})", named.caption));
                     out.push_str(&still.map_or(String::new(), |s| format!("{{still={s}}}")));
                 }
                 None => out.push_str(&rest[..all]),
@@ -334,6 +427,21 @@ fn in_line(
     }
     out.push_str(rest);
     Ok(())
+}
+
+/// The link to a copy that `text` starts with. Any other is left alone.
+fn link(text: &str) -> Option<(Named<'_>, usize)> {
+    let (caption, rest) = text.strip_prefix('[')?.split_once("](")?;
+    let target = &rest[..rest.find(')')?];
+    let name = target.rsplit('/').next()?;
+    let named = Named {
+        link: true,
+        caption,
+        target,
+        still: None,
+    };
+    let all = caption.len() + target.len() + "[]()".len();
+    (files::is_file(name) && !caption.contains(['[', ']'])).then_some((named, all))
 }
 
 /// The picture `text` starts with, and how long all of it is. Forgiving about
@@ -368,6 +476,7 @@ fn picture(text: &str) -> Option<(Named<'_>, usize)> {
     let all = end + still.map_or(0, |s| "{still=}".len() + s.len());
     let still = still.map(str::trim);
     let named = Named {
+        link: false,
         caption,
         target,
         still,
@@ -482,12 +591,47 @@ mod tests {
         ] {
             assert!(kept(no).unwrap_err().to_string().contains(why), "{no}");
         }
-        file(
-            "large.mp4",
-            &[b"\0\0\0\x18ftyp", &vec![0; LARGEST as usize][..]].concat(),
-        );
-        let err = kept("![x](large.mp4){still=last.png}").unwrap_err();
-        assert!(err.to_string().contains("10 MB"), "{err}");
+        // Large ones are fine, up to a point.
+        let long = |len: u64| {
+            file("large.mp4", b"\0\0\0\x18ftypisom");
+            let movie = File::options()
+                .write(true)
+                .open(dir.path().join("large.mp4"));
+            movie.unwrap().set_len(len).unwrap();
+            kept("![x](large.mp4){still=last.png}")
+        };
+        let text = long(LARGEST + 1).unwrap();
+        assert_eq!(kept(&shelf.spelled(&text)).unwrap(), text, "there and back");
+        let err = long(LARGEST_FILE + 1).unwrap_err();
+        assert!(err.to_string().contains("100 MB"), "{err}");
+    }
+
+    #[test]
+    fn links_to_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = Shelf::beside(&dir.path().join("memory"));
+        let from = dir.path().join("a.mp4");
+        std::fs::write(&from, "not a movie").unwrap();
+        let name = shelf.keep_file(&from, "a.mp4").unwrap();
+        assert_eq!(shelf.keep_file(&from, "a.mp4").unwrap(), name, "only once");
+        assert!(!plays(&name) && !is_name(&name), "{name}");
+        let text = format!("See [a.mp4]({name}), not `[a.mp4]({name})` or [b]({name}x) [c]");
+        let kept = |text: &str| shelf.keep_all(text, dir.path()).unwrap();
+        assert_eq!(kept(&text), text);
+        let long = shelf.spelled(&text);
+        assert_eq!(long.matches(&*shelf.path(&name)).count(), 1, "{long}");
+        assert_eq!(kept(&long), text, "there and back");
+        assert!(shelf.movies(&text).is_empty());
+        // A text by itself makes no copies of what it links to.
+        for other in ["[a](a.mp4)", "[a](/etc/hosts)", "[x](https://example.com)"] {
+            assert_eq!(kept(other), other);
+        }
+        // There is one, and nothing half done.
+        let files = std::fs::read_dir(shelf.folder()).unwrap().count();
+        assert_eq!(files, 1);
+        std::fs::write(shelf.folder().join(&name), "something else").unwrap();
+        assert!(shelf.keep_file(&from, "a.mp4").is_err());
+        assert_eq!(std::fs::read_dir(shelf.folder()).unwrap().count(), 1);
     }
 
     #[test]

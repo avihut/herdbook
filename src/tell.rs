@@ -179,7 +179,7 @@ pub fn deliver(store: &mut Store, shelf: &Shelf) -> Result<()> {
     while now()? - start < PATIENCE {
         if let Some(message) = store.claim(now()?, |id| waited(shelf, id))? {
             let sent = match &message.text {
-                Some(text) => send(&message, text),
+                Some(text) => send(&message, &shelf.spelled(text)),
                 None => Sent::Yes,
             };
             store.told(&message, &sent, now()?, RETRY)?;
@@ -292,7 +292,7 @@ pub fn wait(
         if seen != Some(version) || due.is_some_and(|due| due <= at) {
             seen = Some(version);
             match store.hear(id, by, at)? {
-                Heard::Settled(fate, text) => return Ok(Some((fate, text))),
+                Heard::Settled(fate, text) => return Ok(Some((fate, shelf.spelled(&text)))),
                 Heard::At(next) => due = next,
                 Heard::Unknown => return Err(ops::missing(id).into()),
             }

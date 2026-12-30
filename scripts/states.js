@@ -31,6 +31,10 @@ several.ask.many = [0, 2];
 const tried = ask("Which menu feels right?", [["Beside the button", "It stays next to what you clicked"], ["Below it", "As the other menus do"]]);
 tried.ask.options.forEach((o, i) => Object.assign(o, { picture: shot(i + 3, "390x844"), movie: paged(i + 4) }));
 const noted = ask("Which hash for new passwords?", [["Argon2"], ["Scrypt"]], { status: "done", finished: now - 20 * MIN, answer: { option: 0, choice: "Argon2", text: "But only for **new** ones:\nthe others when they\n\n- sign in, or\n- change it", by: "you" }, told: "told" });
+const copy = (n, name) => `${String(n).repeat(16)}_${name}`;
+const dropped = `The warning is easy to miss here:\n![The warning, below the fold](${shot(1, "1600x900")})\nWhat people said is in [answers.csv](${copy(6, "answers.csv")}), and the old rules in [Everything we agreed on about sessions in spring, final version.pdf](${copy(7, "Everything-we-agreed-on.pdf")}).`;
+const filed = task("Move the warning up", [], { body: dropped });
+const sentFiles = ask("Where should the warning go?", [["Above the fields"], ["Beside the button"]], { status: "done", finished: now - 3 * MIN, answer: { option: 1, choice: "Beside the button", text: dropped, by: "you" }, told: "told" });
 const deep = task("Say which ones failed while the laptop was asleep, and why each of them did, in a list that can be copied and sent to somebody who may know more about it");
 const nested = task("Uploads", [task("When they fail", [task("Retry them", [deep])])]);
 const reading = task("Read how others renew a session", [], { body: "Start with [the standard](https://tokens.example/standard), section **6**, and then:\n\n1. `refresh` in [the guide everybody on the team should have read](https://docs.example/guide)\n2. https://news.example/a/story/with/a/long/address/that/does/not/fit/on/one/line\n\n| a | b |\n|---|---|\n| 1 | 2 |" });
@@ -166,6 +170,7 @@ export const states = {
   "a task's menu": (v) => v.actions(long.id),
   keys: (v) => v.commands({})["?"](),
   "reading a text": (v) => { v.place.open = decision.id; },
+  "files are on their way": (v) => { v.coming = { id: first.id, n: 3, at: 1, slow: true }; },
   "writing a text": (v) => { v.place.open = reading.id; linked(v); v.edit = { id: reading.id, on: "text", text: reading.body, whole: true }; v.notes.set_value(reading.body); },
   "reading the plan": (v) => { atPlan(v); v.plans.set("tide", { reading: true }); },
   "the plan": (v) => atPlan(v),
@@ -257,6 +262,12 @@ export const pane = {
     const names = { tide: "tidewater-harbour-master-console", auth: "rewrite-the-sign-in-and-session-handling" };
     v.spaces = v.spaces.map((s) => ({ ...s, name: names[s.id] ?? s.name, herdr: s.id === "tide" ? null : s.herdr }));
   },
+  "pane: a text with files": also(filed),
+  "pane: writing a text with files": (v) => { also(filed)(v); v.edit = { id: filed.id, on: "text", text: dropped, whole: true }; v.notes.set_value(dropped); },
+  "pane: files are on their way": (v) => { also(filed)(v); v.coming = { id: filed.id, n: 3, at: 1, slow: true }; },
+  "pane: files on a note": also(question, () => { live.shared["herdbook.unsent"] = { [question.id]: { choice: "A day", text: dropped } }; }),
+  "pane: files on a note are on their way": (v) => { pane["pane: files on a note"](v); v.coming = { id: question.id, n: 1, at: 0, slow: true }; },
+  "pane: files in an answer": also(sentFiles),
   "pane: writing a text": (v) => { linked(v); v.wanted = reading.id; v.edit = { id: reading.id, on: "text", text: reading.body, whole: true }; v.notes.set_value(reading.body); },
   "pane: finishing, slowly": reads(long.id, (v) => { v.slow = true; v.acting.add(long.id); }),
   "pane: a task that waits": (v) => { everyStatus(v); v.wanted = phone.id; },

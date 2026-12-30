@@ -1,5 +1,6 @@
 mod book;
 mod diff;
+mod files;
 mod herdr;
 mod links;
 mod movies;
@@ -128,7 +129,7 @@ enum Cmd {
         #[arg(long, value_name = "N", conflicts_with = "many", value_parser = clap::value_parser!(u16).range(1..))]
         assume: Option<u16>,
         /// What an option looks like, as 1=shot.png, how it moves, as 1=steps.mp4,
-        /// or how it behaves, as 1=page.html. Give it once for each. 10 MB at most
+        /// or how it behaves, as 1=page.html. Give it once for each. 10 MB at most, movies 100
         #[arg(long, value_name = "N=FILE", value_parser = numbered)]
         picture: Vec<(usize, PathBuf)>,
         /// The picture that an option's movie or page is shown by, as 1=last.png
@@ -185,6 +186,18 @@ enum Cmd {
     /// Send the answers that are due to the agents that asked
     #[command(hide = true)]
     Deliver,
+    /// Copy files, and print what to write in a text to show them or link to them
+    Attach {
+        #[arg(required_unless_present = "pasted")]
+        files: Vec<PathBuf>,
+        /// What was copied, if that is no text. The panel asks for it when
+        /// somebody pastes
+        #[arg(long, hide = true, conflicts_with = "files")]
+        pasted: bool,
+    },
+    /// Show the copy of a file in its folder. The panel runs this
+    #[command(hide = true)]
+    Reveal { file: String },
     /// Show what is known about the pages behind these links
     #[command(hide = true)]
     Links { urls: Vec<String> },
@@ -560,7 +573,24 @@ fn run(cli: Cli) -> Result<String> {
             links::fetch_all(&shelf, &urls, tell::now()?);
             return Ok(String::new());
         }
+        Cmd::Reveal { file } => {
+            if !shelf.has(&file) {
+                return Err(format!("there is no copy called {file}").into());
+            }
+            files::reveal(&shelf.folder().join(&file))?;
+            return Ok(format!("{}\n", json!({ "file": file })));
+        }
         _ => {}
+    }
+    if let Cmd::Attach { files, pasted } = &cli.command {
+        let texts = match pasted {
+            true => files::pasted(&shelf)?,
+            false => (files.iter().map(|f| files::attach(&shelf, f))).collect::<Result<_>>()?,
+        };
+        return Ok(match cli.json {
+            true => format!("{}\n", json!({ "texts": texts })),
+            false => texts.join("\n") + "\n",
+        });
     }
     let mut store = Store::open(&dir.join("herdbook.db"))?;
     if matches!(cli.command, Cmd::Deliver) {
@@ -853,9 +883,13 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             );
         }
 
-        Cmd::Plan { .. } | Cmd::Skill(_) | Cmd::Links { .. } | Cmd::Fetch { .. } | Cmd::Deliver => {
-            unreachable!("handled above")
-        }
+        Cmd::Plan { .. }
+        | Cmd::Skill(_)
+        | Cmd::Attach { .. }
+        | Cmd::Reveal { .. }
+        | Cmd::Links { .. }
+        | Cmd::Fetch { .. }
+        | Cmd::Deliver => unreachable!("handled above"),
         Cmd::Ask {
             title,
             options,
@@ -1283,9 +1317,10 @@ fn question(task: &book::Task, shelf: &Shelf) -> String {
         }
     }
     if let Some(answer) = &task.answer {
-        out += &format!("\nAnswer from {}: {}\n", answer.by, answer.gist());
+        let gist = shelf.spelled(answer.gist());
+        out += &format!("\nAnswer from {}: {gist}\n", answer.by);
         if let (Some(_), Some(text)) = (&answer.choice, &answer.text) {
-            out += &format!("Note: {text}\n");
+            out += &format!("Note: {}\n", shelf.spelled(text));
         }
     }
     out
@@ -1317,8 +1352,12 @@ fn playing(task: &book::Task, shelf: &Shelf, movie: &str) -> Result<Vec<Movie>> 
         let alike = |m: &Movie| is_page(&m.file) == is_page(movie);
         return Ok(options.into_iter().filter(alike).collect());
     }
-    let named = shelf.movies(task.body.as_deref().unwrap_or_default());
-    let found = named.into_iter().find(|(_, file, _)| file == movie);
+    let written = [
+        task.body.as_ref(),
+        task.answer.as_ref().and_then(|a| a.text.as_ref()),
+    ];
+    let mut named = written.into_iter().flatten().flat_map(|t| shelf.movies(t));
+    let found = named.find(|(_, file, _)| file == movie);
     let (title, file, still) = found.ok_or("this task has no such movie or page")?;
     Ok(vec![Movie {
         title,

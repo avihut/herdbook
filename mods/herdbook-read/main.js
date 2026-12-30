@@ -34,7 +34,7 @@ export default class Reader extends Herdbook {
     const { open } = place;
     place.open = this.spaces && this.wanted && this.there(this.wanted) ? this.wanted : null;
     if (place.open !== open) this.menu = null; // it was about the other one
-    this.fill();
+    this.fill(cx);
     this.entitle();
     this.previewed(cx);
     this.share(cx, "writing", Boolean(this.writing)); // nothing may take its place then

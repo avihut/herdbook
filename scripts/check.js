@@ -49,7 +49,7 @@ try {
   writeFileSync(join(temp, "read.js"), readFileSync(join(root, "mods/herdbook-read/main.js"), "utf8").replace('from "herdr"', 'from "./host.js"'));
   writeFileSync(join(temp, "look.js"), readFileSync(join(root, "mods/herdbook-look/main.js"), "utf8").replace('from "herdr"', 'from "./host.js"'));
   writeFileSync(join(temp, "host.js"), `import { live } from "./states.js";
-export { appHome, checking, closeOverlay, nextCommand, openOverlay, readTextFile, run, setShared, settings, theme, watchFolder, writeTextFile } from "herdr";
+export { appHome, checking, closeOverlay, nextCommand, openOverlay, pickFiles, readTextFile, run, setShared, settings, theme, watchFolder, writeTextFile } from "herdr";
 export const spaces = () => live.spaces, machines = () => live.machines, agents = () => live.agents, shared = (key) => live.shared[key] ?? null;
 export const focused = () => null, props = () => ({}), terminals = () => [], keys = () => [], panes = () => [], exec = () => new Promise(() => {});`);
   const { states, pane, look } = await import(pathToFileURL(join(temp, "states.js")));

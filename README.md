@@ -79,6 +79,7 @@ Undid 3 changes
 | `focus ID` | open a task beside the agent that runs it, when you ask which one it means |
 | `highlight ID...`, `highlight --off` | light up some tasks in the list, such as the four that matter most, or take that away |
 | `add TITLE [--text TEXT] [--under ID] [--importance high]`, `edit ID TITLE [--text TEXT]`, `body ID < notes.md` | write |
+| `attach FILE...` | copy files and print what to write in a text to show them or link to them. [Dropping them](docs/design.md#files) on a task does the same |
 | `start`, `done`, `reopen`, `status ID waiting\|landed\|parked\|dropped` | status |
 | `ask TITLE -o "OPTION: why" [--many] [--recommend N] [--assume N] [--importance high] [--picture N=FILE] [--still N=FILE]` | put a [decision](docs/design.md#decisions-and-bodies) in the list |
 | `waiting`, `answer ID [-o N\|--none] [TEXT]`, `wait ID` | what waits for an answer, answer it, wait for the answer |

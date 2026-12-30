@@ -21,7 +21,14 @@ const proxy = { get(target, name, self) {
   return (value) => { target[`$${name}`] = value ?? true; return self; };
 } };
 export const element = (id) => new Proxy(new Element(id), proxy);
-export class View {}
+// While it draws, a field takes a text but nothing that has tokens, as in the app.
+let drawing = false;
+export class View {
+  constructor() {
+    const { render } = this;
+    this.render = (cx) => { drawing = true; try { return render.call(this, cx); } finally { drawing = false; } };
+  }
+}
 export const div = () => element();
 export const svg = () => element();
 export const image = (path) => { const el = element(); el.path = path; return el; };
@@ -50,12 +57,14 @@ const focusable = (more) => {
 export const handle = () => { const self = focusable({}); self.is_focused = () => focus.now === self; return self; };
 const state = { new: () => {
   let value = "";
+  let at = null; // where the cursor was put, until something is typed
   const self = focusable({
-    value: () => value, set_value(v) { value = v; }, set_auto_grow(...rows) { self.rows = rows; }, selected_range: () => ({ start: value.length, end: value.length }), set_selected_range() {},
+    value: () => value, set_value(v) { if (drawing && typeof v !== "string") throw new Error("set_value cannot run during render or layout"); value = v.text ?? v; self.tokens = v.tokens ?? []; at = { start: 0, end: 0 }; }, set_auto_grow(...rows) { self.rows = rows; }, selected_range: () => at ?? { start: value.length, end: value.length }, set_selected_range(range) { at = range; },
     on(event, f) { self.handlers[event] = f; return true; },
     // Typing, a character at a time, as the app does it. Enter is also told by
     // itself, with the keys that were held.
     type(text, held = {}) {
+      at = null;
       for (const c of text) {
         value += c;
         self.handlers.change?.({}, focus.cx);

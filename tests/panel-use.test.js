@@ -6,7 +6,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BIN, DIR, HOLD, SENT } from "./host/use.js";
+import { BIN, DIR, HOLD, REVEALED, SENT } from "./host/use.js";
+import { mentioned } from "../mods/herdbook/lib.js";
 const { focus, handle } = await import("./host/gpui.js");
 const { host } = await import("./host/herdr.js");
 const { default: Panel } = await import("../mods/herdbook/main.js");
@@ -97,7 +98,7 @@ beforeEach(async () => {
   rmSync(HOLD, { force: true });
   for (const s of fresh()) for (const t of s.tasks) cli("remove", t.id);
   host.spaces.forEach((s) => (s.active = s.id === "s2"));
-  Object.assign(host, { slow: 0, missing: false, deaf: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [], overlays: [], columns: 160, props: {}, home: null, focused: null, layout: null });
+  Object.assign(host, { pick: () => null, slow: 0, missing: false, deaf: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [], overlays: [], columns: 160, props: {}, home: null, focused: null, layout: null });
   for (const key of ["open", "unsent", "wish", "writing", "fit", "marks"]) delete host.shared[`herdbook.${key}`];
   localStorage.setItem("scope", '"space"');
   for (const [key, value] of [["byStatus", false], ["sort", "importance"], ["lift", true], ["hideDone", false], ["folded", []]]) localStorage.setItem(key, JSON.stringify(value));
@@ -2573,4 +2574,246 @@ test("drawing again doesn't go through all spaces again, with tasks highlighted 
   panel.render(now());
   assert.ok(asked < 3000, `they were looked at ${asked} times`);
   host.shared["herdbook.marks"] = {};
+});
+
+// ---- files
+
+const FILES = mkdtempSync(join(tmpdir(), "herdbook-files-"));
+process.on("exit", () => rmSync(FILES, { recursive: true, force: true }));
+const png = Buffer.alloc(24); png.write("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1"); png.writeUInt32BE(80, 16); png.writeUInt32BE(40, 20);
+const given = (name, bytes = name) => { const path = join(FILES, name); writeFileSync(path, bytes); return path; };
+const LINK = (name) => `\\[${name}\\]\\([0-9a-f]{16}_${name}\\)`;
+const SHOT = "!\\[shot\\]\\([0-9a-f]{16}-80x40\\.png\\)";
+const like = (...parts) => new RegExp(`^${parts.join("")}$`);
+// Drops files on what has this id. Not with the mouse: what Herdr makes of that
+// can only be tried by hand.
+async function drop(on, ...paths) {
+  const el = drawn(on);
+  assert.ok(el?.on.on_drop, `files can be dropped on ${on}`);
+  el.on.on_drop({ paths }, now());
+  await arrived();
+}
+const arrived = async () => {
+  while (panel.coming) await new Promise((go) => setTimeout(go, 2));
+  await settle();
+};
+const page = () => { let at; const walk = (el) => { if (typeof el !== "object") return; if (el.on.on_drop && el.kids.some((k) => String(k.id_).startsWith("reading-"))) at = el; el.kids.forEach(walk); }; walk(panel.render(now())); return at; };
+const token = (text) => /\[[^\]]*\]\([^)]*\)/.exec(text)[0];
+const dropHere = async (...paths) => { page().on.on_drop({ paths }, now()); await arrived(); };
+
+test("files dropped on a task go to the end of its text", async () => {
+  const [a, b] = [added("Rotate", "--text", "Why"), added("Log")];
+  await reread();
+  await drop(`task-${a}`, given("notes.txt"));
+  assert.match(task(a).body, like("Why ", LINK("notes.txt")));
+  await drop(`task-${b}`, given("shot.png", png), given("log.txt"));
+  assert.match(task(b).body, like(SHOT, "\n", LINK("log.txt")));
+  assert.match(words(), /Undo/);
+  await press("cmd-z");
+  assert.equal(task(b).body, null);
+  // Elsewhere in the list nobody can say where they should go.
+  await drop("rows", given("log.txt"));
+  assert.match(words(), /Drop it on a task/);
+  // A task that is dragged to another place in the list comes as a path too.
+  await drop(`task-${a}`, `/${mentioned(b, "Log")}`);
+  await drop(`task-${a}`, ...panel.mention(b));
+  assert.match(task(a).body, like("Why ", LINK("notes.txt")));
+  assert.doesNotMatch(words(), /weren't attached|No such file/, "and nobody tried to copy it");
+});
+
+test("files dropped while writing land where the cursor is", async () => {
+  host.home = join(DIR, "..");
+  const id = added("Rotate", "--text", "One two");
+  await reread();
+  panel.select(id);
+  await press("o", "e");
+  panel.notes.set_selected_range({ start: 3, end: 3 });
+  await dropHere(given("shot.png", png));
+  assert.match(panel.notes.value(), like("One\n", SHOT, "\n two"));
+  assert.ok(panel.edit, "it goes on");
+  assert.equal(task(id).body, "One two", "and is saved with the rest");
+  assert.ok(drawn("preview-0"), "the field shows the picture");
+  panel.notes.type("!");
+  panel.commit(now(), false);
+  await settle();
+  assert.match(task(id).body, like("One\n", SHOT, "\n two!"));
+
+  // In the list, below a title. A picture takes more room than there is, so it is
+  // saved at once only when nobody writes.
+  const other = added("Log", "--text", "See");
+  await reread();
+  await press("escape", "escape");
+  panel.select(other);
+  await press("e");
+  await drop("rows", given("notes.txt"));
+  assert.match(panel.notes.value(), like("See ", LINK("notes.txt")), "also while the title has the cursor");
+  await press("escape");
+  assert.equal(task(other).body, "See");
+  await press("enter");
+  await type("New");
+  await drop("rows", given("notes.txt"));
+  await type("\n");
+  assert.match(fresh().flatMap((s) => s.tasks).find((t) => t.title === "New").body, like(LINK("notes.txt")), "a new task too");
+});
+
+test("going to get a file saves the text, and the file lands where the cursor was", async () => {
+  const id = added("Rotate", "--text", "One two");
+  await reread();
+  panel.select(id);
+  await press("o", "e");
+  panel.notes.type(" three  ");
+  panel.notes.set_selected_range({ start: 4, end: 4 });
+  panel.list.focus(); // as when another app comes to the front
+  await settle();
+  assert.equal(panel.edit, null);
+  assert.equal(task(id).body, "One two three");
+  await dropHere(given("notes.txt"));
+  assert.match(task(id).body, like("One ", LINK("notes.txt"), " two three"));
+  await dropHere(given("log.txt"));
+  assert.match(task(id).body, like("One ", LINK("notes.txt"), " ", LINK("log.txt"), " two three"), "the next one comes after it");
+  // Nobody remembers for long where they were.
+  panel.parted.when -= 11 * 60_000;
+  await dropHere(given("late.txt"));
+  assert.match(task(id).body, like("One ", LINK("notes.txt"), " ", LINK("log.txt"), " two three ", LINK("late.txt")));
+  // Somebody else has written there since, and the place means nothing now.
+  cli("edit", id, "--text", "Something else");
+  await reread();
+  await dropHere(given("notes.txt"));
+  assert.match(task(id).body, like("Something else ", LINK("notes.txt")));
+});
+
+test("files on a note go to the agent with the answer", async () => {
+  host.home = join(DIR, "..");
+  const id = ask("How long?", ...LASTING);
+  await reread();
+  panel.select(id);
+  // On its row, it waits in the note until that is sent.
+  await drop(`task-${id}`, given("notes.txt"));
+  assert.match(host.shared["herdbook.unsent"][id].text, like(LINK("notes.txt")));
+  await press("o");
+  assert.match(panel.say.value(), like(LINK("notes.txt")));
+  await dropHere(given("shot.png", png));
+  assert.match(panel.say.value(), like(LINK("notes.txt"), "\n", SHOT, "\n"));
+  assert.ok(drawn("preview-0"));
+  await press("1", "cmd-enter");
+  assert.match(task(id).answer.text, like(LINK("notes.txt"), "\n", SHOT));
+  assert.ok(drawn("picture-0"), "what was sent shows it");
+  await click("picture-0");
+  assert.equal(host.overlays.at(-1).props.all.length, 1);
+  assert.equal(host.overlays.at(-1).props.at, 0);
+  while (!existsSync(SENT) || !readFileSync(SENT, "utf8").includes("notes.txt")) await new Promise((go) => setTimeout(go, 20));
+  assert.match(readFileSync(SENT, "utf8"), new RegExp(`\\[notes.txt\\]\\(${DIR}/herdbook/`), "with the whole path");
+  await dropHere(given("log.txt"));
+  assert.match(words(), /Take it back first/);
+});
+
+test("the Attach button asks for files, and the field stays open", async () => {
+  const id = added("Rotate", "--text", "See");
+  await reread();
+  panel.select(id);
+  await press("o", "e");
+  let there;
+  let asked = 0;
+  host.pick = () => { asked++; panel.list.focus(); there = panel.edit; panel.list.focus(); return [given("notes.txt"), given("log.txt")]; };
+  await Promise.all([click("attach"), click("attach")]);
+  await arrived();
+  assert.equal(asked, 1, "one window at a time");
+  assert.ok(there, "the system's window takes the keyboard, and that isn't leaving");
+  assert.equal(host.asked.multiple, true);
+  assert.match(panel.notes.value(), like("See\n", LINK("notes.txt"), "\n", LINK("log.txt"), "\n"));
+  assert.ok(!panel.list.is_focused(), "one can go on writing");
+  host.pick = () => null;
+  await click("attach");
+  await arrived();
+  assert.ok(panel.edit);
+  panel.list.focus();
+  await settle();
+  assert.equal(panel.edit, null, "leaving saves again");
+  assert.match(task(id).body, /log/);
+});
+
+// The field is filled while the page is drawn, and takes no chips until that is over.
+test("a file on an unsent note is one piece there when its question is opened again", async () => {
+  const [a, b] = [ask("How long?", ...LASTING), ask("How often?", ...LASTING)];
+  await reread();
+  panel.go(now(), { task: a, open: a });
+  await settle();
+  await dropHere(given("notes.txt", "x"));
+  const { text } = host.shared["herdbook.unsent"][a];
+  panel.go(now(), { task: b, open: b });
+  await settle();
+  assert.deepEqual([panel.say.value(), panel.say.tokens], ["", []]);
+  panel.go(now(), { task: a, open: a });
+  await settle();
+  assert.equal(panel.say.value(), text);
+  assert.deepEqual(panel.say.selected_range(), { start: text.length, end: text.length }, "the next one comes after it");
+  assert.deepEqual(panel.say.tokens.map(({ range, token }) => [text.slice(range.start, range.end), token.label]), [[token(text), "notes.txt"]]);
+});
+
+// Only where the system can say what was copied, and never what a person did.
+test("pasting a picture attaches it", { skip: process.platform !== "darwin" }, async () => {
+  const [board, picture] = [`herdbook-panel-${process.pid}`, given("copied.png", png)];
+  const copy = (what) => execFileSync("osascript", ["-l", "JavaScript", "-e", `ObjC.import('AppKit'); const b = $.NSPasteboard.pasteboardWithName('${board}'); b.clearContents; ${what}`]);
+  process.env.HERDBOOK_PASTEBOARD = board;
+  try {
+    copy(`b.setDataForType($.NSData.dataWithContentsOfFile('${picture}'), 'public.png')`);
+    const [id, asked] = [added("Rotate", "--text", "See"), ask("How long?", ...LASTING)];
+    await reread();
+    panel.select(id);
+    await press("o", "e");
+    panel.notes.handlers.paste_other({}, now());
+    await arrived();
+    assert.match(panel.notes.value(), /^See\n!\[Pasted picture\]\([0-9a-f]{16}-80x40\.png\)\n$/);
+    panel.list.focus();
+    await settle();
+    panel.go(now(), { task: asked, open: asked });
+    await settle();
+    panel.say.focus();
+    panel.say.handlers.paste_other({}, now());
+    await arrived();
+    assert.match(panel.say.value(), /^!\[Pasted picture\]/);
+    copy("b.releaseGlobally");
+    panel.say.handlers.paste_other({}, now());
+    await arrived();
+    assert.match(words(), /nothing to attach/);
+  } finally {
+    delete process.env.HERDBOOK_PASTEBOARD;
+  }
+});
+
+test("one file that can't be attached doesn't stop the others", async () => {
+  const id = added("Rotate");
+  await reread();
+  await drop(`task-${id}`, join(FILES, "gone.txt"), given("notes.txt"), FILES);
+  assert.match(task(id).body, like(LINK("notes.txt")));
+  assert.match(words(), /2 files weren't attached. gone.txt: /);
+  // It shows that it is going on, and another drop waits for its turn.
+  host.slow = 300;
+  const el = drawn(`task-${id}`);
+  el.on.on_drop({ paths: [given("a.txt"), given("b.txt")] }, now());
+  el.on.on_drop({ paths: [given("c.txt")] }, now());
+  await new Promise((go) => setTimeout(go, 450));
+  assert.match(words(), /Attaching 2 of 2/);
+  while (host.calls.filter((c) => c.includes("edit")).length < 3) await new Promise((go) => setTimeout(go, 20));
+  await arrived();
+  assert.match(task(id).body, new RegExp(["notes", "a", "b", "c"].map((n) => LINK(`${n}.txt`)).join("[^]*")));
+});
+
+test("a click on a file shows it in its folder", async () => {
+  const id = added("Rotate");
+  await reread();
+  await drop(`task-${id}`, given("notes.txt"));
+  panel.select(id);
+  await press("o");
+  let link;
+  const walk = (el) => { if (typeof el !== "object") return; if (String(el.id_).startsWith("file-")) link = el; el.kids.forEach(walk); };
+  walk(panel.render(now()));
+  link.on.on_click({}, now());
+  while (!existsSync(REVEALED)) await new Promise((go) => setTimeout(go, 5));
+  assert.match(readFileSync(REVEALED, "utf8"), new RegExp(process.platform === "darwin" ? "^-R .*_notes\\.txt$" : "/herdbook$", "m"));
+  // In a text the app draws by itself, a click only gives the address.
+  const opened = [];
+  const text = panel.markdown("x", "y");
+  text.on.on_link_click("file:///etc/hosts", { ...now(), open_url: (url) => opened.push(url) });
+  assert.deepEqual(opened, []);
 });

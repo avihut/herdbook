@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, chipped, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -554,4 +554,78 @@ test("the spaces of all projects come in Herdr's order, whatever they look like"
   }
   // Two that are under each other: Herdr has none, but this must come to an end.
   assert.equal(projects([{ id: "a", parent: "b" }, { id: "b", parent: "a" }]).length, 2);
+});
+
+test("what is dropped finds its place in a text", () => {
+  const put = (text, ...items) => {
+    const at = text.search(/[|]/);
+    const to = placed(text.replace("|", ""), { start: at, end: at }, items);
+    return `${to.text.slice(0, to.at)}|${to.text.slice(to.at)}`;
+  };
+  // A picture has a line of its own, or it wouldn't show right there.
+  assert.equal(put("|", "![a](b)"), "![a](b)\n|");
+  assert.equal(put("One|", "![a](b)"), "One\n![a](b)\n|");
+  assert.equal(put("One\n|\nTwo", "![a](b)"), "One\n![a](b)|\nTwo");
+  assert.equal(put("One| two", "![a](b)"), "One\n![a](b)\n| two");
+  // A link is a part of the sentence.
+  assert.equal(put("See|", "[a](b)"), "See [a](b)|");
+  assert.equal(put("See |, please", "[a](b)"), "See [a](b)|, please");
+  assert.equal(put("(|)", "[a](b)"), "([a](b)|)");
+  assert.equal(put("|now", "[a](b)"), "[a](b) |now");
+  assert.equal(put("One|", "[a](b)", "[c](d)"), "One\n[a](b)\n[c](d)\n|");
+  assert.deepEqual(placed("One two three", { start: 4, end: 7 }, ["[a](b)"]), { text: "One [a](b) three", at: 10 }, "what is selected is replaced");
+});
+
+test("links to files", () => {
+  const file = "0123456789abcdef_notes.pdf";
+  assert.ok(isFile(file));
+  for (const no of ["notes.pdf", `../${file}`, `${file}/x`, `${file} x`, "0123456789abcdef-8x4.png", "0123456789abcdef.mp4", "https://example.com"]) assert.ok(!isFile(no), no);
+  const run = (text) => prose(text)[0][0].atoms.flatMap((a) => a.runs).filter((r) => r.file);
+  assert.deepEqual(run(`See [My notes.pdf](${file}), and tell me.`), [{ text: "My notes.pdf", name: "My notes.pdf", file }]);
+  assert.deepEqual(linksIn(`[a](${file}) and https://example.com`), ["https://example.com"], "nobody asks what is known about a file");
+  assert.equal(typeof prose("See [notes](notes.pdf)")[0], "string", "only a copy is one");
+  assert.deepEqual(run(`\`[a](${file})\` and [b](${file})`).map((r) => r.text), ["b"], "not in code");
+  // A long name stays in one piece, with its beginning and its end.
+  const [{ text, name }] = run(`[${"A long name of something ".repeat(4)}final.pdf](${file})`);
+  assert.equal(text, "A long name of somethin…ng final.pdf");
+  assert.ok(name.length > 100);
+  // A file whose kind looks like a movie's or a picture's is none.
+  for (const kind of ["mp4", "page", "png", "jpg"]) {
+    const text = `![x](0123456789abcdef_a.${kind})`;
+    assert.deepEqual(pieces(text), [text]);
+    assert.equal(pictureOf(`0123456789abcdef_a.${kind}`), null);
+  }
+  assert.equal(gist({ body: `[My notes.pdf](${file}) say why` }), "My notes.pdf say why");
+  assert.equal(gist({ answer: { choice: null, text: "![](0123456789abcdef-8x4.png)" } }), "→ Picture");
+});
+
+test("a task that is dragged is no file", () => {
+  assert.ok(isMention(mentioned("k3f", "It's a <herdbook> task")));
+  assert.ok(isMention(`/${mentioned("k3f", "x")}`));
+  assert.ok(isMention("/home/me/memory/herdbook/tasks/k3f-rotate-tokens.md"));
+  assert.ok(!isMention("/home/me/notes.md"));
+  assert.ok(!isMention("/home/me/herdbook/0123456789abcdef_tasks.md"));
+});
+
+test("what names a copy is one piece while somebody writes", () => {
+  const [shot, page, log] = ["![The menu](1111111111111111-80x40.png)", "![](2222222222222222.page){still=3333333333333333-80x40.png}", "[a log.txt](4444444444444444_a-log.txt)"];
+  const text = `See ${shot} and ${log}.\n${page}\n${shot}`;
+  const { text: same, tokens } = chipped(text);
+  assert.equal(same, text);
+  // Also the second of two that are the same.
+  assert.deepEqual(tokens.map(({ range, token }) => [text.slice(range.start, range.end), token.text, token.label]), [[shot, shot, "The menu"], [log, log, "a log.txt"], [page, page, "Page"], [shot, shot, "The menu"]]);
+  assert.ok(tokens.every(({ range }, i) => !i || range.start >= tokens[i - 1].range.end));
+  assert.equal(new Set(tokens.map((t) => t.token.id)).size, 4);
+  assert.equal(chipped("[Everything we agreed on in spring, final version.pdf](4444444444444444_E.pdf)").tokens[0].token.label, "Everything we agreed on…version.pdf", "a long name doesn't take a line of its own");
+  // Anything else stays the words that it is.
+  for (const plain of ["", "Only words", "[a page](https://docs.example)", "[a file](/etc/passwd)", "![far](https://docs.example/a.png)"]) assert.equal(chipped(plain), plain);
+});
+
+test("the index says of each task what looking for it says", () => {
+  const task = (id, ...kids) => ({ id, kids });
+  const spaces = [{ id: "a", tasks: [task("1", task("2"), task("3", task("4"))), task("5")] }, { id: "b", tasks: [] }, { id: "c", tasks: [task("6", task("7"))] }];
+  const all = byId(spaces);
+  assert.equal(all.size, 7);
+  for (const id of ["1", "2", "3", "4", "5", "6", "7"]) assert.deepEqual(all.get(id), find(spaces, id));
+  assert.equal(all.get("8"), undefined);
 });

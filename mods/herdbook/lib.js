@@ -105,6 +105,19 @@ export function find(spaces, id) {
   return null;
 }
 
+// What `find` says of each task, by its ID: for whoever asks for many of them.
+export function byId(spaces) {
+  const all = new Map();
+  for (const space of spaces) {
+    const walk = (siblings, parent) => siblings.forEach((task, at) => {
+      if (!all.has(task.id)) all.set(task.id, { task, parent, siblings, space: space.id, at });
+      walk(task.kids, task);
+    });
+    walk(space.tasks, null);
+  }
+  return all;
+}
+
 // Nothing is left to do, whether it was done or dropped.
 export const isDone = (task) => task.status === "done" || task.status === "dropped";
 
@@ -196,8 +209,9 @@ export function answerLabel(task, answer) {
 // The second line of a task in the list.
 export function gist(task) {
   const { ask, answer } = task;
-  if (answer) return `→ ${answer.choice ?? firstLine(answer.text)}`;
-  if (!isAsked(task)) return firstLine(task.body) || (pieces(task.body).filter((p) => p.file).map(kindOf)[0] ?? "");
+  const first = (text) => firstLine(text) || (pieces(text).filter((p) => p.file).map(kindOf)[0] ?? "");
+  if (answer) return `→ ${answer.choice ?? first(answer.text)}`;
+  if (!isAsked(task)) return first(task.body);
   const went = assumed(task);
   const n = ask.options.length;
   return went ? `${short(ask.by)} went with “${went.title}”` : `${short(ask.by)} ${ask.by === "you" ? "ask" : "asks"}${ask.many ? `, pick any of ${n}` : n ? `, ${n} option${n > 1 ? "s" : ""}` : ""}`;
@@ -788,6 +802,20 @@ export const firstLine = (body) =>
 // such as `vec! [1, 2]` right.
 export const withoutImages = (body) => body.replace(/!(?=\[)/g, "! ");
 
+// Puts what was dropped into a text, where the cursor is, and says where that is
+// then. A picture shows where it stands only if it has a line of its own.
+export function placed(text, { start, end }, items) {
+  const [before, after] = [text.slice(0, start), text.slice(end)];
+  const lines = items.length > 1 || items.some((x) => x.startsWith("!["));
+  const lead = lines ? /[^\n]$/.test(before) && "\n" : /[^\s([{“"‘'/]$/.test(before) && " ";
+  const trail = lines ? !after.startsWith("\n") && "\n" : /^[^\s)\]},.;:!?”"’'/]/.test(after) && " ";
+  const at = [before, lead || "", items.join("\n"), trail || ""].join("");
+  return { text: at + after, at: at.length };
+}
+
+// A task that is dragged goes as a path too. It is no file to attach.
+export const isMention = (path) => path.includes("<herdbook task=") || /\/herdbook\/tasks\/[^/]+\.md$/.test(path);
+
 // Whether there is anything in it that Markdown would change.
 export const marked = (text) => /[*_`~[\]<>|\\&]|https?:|^\s*(?:#{1,6}|[-+]|\d+[.)])\s/m.test(text);
 
@@ -805,9 +833,12 @@ export function asTyped(text) {
 // ---- links
 
 const PART = "[^\\s()<>\"`|\\]\\\\]*";
+const FILE = "[0-9a-f]{16}_[\\w.-]+"; // the copy of a file, see files.rs
+const file = new RegExp(`^${FILE}$`);
 const WEB = `https?:\\/\\/${PART}(?:\\(${PART}\\)${PART})*`;
-// Code, a link in each of its three forms, bold and italic.
-const inline = new RegExp(["`([^`]+)`", `\\[([^\\[\\]]+)\\]\\((${WEB})\\)`, `<(${WEB})>`, `(${WEB})`, "\\*\\*([^*]+)\\*\\*", "(?<!\\w)\\*([^*\\s](?:[^*]*[^*\\s])?)\\*(?!\\w)"].join("|"), "g");
+const links = new RegExp(`https?:|\\]\\(${FILE}\\)`);
+// Code, a link in each of its three forms, one to a file, bold and italic.
+const inline = new RegExp(["`([^`]+)`", `\\[([^\\[\\]]+)\\]\\((?:(${WEB})|(${FILE}))\\)`, `<(${WEB})>`, `(${WEB})`, "\\*\\*([^*]+)\\*\\*", "(?<!\\w)\\*([^*\\s](?:[^*]*[^*\\s])?)\\*(?!\\w)"].join("|"), "g");
 // Markdown that isn't read here, and scripts that run from right to left.
 const odd = /[`[\]<*|\\]|__|(?:^|\W)_\w|&#?\w+;|~~|https?:|[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 const item = /^( *)([-*+]|\d{1,3}[.)]) +(?=\S)/;
@@ -819,15 +850,22 @@ function runs(text) {
   for (const m of text.matchAll(inline)) {
     out.push({ text: text.slice(at, m.index) });
     at = m.index + m[0].length;
-    const [, code, label, to, angled, bare, bold, italic] = m;
+    const [, code, label, to, file, angled, bare, bold, italic] = m;
     const url = to ?? angled ?? bare?.replace(/[.,;:!?'*_]+$/, "");
     if (bare) at -= bare.length - url.length;
-    if (url) out.push({ text: label?.replace(/[`*]/g, "") ?? url, url });
+    if (file) out.push({ text: squeezed(label), name: label, file });
+    else if (url) out.push({ text: label?.replace(/[`*]/g, "") ?? url, url });
     else out.push(code ? { text: code, as: "code" } : { text: bold ?? italic, as: bold ? "bold" : "italic" });
   }
   out.push({ text: text.slice(at) });
-  return out.some((r) => !r.url && r.as !== "code" && odd.test(r.text)) ? null : out;
+  return out.some((r) => !r.url && !r.file && r.as !== "code" && odd.test(r.text)) ? null : out;
 }
+
+// The name of a file in one piece. How it ends says what it is.
+const squeezed = (name) => {
+  const all = [...name];
+  return all.length <= LONG ? name : `${all.slice(0, LONG - 13).join("").trimEnd()}…${all.slice(-12).join("").trimStart()}`;
+};
 
 // Long words and addresses, cut where it disturbs least.
 function slices(word) {
@@ -846,7 +884,8 @@ function atoms(runs) {
   for (const run of runs) {
     let parts = run.text.replace(/\s+/g, " ").split(" ");
     // So that a short link is one thing to point at.
-    if (run.url || run.as === "code") parts = parts.filter(Boolean).reduce((all, w) => (all.length && all.at(-1).length + w.length < LONG ? [...all.slice(0, -1), `${all.at(-1)} ${w}`] : [...all, w]), []);
+    if (run.file) parts = [run.text];
+    else if (run.url || run.as === "code") parts = parts.filter(Boolean).reduce((all, w) => (all.length && all.at(-1).length + w.length < LONG ? [...all.slice(0, -1), `${all.at(-1)} ${w}`] : [...all, w]), []);
     parts.forEach((part, i) => {
       if (i) { out.at(-1).space = true; out.push({ runs: [], space: false }); }
       slices(part).forEach((text, j) => {
@@ -860,7 +899,7 @@ function atoms(runs) {
 
 // A paragraph or a list with a link in it, or `any`. Null for anything else.
 function linked(block, any) {
-  if ((!any && !/https?:/.test(block)) || block.length > 2000 || /^ {4}|\t| {2,}\n/.test(block)) return null;
+  if ((!any && !links.test(block)) || block.length > 2000 || /^ {4}|\t| {2,}\n/.test(block)) return null;
   const out = [];
   for (const line of block.split("\n")) {
     const m = item.exec(line);
@@ -869,7 +908,7 @@ function linked(block, any) {
     else out.at(-1).text += ` ${line.trim()}`;
   }
   const read = out.map(({ text, ...line }) => ({ ...line, runs: runs(text) }));
-  if (read.some((l) => !l.runs) || (!any && !read.some((l) => l.runs.some((r) => r.url)))) return null;
+  if (read.some((l) => !l.runs) || (!any && !read.some((l) => l.runs.some((r) => r.url || r.file)))) return null;
   return read.map(({ runs, ...line }) => ({ ...line, atoms: atoms(runs) }));
 }
 
@@ -878,7 +917,7 @@ function linked(block, any) {
 // Markdown, and so does everything that would come out different. With `any`, what
 // has no links is taken apart too: a click on it goes to what is behind it.
 export function prose(text, any = false) {
-  if ((!any && !/https?:/.test(text)) || /^ {0,3}\[[^\]]+\]:/m.test(text)) return [text];
+  if ((!any && !links.test(text)) || /^ {0,3}\[[^\]]+\]:/m.test(text)) return [text];
   const blocks = [[]];
   let fence = null;
   for (const line of text.split("\n")) {
@@ -900,6 +939,21 @@ export function prose(text, any = false) {
   });
   return out;
 }
+
+// A text for a field to write in, with what names a copy in one piece each: its
+// caption is all that a person has to see of it, and one key takes it away.
+export function chipped(text) {
+  const all = new RegExp(`${shown.source}|\\[[^\\[\\]]+\\]\\(${FILE}\\)`, "g");
+  const tokens = [...text.matchAll(all)].map((m, i) => {
+    const [it] = m;
+    const [one] = pieces(it);
+    const label = one.file ? one.label || kindOf(one) : /^\[([^\]]+)/.exec(it)[1];
+    return { range: { start: m.index, end: m.index + it.length }, token: { id: `${i}`, text: it, label: squeezed(label) } };
+  });
+  return tokens.length ? { text, tokens } : text;
+}
+
+export const isFile = (name) => file.test(name);
 
 export const linksIn = (text) => [...new Set(prose(text).flatMap((part) => (typeof part === "string" ? [] : part.flatMap((l) => l.atoms.flatMap((a) => a.runs.flatMap((r) => r.url ?? []))))))];
 

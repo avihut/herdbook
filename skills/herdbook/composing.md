@@ -32,7 +32,7 @@ herdbook ask "How does the panel come in?" -o "Slide" -o "Fade" --picture 1=slid
 ```
 
 - The panel shows the last picture of each movie. A click opens a page in the browser that plays all options together, once, and can repeat, slow down and go picture by picture.
-- MP4, 10 MB at most, the same size and length for all options. A second of stillness before and after makes it easier to follow.
+- MP4, the same size and length for all options. A second of stillness before and after makes it easier to follow.
 - The last picture is taken with ffmpeg. If it isn't installed, or another moment says more, give the picture yourself: `--still 1=slide.png`.
 - Say in words what differs too. Not everybody opens the movie before answering.
 
@@ -50,11 +50,12 @@ herdbook ask "Which menu?" -o "Beside the button" -o "Below it" --picture 1=besi
 
 Texts, what an option says after its colon, and notes can have links, lists, `code` and **bold**. The app's font hardly shows bold, so don't rely on it. Titles are plain: there the marks show as they are.
 
-## Pictures, movies, pages and links in a text
+## Pictures, movies, pages, files and links in a text
 
 - `![What to look at](shot.png)`, on a line of its own. The picture is copied, so the file can go afterwards.
 - `![What to look at](steps.mp4)` for a movie, with `{still=steps.png}` right after it if it should be shown by a picture of your own.
 - `![What to try](page.html){still=page.png}` for a page. The picture is needed.
+- `herdbook attach report.pdf` for any other file. It copies the file and prints the link to put in the text, such as `[report.pdf](…)`. A click shows the copy in its folder. A link to a path that you write yourself does nothing.
 - `[the issue](https://…)`, with words that say what is behind it. Its title and picture show when the pointer rests on it.
 - Say so if only the person can open a page.
 

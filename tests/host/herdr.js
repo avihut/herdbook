@@ -20,6 +20,8 @@ export async function writeTextFile(path, text, expected) {
   writeFileSync(`${path}.new`, text);
   renameSync(`${path}.new`, path);
 }
+// What a person picks, or null when it is called off.
+export const pickFiles = async (how) => { host.asked = how; return host.pick(); };
 export const keys = () => [];
 export const settings = () => ({ zoom: 1, dark: true });
 export const theme = () => colors;

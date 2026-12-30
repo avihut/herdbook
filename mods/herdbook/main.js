@@ -4,9 +4,9 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
-import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
+import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, pickFiles, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, opening, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, byId, chipped, closedSpaces, cut, DONE, each, fade, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, opening, over, past, pictureOf, pieces, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -22,12 +22,15 @@ const GLOW = { in: { duration: 450, easing: "ease-out" }, out: { duration: 250, 
 const PAINT = 50; // ms: by then, what was described has been drawn
 const NARROW = 350; // below this, four tabs move closer together
 const SLOW = 200; // ms: what takes longer shows that it is going on
+const RECENT = 600_000; // ms: for so long, what is dropped lands where the cursor was
 const RETRY = 3000; // ms: until what failed is tried again
 const LOST = 40_000; // ms: Herdr ends a command after 30 s, so by then it has forgotten this one
 const UNHEARD = 60_000; // ms: until the list is read again, should Herdr have forgotten to tell of a change
 const RUN = 10_000; // ms: changes with shorter pauses than this are undone together
 const LATE = 3_600_000; // ms: after this, nobody wonders any more which task an agent meant
 const FRESH = 10_000; // ms: how often a plan on screen is looked at for changes
+const PASTED = "--pasted"; // instead of a file: what was copied
+const attaching = ({ n, at }) => (n > 1 ? `Attaching ${Math.min(at + 1, n)} of ${n}` : "Attaching");
 const gutter = (depth) => LEAD + depth * STEP; // where a row's own surface starts
 const center = (depth) => gutter(depth) + 10; // the middle of its checkbox
 const SCOPES = { space: "This space", project: "Project", all: "All", plan: "Plan" };
@@ -38,7 +41,7 @@ const KEYS = [
   ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Add a description while you type a title", "⇧↩"],
   ["Next question for you", "n"], ["Clear the highlight", "x"], ["Choose or tick an option, send the answer", "1 2 3  ⌘↩"], ["None of them, where you can tick several", "0"],
   ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"],
-  ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["See its pictures, movies and pages large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
+  ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["Attach a file to its text", "drop it here"], ["See its pictures, movies and pages large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
   ["Outline, or by status", "v"], ["Grouping and sorting", "⇧V"], ["Hide finished tasks", "d"],
   ["Next tab", "."], ["Back and forward", "[  ]"], ["Filter", "/"], ["Back to the terminal", "esc"],
 ];
@@ -118,6 +121,9 @@ export default class Herdbook extends View {
     this.made = 0;
     this.edit = this.menu = this.drag = this.note = null;
     this.finding = false;
+    this.coming = null; // the files that are being copied: { id, n, at }
+    this.parted = null; // where the cursor was in the text that was saved last
+    this.browsing = false;
     this.lit = new Set(); // the highlighted tasks
     this.painted = null; // to call once the list is drawn
 
@@ -134,15 +140,17 @@ export default class Herdbook extends View {
     this.notes.on("change", (_e, cx) => { this.wrote = [this.notes.value(), this.wrote[0]]; this.keepUp(cx); cx.notify(); });
     this.notes.on("submit", (e, cx) => {
       if (!e.secondary || this.edit?.on !== "text") return;
-      this.notes.set_value(unbroken(this.notes.value(), this.notes.selected_range().start, this.wrote));
+      this.notes.set_value(chipped(unbroken(this.notes.value(), this.notes.selected_range().start, this.wrote)));
       this.commit(cx, true);
     });
     // Going from one of the two to the other isn't leaving.
     for (const on of ["title", "text"]) {
       const field = on === "text" ? this.notes : this.field;
       field.on("focus", (_e, cx) => this.inField(cx, field, true));
-      field.on("blur", (_e, cx) => { this.inField(cx, field, false); if (this.edit?.on === on) this.commit(cx, false); });
+      field.on("blur", (_e, cx) => { this.inField(cx, field, false); if (this.edit?.on === on && !this.browsing) this.commit(cx, false); });
     }
+    // A picture, or files, and no text.
+    for (const field of [this.field, this.notes]) field.on("paste_other", (_e, cx) => { if (this.edit) this.attach(cx, this.edit.id ?? "draft", [PASTED]); });
     this.query.on("focus", (_e, cx) => this.inField(cx, this.query, true));
     this.query.on("blur", (_e, cx) => this.inField(cx, this.query, false));
     // A note, or an answer in one's own words.
@@ -151,6 +159,7 @@ export default class Herdbook extends View {
     this.say.on("change", (_e, cx) => this.said(cx));
     // Enter alone starts a new line, and may never send anything.
     this.say.on("submit", (e, cx) => { if (e.secondary && this.saying) this.send(cx, this.saying); });
+    this.say.on("paste_other", (_e, cx) => { if (this.saying) this.attach(cx, this.saying, [PASTED]); });
     this.say.on("focus", (_e, cx) => this.inField(cx, this.say, true));
     this.say.on("blur", (_e, cx) => { this.inField(cx, this.say, false); this.keepNote(); });
     if (checking()) return;
@@ -231,7 +240,7 @@ export default class Herdbook extends View {
     }
     const id = this.real(this.place.task);
     if (this.spaces && this.beside() && !String(id).startsWith("new-")) this.share(cx, "open", { tab: this.tab(), id });
-    this.fill();
+    this.fill(cx);
     this.previewed(cx);
     const live = spaces();
     const sync = JSON.stringify(herdrSpaces(live, shared("space-hierarchy")));
@@ -643,13 +652,21 @@ export default class Herdbook extends View {
   }
 
   // Puts what was written for the open question into the field.
-  fill() {
+  fill(cx) {
     const open = this.place.open && isAsked(this.get(this.place.open)?.task) ? this.place.open : null;
     const text = (open && shared(`${NAME}.unsent`)?.[open]?.text) ?? "";
     if (this.saying === open && (this.writing || this.filled === text)) return;
     this.saying = open;
     this.filled = text;
     this.say.set_value(text);
+    // Drawing is under way, and until it is done a field takes only words. It goes
+    // on at the end: the app leaves the cursor at the start.
+    if (text) cx.spawn(async () => {
+      await null;
+      if (this.saying !== open || this.writing || this.say.value() !== text) return;
+      this.say.set_value(chipped(text));
+      this.say.set_selected_range({ start: text.length, end: text.length });
+    });
   }
 
   said(cx) {
@@ -657,7 +674,7 @@ export default class Herdbook extends View {
     const text = this.say.value();
     if (!id || text === this.filled) return;
     this.filled = text;
-    const most = this.fits(18, 10);
+    const most = this.fits(18, 10, text);
     if (most !== this.most) this.say.set_auto_grow(1, (this.most = most));
     this.keepUp(cx);
     cx.timer.after(400, () => { if (this.saying === id && this.filled === text) this.keepNote(); });
@@ -758,7 +775,8 @@ export default class Herdbook extends View {
   }
 
   real(id) { return this.names.get(id) ?? id; }
-  get(id) { return this.spaces && find(this.spaces, this.real(id)); }
+  // Every row asks for its task when it is drawn, so the list is gone through once.
+  get(id) { return this.spaces && (this.keep("byId", [this.spaces], () => byId(this.spaces)).get(this.real(id)) ?? null); }
 
   // A draft whose neighbors have been saved by now, or couldn't be.
   settled(draft) {
@@ -1110,7 +1128,7 @@ export default class Herdbook extends View {
     this.note = this.menu = null;
     this.field.set_value((this.was = title));
     this.wrote = [text ?? "", text ?? ""];
-    this.notes.set_value(text ?? "");
+    this.notes.set_value(chipped(text ?? ""));
     const most = this.fits(20, Math.max(6, Math.floor(((this.height || 0) / this.zoom() - 190) / 20)));
     this.notes.set_auto_grow(...(whole ? [Math.min(6, most), most] : [1, 8]));
     (on === "text" ? this.notes : this.field).focus();
@@ -1130,9 +1148,10 @@ export default class Herdbook extends View {
   // How many rows of a field there is room for on a task's page, up to `most`.
   // A field with more than that scrolls by itself, or the cursor could be in a
   // part of it that is out of view.
-  fits(line, most) {
+  fits(line, most, text = "") {
     const { height } = this.page.viewport_size();
-    return Math.max(1, Math.min(most, Math.floor(((height || 600) - 36) / line)));
+    const below = 36 + (pieces(text).some((p) => p.file) ? 65 : 0); // its pictures are small
+    return Math.max(1, Math.min(most, Math.floor(((height || 600) - below) / line)));
   }
 
   // From the title to the text below it, or back.
@@ -1197,13 +1216,14 @@ export default class Herdbook extends View {
       cx.notify();
     };
     if (edit.id) {
+      if (edit.on === "text") this.parted = { id: edit.id, value: this.notes.value(), at: this.notes.selected_range(), text, when: Date.now() };
       const args = [...(edit.text === null || text === edit.text ? [] : [`--text=${text}`]), ...(title && title !== this.get(edit.id)?.task.title ? ["--", title] : [])];
       // A whole text took a while to write. If it can't be saved it is there again.
       const back = () => {
         if (!edit.whole || this.edit) return;
         this.edit = edit;
         this.field.set_value((this.was = title));
-        this.notes.set_value(text);
+        this.notes.set_value(chipped(text));
       };
       if (args.length) this.act(cx, () => ["edit", edit.id, ...args], { id: edit.id, fail: back });
       return end();
@@ -1236,6 +1256,144 @@ export default class Herdbook extends View {
     if (!entered) return end();
     this.edit = { draft: { ...draft, after: add.id }, on: "title", text: "" };
     this.begin("", cx);
+  }
+
+  // ---- files
+
+  // A drop doesn't say where it happened, so each row asks for its own. Anywhere
+  // else it lands in what is open.
+  dropped({ paths }, cx, row) {
+    const files = paths.filter((p) => !isMention(p)); // a task that was dragged here
+    if (!files.length) return;
+    const id = row ?? this.edit?.id ?? (this.edit ? "draft" : this.place.open);
+    const no = this.closedTo(id);
+    if (no) this.tell(cx, no, { bad: true });
+    else this.attach(cx, id, files);
+    cx.notify();
+  }
+
+  // Why nothing can be put into it, if nothing can.
+  closedTo(id) {
+    if (id === "draft") return this.edit?.draft ? null : "The new task is gone";
+    if (!id) return "Drop it on a task";
+    if (planKey(id)) return "The plan can only be changed in its file";
+    const { task } = this.get(id) ?? {};
+    if (!task) return "Drop it on a task";
+    return task.ask && !isAsked(task) ? "This question has its answer. Take it back first, to add to it" : null;
+  }
+
+  // The system's window for choosing files takes the keyboard, and that isn't
+  // leaving the field.
+  browse(cx, id, field) {
+    if (this.browsing) return;
+    this.browsing = true;
+    cx.spawn(async (cx) => {
+      let files = null;
+      try { files = await pickFiles({ prompt: "Attach", multiple: true }); } catch (e) { this.tell(cx, e.message, { bad: true }); }
+      this.browsing = false;
+      if (field === this.say ? this.saying === id : this.edit) field.focus();
+      if (files?.length) this.attach(cx, id, files);
+      cx.notify();
+    });
+  }
+
+  // Copies them, one after the other: Herdr gives a command half a minute.
+  attach(cx, id, files) {
+    const coming = (this.coming = { id, n: files.length, at: 0, slow: false });
+    cx.timer.after(SLOW, (cx) => { coming.slow = true; cx.notify(); });
+    const before = this.copying;
+    let done;
+    this.copying = new Promise((go) => (done = go));
+    cx.spawn(async (cx) => {
+      await before;
+      this.coming = coming;
+      const [items, wrong] = [[], []];
+      for (const file of files) {
+        try { items.push(...(await this.call(cx, ["attach", ...(file === PASTED ? [file] : ["--", file])])).texts); } catch (e) { wrong.push(e.message); }
+        coming.at++;
+        cx.notify();
+      }
+      if (this.coming === coming) this.coming = null;
+      done();
+      if (wrong.length) this.tell(cx, wrong.length > 1 ? `${wrong.length} files weren't attached. ${wrong[0]}` : wrong[0], { bad: true });
+      if (items.length) this.put(cx, id, items, wrong.length > 0); // which would say that all went well
+      cx.notify();
+    });
+  }
+
+  // Writes them into the text, wherever it is by now.
+  put(cx, id, items, quiet) {
+    const { edit } = this;
+    const here = edit && (id === "draft" ? edit.draft : edit.id === id);
+    const no = this.closedTo(id);
+    if (no) return this.tell(cx, no, { bad: true });
+    const end = (text) => ({ start: text.length, end: text.length });
+    const write = (field, at = field.selected_range()) => {
+      const next = placed(field.value(), at, items);
+      field.set_value(chipped(next.text));
+      field.set_selected_range({ start: next.at, end: next.at });
+      return next.text;
+    };
+    if (here && edit.text !== null) {
+      // An opened text has its cursor at the start, and nobody put it there.
+      const text = this.notes.value();
+      const chosen = edit.on === "text" && (text !== edit.text || this.notes.selected_range().end > 0);
+      this.wrote = [write(this.notes, chosen ? undefined : end(text)), this.wrote[0]];
+      return this.keepUp(cx);
+    }
+    if (isAsked(this.get(id).task)) {
+      if (this.saying === id) {
+        this.filled = write(this.say);
+        this.setUnsent(id, { text: this.filled });
+        return this.keepUp(cx);
+      }
+      const had = this.unsent(id).text ?? "";
+      return this.setUnsent(id, { text: placed(had, end(had), items).text });
+    }
+    // Nobody is writing there, or no longer: going to get a file takes the
+    // keyboard away, and that saves the text.
+    this.act(cx, () => {
+      const text = this.get(id)?.task.body ?? "";
+      const { parted } = this;
+      const back = parted?.id === id && parted.text === text && Date.now() - parted.when < RECENT;
+      const next = back ? placed(parted.value, parted.at, items) : placed(text, end(text), items);
+      const saved = next.text.replace(/^(\s*\n)+|\s+$/g, "");
+      this.parted = { id, value: next.text, at: { start: next.at, end: next.at }, text: saved, when: Date.now() };
+      return ["edit", id, `--text=${saved}`];
+    }, { id, quiet });
+  }
+
+  // Shows a copy in its folder. It is never opened: an agent may have put it there.
+  locate(cx, file) {
+    cx.spawn(async (cx) => {
+      try { await this.call(cx, ["reveal", "--", file]); } catch (e) { this.tell(cx, e.message, { bad: true }); }
+      cx.notify();
+    });
+  }
+
+  // What stands for a copy in the text that names it.
+  chip({ token, line_height, available_width, selected }, t) {
+    const [one] = pieces(token.text);
+    const name = !one.file ? "clip" : one.movie ? opening(one.movie).sign : "image";
+    return h_flex().h(line_height).max_w(available_width).items_center().child(h_flex().h(line_height - 2).min_w(0).px(5).gap(4).items_center().rounded(5).bg(selected ? fade(t.accent, "44") : t.hover).border_1().border_color(t.border)
+      .child(icon(name, 11, t.muted)).child(div().min_w(0).truncate().text_size(12).line_height("16px").child(token.label)));
+  }
+
+  // Beside a field. Pressing it leaves the keyboard where it is.
+  clip(id, field, t) {
+    if (this.coming?.id === id && this.coming.slow) return div().id("attaching").size(20).flex_none().flex().items_center().justify_center().accessibility_label("Attaching").child(icon("spinner", 12, t.muted).spin(900));
+    return this.tool("attach", "clip", "Attach files, or drop them here", t, (cx) => { this.browse(cx, id, field); cx.notify(); });
+  }
+
+  // Small, below the field that names them.
+  thumbs(text, t) {
+    const all = shelf() ? pieces(text).filter((p) => p.file) : [];
+    if (!all.length) return null;
+    return h_flex().w_full().flex_wrap().gap(6).children(all.map((one, i) => {
+      const { w, h } = fitted(one, 120, 56);
+      return div().id(`preview-${i}`).relative().w(w + 2).h(h + 2).flex_none().rounded(5).overflow_hidden().border_1().border_color(t.border).bg(t.hover).tooltip(one.label || kindOf(one)).accessibility_label(one.label || kindOf(one))
+        .child(image(`${shelf()}/${one.file}`).w(w).h(h));
+    }));
   }
 
   // ---- menus, drawn in the panel itself
@@ -1660,7 +1818,8 @@ export default class Herdbook extends View {
       .child(here ? div().id("to-title").w_full().min_w(0).line_height("18px").cursor_text().text_color(title ? t.foreground : t.muted).on_mouse_down("left", to("title")).child(title || "What needs doing?") : this.input())
       .children(text === null ? below : [h_flex().id("to-text").w_full().min_w(0).gap(5).items_start().text_size(11.5).line_height("17px").text_color(t.muted).cursor_text().on_mouse_down("left", to("text"))
         .child(div().h(17).flex_none().flex().items_center().child(icon("text", 11, t.muted)))
-        .child(here ? div().flex_1().min_w(0).text_color(t.foreground).child(Textarea.new(this.notes).w_full().text_size(11.5).line_height("17px")) : div().flex_1().min_w(0).truncate().child(first || "Add a description"))
+        .child(here ? div().flex_1().min_w(0).text_color(t.foreground).child(Textarea.new(this.notes).token((one) => this.chip(one, t)).w_full().text_size(11.5).line_height("17px")) : div().flex_1().min_w(0).truncate().child(first || "Add a description"))
+        .when(here, (el) => el.child(this.clip(this.edit.id ?? "draft", this.notes, t)))
         .child(div().flex_none().child(here ? "⌘↩" : "⇧↩"))]);
   }
 
@@ -1796,6 +1955,7 @@ export default class Herdbook extends View {
     const strip = (...children) => h_flex().h(28).flex_none().px(12).gap(12).items_center().border_t(1).border_color(t.border).text_size(11.5).text_color(t.muted).overflow_hidden().children(children);
     const { note, drag } = this;
     if (drag?.on) return strip(div().flex_1().min_w(0).truncate().child(drag.fixed ? "Drop it on a chat to mention it" : `${this.flat() ? "Drop it on a group to change its status" : "Drop it here to move it"}, or on a chat to mention it`));
+    if (this.coming?.slow) return strip(icon("spinner", 12, t.muted).spin(900), attaching(this.coming));
     if (this.slow) return strip(icon("spinner", 12, t.muted).spin(900), this.acting.size ? "Saving" : "Loading");
     if (note) {
       const { n } = this.streak;
@@ -1905,7 +2065,7 @@ export default class Herdbook extends View {
     return h_flex().id(`task-${id}`).relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).on_size_change((size) => this.measured(id, size))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
       .on_mouse_down("left", (e, cx) => { if (!editing) this.press(e, cx, row); })
-      .when(!editing && Boolean(task.file), (el) => el.drag_paths(this.mention(id)))
+      .when(!editing && Boolean(task.file), (el) => el.drag_paths(this.mention(id))).on_drop((e, cx) => this.dropped(e, cx, id))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.actions(id); cx.notify(); })
       .children(this.lines(row, t))
       .child(this.surface(row, t).relative().when(row.gone, (el) => el.opacity(0.55)).when(Boolean(moving?.has(id)), (el) => el.opacity(0.4))
@@ -2127,7 +2287,7 @@ export default class Herdbook extends View {
   // Agents write these, so nothing in them may load or open by itself.
   markdown(id, text, selectable = true) {
     return TextView.markdown(`body-${id}`, withoutImages(text)).raw_html(false).selectable(selectable)
-      .on_link_click((url, cx) => { if (/^https?:\/\//i.test(url)) cx.open_url(url); });
+      .on_link_click((url, cx) => { if (/^https?:\/\//i.test(url)) cx.open_url(url); else if (isFile(url)) this.locate(cx, url); });
   }
 
   // The same, with a card for each link in it. Not for the plan: nobody saved
@@ -2147,6 +2307,8 @@ export default class Herdbook extends View {
   linkedText(id, lines, t, height = "21px") {
     let n = 0;
     const word = (run) => {
+      if (run.file) return h_flex().id(`file-${id}-${n++}`).flex_none().gap(3).items_center().cursor_pointer().text_color(t.accent).hover((s) => s.opacity(0.75)).tooltip(`Show ${run.name} in its folder`)
+        .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.locate(cx, run.file); }).child(icon("clip", 11, t.accent)).child(div().underline().child(run.text));
       const el = div().flex_none().child(run.text)
         .when(run.as === "bold", (el) => el.font_semibold().text_color(t.foreground)) // the app's font may have one weight only
         .when(run.as === "italic", (el) => el.italic())
@@ -2271,7 +2433,8 @@ export default class Herdbook extends View {
       ...(ask.options.filter((o) => o.picture).length > 1 ? [h_flex().justify_end().gap(6).text_size(12).child(this.link("compare", "Compare them large", t, () => this.look(task.id))).child(div().text_color(t.muted).child("c"))] : []),
       ...(ask.many && open ? [this.tickRow(task, t)] : []),
       ...this.options(task, t),
-      ...(answer?.text ? [v_flex().gap(3).px(11).py(9).rounded(9).border_1().border_color(answer.choice ? t.border : t.accent).child(this.small(t, answer.choice ? "Note" : "In your own words")).child(this.inBrief(`${task.id}-answer`, asTyped(answer.text), t, { height: "19px", selectable: true }))] : []),
+      ...(answer?.text ? [v_flex().gap(3).px(11).py(9).rounded(9).border_1().border_color(answer.choice ? t.border : t.accent).child(this.small(t, answer.choice ? "Note" : "In your own words"))
+        .children(this.flowing(task, answer.text, t, (text, i) => this.inBrief(`${task.id}-answer${i ? `-${i}` : ""}`, asTyped(text), t, { height: "19px", selectable: true }), true))] : []),
     ];
   }
 
@@ -2283,9 +2446,15 @@ export default class Herdbook extends View {
   }
 
   // For a note, or for an answer that isn't among the options.
-  ownWords(t) {
-    return div().id("note").w_full().px(10).py(7).rounded(9).border_1().border_color(t.input).cursor_text().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.say.focus(); })
-      .child(Textarea.new(this.say).w_full().text_size(13).line_height("18px"));
+  ownWords(task, t) {
+    return this.writer("note", task.id, this.say, "18px", t);
+  }
+
+  writer(name, id, field, line, t) {
+    const pictures = this.thumbs(field.value(), t);
+    return v_flex().id(name).w_full().gap(7).pl(10).pr(6).py(7).rounded(9).border_1().border_color(t.input).cursor_text().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); field.focus(); })
+      .child(h_flex().w_full().gap(6).items_end().child(div().flex_1().min_w(0).child(Textarea.new(field).token((one) => this.chip(one, t)).w_full().text_size(13).line_height(line))).child(this.clip(id, field, t)))
+      .children([pictures].filter(Boolean));
   }
 
   // Where the answer goes, or has gone. It stays in view.
@@ -2312,8 +2481,7 @@ export default class Herdbook extends View {
 
   // Writing all of a text, in the place of the text.
   whole(t) {
-    return div().id("whole").w_full().px(10).py(7).rounded(9).border_1().border_color(t.input).cursor_text().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.notes.focus(); })
-      .child(Textarea.new(this.notes).w_full().text_size(13).line_height("20px"));
+    return this.writer("whole", this.edit.id, this.notes, "20px", t);
   }
 
   saveRow(t) {
@@ -2374,7 +2542,7 @@ export default class Herdbook extends View {
   // All of a task's pictures: what its options look like, then those in its text.
   pictures(task) {
     const options = (task.ask?.options ?? []).flatMap((o, option) => { const one = pictureOf(o.picture, o.title, o.movie); return one ? [{ ...one, option, note: advised(task.ask, option) ? "Recommended" : null }] : []; });
-    return [...options, ...pieces(task.body).filter((p) => p.file)];
+    return [...options, ...[task.body, task.answer?.text].flatMap((text) => pieces(text).filter((p) => p.file))];
   }
 
   // Shows them large: those of the options side by side, or the one given.
@@ -2389,15 +2557,21 @@ export default class Herdbook extends View {
   // How wide a text is drawn.
   room() { return Math.max(120, this.width / this.zoom() - 32); }
 
-  // A task's text, with its pictures where they belong.
-  text(task, t) {
-    const before = this.pictures(task).findIndex((p) => p.option === undefined);
-    let n = 0;
-    return pieces(task.body).flatMap((piece, i) => {
-      if (!piece.file) return this.written(i ? `${task.id}-${i}` : task.id, piece, t);
-      const at = before + n++;
-      return v_flex().gap(5).py(3).child(this.picture(piece, at, t, this.room(), (cx) => this.showOne(cx, task.id, piece, at))).when(Boolean(piece.label), (el) => el.child(this.small(t, piece.label)));
+  // A text, with its pictures where they belong. `write` draws what is between
+  // them. In a box, which an answer has, there is a little less room.
+  flowing(task, body, t, write, boxed) {
+    const all = this.pictures(task);
+    const own = (text) => pieces(text).filter((p) => p.file).length;
+    let at = all.length - own(task.answer?.text) - (boxed ? 0 : own(task.body));
+    return pieces(body).map((piece, i) => {
+      if (!piece.file) return write(piece, i);
+      const n = at++;
+      return v_flex().gap(5).py(3).child(this.picture(piece, n, t, this.room() - (boxed ? 24 : 0), (cx) => this.showOne(cx, task.id, piece, n))).when(Boolean(piece.label), (el) => el.child(this.small(t, piece.label)));
     });
+  }
+
+  text(task, t) {
+    return this.flowing(task, task.body, t, (text, i) => v_flex().gap(6).children(this.written(i ? `${task.id}-${i}` : task.id, text, t)));
   }
 
   // One task: its text, and what there is to decide.
@@ -2420,11 +2594,12 @@ export default class Herdbook extends View {
     ];
     // The field is a part of its own, with the space below it, so that it can be
     // brought into view.
-    const field = writing ? v_flex().pt(8).pb(11).child(this.whole(t)) : isAsked(task) ? v_flex().pt(2).pb(11).child(this.ownWords(t)) : null;
+    const field = writing ? v_flex().pt(8).pb(11).child(this.whole(t)) : isAsked(task) ? v_flex().pt(2).pb(11).child(this.ownWords(task, t)) : null;
     const parts = [
       this.small(t, facts.join(" · ")),
       this.small(t, `${ask ? "Asked" : "Added"} ${ago(task.created, now)} by ${local(ask?.by ?? task.created_by, name)}${!ask && task.finished ? ` · ${task.status === "dropped" ? "dropped" : "finished"} ${ago(task.finished, now)}` : task.changed > task.created ? ` · changed ${ago(task.changed, now)}` : ""}`),
       writing ? field : task.body ? v_flex().pt(8).gap(6).children(this.text(task, t)) : task.plan || ask ? null : v_flex().pt(8).child(this.link("add-text", "Add a description", t, (cx) => this.compose(cx, task.id))),
+      !field && this.coming?.slow && this.coming.id === task.id && h_flex().gap(8).items_center().child(icon("spinner", 12, t.muted).spin(900)).child(this.small(t, attaching(this.coming))),
       task.plan && this.planBox(task, t),
       ask && v_flex().pt(10).gap(8).children(this.decision(task, t)),
       !writing && field,
@@ -2434,7 +2609,7 @@ export default class Herdbook extends View {
     this.grown = false;
     parts[0].pt(11); // not the page's own space, or its top would be below it
     const text = v_flex().id(`reading-${task.id}`).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.page).px(16).gap(6).when(parts.at(-1) !== field, (el) => el.pb(11)).children(parts);
-    return v_flex().flex_1().min_h(0).child(text).child(writing ? this.saveRow(t) : ask ? this.sendRow(task, t) : this.doneRow(task, t));
+    return v_flex().flex_1().min_h(0).on_drop((e, cx) => this.dropped(e, cx)).child(text).child(writing ? this.saveRow(t) : ask ? this.sendRow(task, t) : this.doneRow(task, t));
   }
 
   // It stays there as long as something is highlighted, with the way to end it.
@@ -2532,7 +2707,7 @@ export default class Herdbook extends View {
       this.scroll.scroll_to_item(target - range.from + 1);
     }
     this.range = range;
-    return v_flex().id("rows").flex_1().min_h(0).pt(4).overflow_y_scrollbar().track_scroll(this.scroll)
+    return v_flex().id("rows").flex_1().min_h(0).on_drop((e, cx) => this.dropped(e, cx)).pt(4).overflow_y_scrollbar().track_scroll(this.scroll)
       .on_scroll_wheel((e, cx) => this.scrolled(cx, e.delta.y))
       .child(div().h(range.above).flex_none()).children(rows.slice(range.from, range.to).map(draw)).child(div().h(range.below).flex_none())
       .child(v_flex().id("rest").flex_1().min_h(70).when(Boolean(this.drag?.on), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, null)))

@@ -185,13 +185,13 @@ What an option says and what a note says is Markdown too. A new line in a note s
 ### Pictures
 
 - A text names a file, as in `![The new page](shot.png)`, and an option gets one with `--picture 2=shot.png`. The command copies it into a folder beside the list, so it is still there when the agent's own file is gone. The app couldn't draw it from anywhere else either.
-- PNG and JPEG, up to 10 MB. A file that is missing or is something else is an error, and the agent hears of it at once.
+- PNG and JPEG, up to 10 MB. A file that is missing or is something else is an error, and the agent hears of it at once. What you drop yourself is converted if need be, see [Files](#files).
 - A copy is named after what is in it and its size. So the same picture is there only once, and its place is kept while it is read. The panel draws nothing that has another name, and shows any other image as a link.
 - A picture is never drawn larger than it is. A click shows it large.
 
 ### Movies
 
-- Herdr's mods can't play any. So a task shows a still of the movie, with a button on it that opens a page in the browser. Movies come into a task as pictures do: `![The new page](steps.mp4)`, or `--picture 2=steps.mp4` for an option. MP4 only, since every browser plays it.
+- Herdr's mods can't play any. So a task shows a still of the movie, with a button on it that opens a page in the browser. Movies come into a task as pictures do: `![The new page](steps.mp4)`, or `--picture 2=steps.mp4` for an option. MP4 only, since every browser plays it, and up to 100 MB.
 - The still is the movie's last picture, which is how a movie leaves off. `ffmpeg` takes it when the movie is copied. Without it, or for another moment, the agent gives one: `{still=last.png}` after it, or `--still 2=last.png`. An agent that gives none hears at once that it has to.
 - The page plays the movies of all options side by side, since they are there to be compared. They start together, play once at their real speed, and stop on their last picture. `space` stops and goes on, `R` starts again, `S` plays at a quarter of the speed, and `←` `→` go picture by picture. All of them follow one clock. Nothing plays by itself if the system asks for less motion.
 - The page is a file beside the list and loads nothing but the movies and stills there. What an agent wrote is only ever text in it. `herdbook play` plays no movie that the task doesn't name.
@@ -210,6 +210,18 @@ What an option says and what a note says is Markdown too. A new line in a note s
   - Its copy beside the list is called `….page`. Agents and terminals show where it is, and a click there shouldn't open it outside its box.
 - Movies and pages of the same question open separately.
 
+### Files
+
+- **Drop any file** on a task, on a text you are writing, or on the note of an answer. The paperclip beside a field asks for one instead, and `⌘V` takes a picture or files that were copied. An agent that gets the answer gets the whole path of each copy, so it can read them.
+- **What can be shown is shown.** Pictures, movies and pages come into the text as above, without the limits that agents have to know about: macOS turns HEIC, WebP, TIFF and the like into something that can be drawn, makes very large pictures smaller, and sets photos upright that were taken with the camera on its side. If a picture isn't all there is, as with a GIF that moves or a drawing, a link to the file itself follows.
+- A page needs a picture, and nobody made one. Quick Look takes it, which runs none of the page's scripts. A page that asks for something from outside its file isn't given to it.
+- **Everything else is a link** to a copy: `[notes.pdf](….pdf)`. So is a picture that turns out to be none, or a movie nobody can take a still of. 100 MB at most, and no folders.
+- **A click shows the copy in its folder** and never opens it. A link can come from an agent as well, and opening a file can mean to run it.
+- Only what was dropped is copied, or given to `herdbook attach`. A text that links to some other file on this computer is left as it is.
+- **It lands where the cursor is.** Going to get a file from another app takes the keyboard away, and that saves the text. So the place is remembered for ten minutes. If somebody has changed the text since, the file goes to its end.
+- **While you write, a copy is one small piece** with its caption, and one press of `⌫` takes it away. The text itself keeps the Markdown, so agents and the command read what they always did.
+- A copy stays when the text no longer names it, or undo would bring back a link to nothing.
+
 ### Links
 
 - Resting the pointer on a link shows a card: the title, the description and the picture that the page gives for this ([Open Graph](https://ogp.me)), and always the address it really leads to.
@@ -222,6 +234,7 @@ What an option says and what a note says is Markdown too. A new line in a note s
 - **Below the title.** While you type a title there is a line under it, "Add a description". `⇧↩` or a click goes there, `↩` starts a new line, and `⌘↩` saves both, as one change. Left empty, it goes away. A title is quick to type and most tasks need no more, so the text never stands in the way.
 - **In the pane.** A text that is long or has pictures would push the list apart. Below its title there is only its first line, and `e` in the pane edits all of it. So does the button there.
 - **A question's text is the asker's.** Its title can be edited, and there is a field for the answer.
+- **Files can be dropped** on either, and on the note of an answer. Titles take none.
 - **The cursor stays in view.** A field grows with what is in it, and the page or the list scrolls along. A field never gets higher than the page: from there on it scrolls by itself. Each task still opens at its top.
 - **Nothing that was written is lost by accident.** Clicking elsewhere saves it. `esc` goes back to the title, and in the pane it saves. A text without a title gets its first line as one. A long text that couldn't be saved stays in its field.
 - Only what you changed is saved, so an agent's newer text isn't replaced when you correct a title.

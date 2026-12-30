@@ -6,7 +6,7 @@
 2. **The time per action inside Herdr**, before building on it. *Done, see [Storage](design.md#storage).*
 3. **The panel.** The outline, dragging, the keyboard, spaces and projects, closed spaces. *Built, and it runs in the app as a pane. Keys and dragging are tested against a stand-in for Herdr and still have to prove themselves by hand. Next: a place in the side panel beside Files and Changes, with a key.*
 4. **The plan tab.** A project's checklist from git beside its tasks, read-only, and rows that become tasks. *Built, see [The plan](design.md#the-plan).*
-5. **The pane beside it.** Texts with pictures and link previews, decisions and their answers. *Built, see [Decisions and bodies](design.md#decisions-and-bodies).* What waits on you is at the top of the list, and a [skill](../skills/herdbook/SKILL.md) tells agents how to ask. Texts can be written below a title and in the pane. Next: Herdr's Markdown editor for them, and the history.
+5. **The pane beside it.** Texts with pictures and link previews, decisions and their answers. *Built, see [Decisions and bodies](design.md#decisions-and-bodies).* What waits on you is at the top of the list, and a [skill](../skills/herdbook/SKILL.md) tells agents how to ask. Texts can be written below a title and in the pane, and files can be dropped into them. Next: Herdr's Markdown editor for them, and the history.
 6. **More to group by.** The list by status, sorted by importance or time, and the statuses waiting on you, landed, parked and dropped. *Built, see [The outline, or by status](design.md#the-outline-or-by-status).* Next: labels for topics.
 7. **What is new**, and agents that listen for their tasks.
 

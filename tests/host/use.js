@@ -22,6 +22,9 @@ stub("herdr-app", `echo '{"spaces":[{"id":"s2","name":"auth","tabs":[{"terminals
 // An answer is on its way for as long as HOLD is there.
 export const HOLD = join(STUBS, "hold"), SENT = join(STUBS, "sent");
 stub("hc", `while [ -e "${HOLD}" ]; do sleep 0.02; done; echo "$*" >> "${SENT}"`);
+// What would be shown in its folder.
+export const REVEALED = join(STUBS, "revealed");
+for (const name of ["open", "xdg-open"]) stub(name, `echo "$*" >> "${REVEALED}"`);
 // No test asks a site for anything. Told to, the command asks this one.
 process.env.HERDBOOK_PREVIEWS = "off";
 stub("curl", `printf 'HTTP/2 200\\r\\nContent-Type: text/html\\r\\n\\r\\n<title>Tokens, explained</title><meta name=description content="How they work">'`);
