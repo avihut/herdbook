@@ -440,15 +440,16 @@ export default class Herdbook extends View {
     this.rings = this.keep("rings", [rows, ids, flat], () => (ids.size ? ringed(rows, this.spaces, ids, { flat }) : new Set()));
   }
 
-  // The dot of something new, or the ring of what hides some. It takes no room,
-  // so no line moves, and it fades out.
-  newMark(row, t) {
+  // The dot of something new, or the ring of what hides some. No line moves for
+  // it, and it fades out. In a heading it is after the name. A task has it left
+  // of its box, or on the corner of the box if the arrow is there.
+  newMark(row, t, named = false) {
     const kind = this.fresh.has(row.id) ? "dot" : this.rings.has(row.id) ? "ring" : null;
     if (kind) this.dotted.set(row.id, kind);
     const had = this.dotted.get(row.id);
     if (!had) return [];
-    const mark = div().id(`new-${row.id}`).absolute().left(gutter(row.depth) - 5).top(12).size(7).rounded(3.5)
-      .opacity(kind ? 1 : 0).transition("opacity", FADE);
+    const mark = div().id(`new-${row.id}`).size(7).flex_none().rounded(3.5).opacity(kind ? 1 : 0).transition("opacity", FADE)
+      .when(!named, (el) => el.absolute().left(gutter(row.depth) - (row.kids > 0 ? 1 : 5)).top(row.kids > 0 ? 4 : 12));
     return [had === "dot" ? mark.bg(blue(t)) : mark.border(1.5).border_color(blue(t)).bg(t.background)];
   }
 
@@ -2554,10 +2555,11 @@ export default class Herdbook extends View {
       .when(row.kids > 0, (el) => el.child(this.arrow(row, t)));
   }
 
-  // On the second line of what can't start yet, a row of the plan or a task.
+  // On the second line of what can't start yet, a row of the plan or a task. It
+  // gives way to the labels, which can't be told apart when they are cut.
   holdLine(others, t) {
     const more = others.length > 2 ? ` and ${others.length - 1} more` : "";
-    return h_flex().flex_none().max_w(170).gap(4).items_center().text_color(t.working).child(icon("wait", 11, t.working))
+    return h_flex().min_w(0).max_w(170).gap(4).items_center().text_color(t.working).child(icon("wait", 11, t.working))
       .child(div().min_w(0).truncate().child(`waits for ${more ? others[0] : others.join(", ")}${more}`));
   }
 
@@ -2593,11 +2595,10 @@ export default class Herdbook extends View {
       .on_mouse_down("left", (e, cx) => { this.place.task = id; this.list.focus(); if (e.click_count === 2) this.fold(id); cx.notify(); })
       .child(this.surface(row, t, ARROW).items_center()
         .children(id === ASKS ? [div().size(18).flex_none().flex().items_center().justify_center().rounded(5).bg(fade(amber(t), "26")).text_size(11.5).font_bold().text_color(amber(t)).child("?")] : [])
-        .child(div().flex_1().min_w(0).truncate().when(id !== ASKS, (el) => el.pl(5)).font_semibold().child(row.name))
+        .child(h_flex().flex_1().min_w(0).gap(7).items_center().when(id !== ASKS, (el) => el.pl(5)).child(div().min_w(0).truncate().font_semibold().child(row.name)).children(this.newMark(row, t, true)))
         .child(this.pill(row.count, t))
         .when(id === TODO && !this.closed().has(space), (el) => el.child(this.tool("add-todo", "plus", "New task", t, (cx) => this.draft(cx, { space, parent: null, after: null })))))
-      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
-      .children(this.newMark(row, t));
+      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)));
   }
 
   // When it was last changed, created or finished, whichever it is sorted by.
@@ -2627,12 +2628,12 @@ export default class Herdbook extends View {
           div().id(`go-${row.id}`).min_w(0).truncate().font_semibold().cursor_pointer().hover((s) => s.opacity(0.75)).tooltip(`Only ${row.name}`).on_mouse_down("left", stop)
             .on_click((_e, cx) => { this.list.focus(); this.go(cx, { scope: "space", space: row.id }); }).child(row.name),
         ])
+        .children(this.newMark(row, t, true))
         .when(row.gone, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child("closed")))
         .child(div().flex_1())
         .child(this.pill(row.count, t))
         .when(!row.gone, (el) => el.child(this.tool(`add-${row.id}`, "plus", "New task", t, (cx) => this.draft(cx, { space: row.id, parent: null, after: null })))))
       .when(!row.only, (el) => el.child(this.arrow(row, t)))
-      .children(this.newMark(row, t))
       .when(to?.mode === "line" && this.drawn[to.after]?.id === row.id, (el) => el.child(this.mark(to, t)));
   }
 
@@ -2910,7 +2911,7 @@ export default class Herdbook extends View {
     const state = Button.new("status").h(28).pl(6).pr(6).gap(7).flex().min_w(0).items_center().rounded(7).text_size(12).font_medium().cursor_pointer().accessibility_label(`Status: ${name}`)
       .when(this.menu?.by === "status", (el) => el.bg(t.selected)).when(this.menu?.by !== "status", (el) => el.tooltip("Status  ⇧S")).hover((s) => s.bg(t.hover))
       .child(this.checkbox(task, t, { busy: this.slow && this.acting.has(id) })).child(div().min_w(0).truncate().child(name)).child(icon("chevron-down", 10, t.muted));
-    const wide = this.width / this.zoom() >= 400; // or the name of the status is cut off
+    const wide = this.width / this.zoom() >= (status === "todo" ? 440 : 400); // or the name of the status is cut off
     return h_flex().min_h(46).flex_none().px(10).gap(8).items_center().border_t(1).border_color(t.border)
       .child(h_flex().flex_1().min_w(0).child(this.popover("status", state, t, () => this.statusMenu(id))))
       .child(this.button("compose", "Edit text", wide && "e", t, (cx) => this.compose(cx, id)))
@@ -3118,7 +3119,7 @@ export default class Herdbook extends View {
   // A label. A press shows only what has it.
   labelPill(id, name, t) {
     const on = this.finding && sameLabel(this.query.value().trim(), `#${name}`);
-    return div().id(id).max_w(PILL).min_w(0).px(6).rounded(8).border_1().border_color(on ? t.accent : t.border).text_size(11).line_height("14px").text_color(on ? t.foreground : t.muted).cursor_pointer()
+    return div().id(id).max_w(PILL).flex_none().px(6).rounded(8).border_1().border_color(on ? t.accent : t.border).text_size(11).line_height("14px").text_color(on ? t.foreground : t.muted).cursor_pointer()
       .tooltip(on ? "Show all again" : `Show only ${name}`).hover((s) => s.text_color(t.foreground).bg(t.hover))
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.only(cx, name); cx.notify(); })
       .child(div().truncate().child(name));

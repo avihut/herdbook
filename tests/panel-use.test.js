@@ -542,6 +542,29 @@ test("the selection of a heading has its arrow in it", async () => {
   });
 });
 
+test("the mark of something new isn't on an arrow", async () => {
+  const clear = (id) => {
+    const [dot, arrow] = [drawn(`new-${id}`), drawn(`fold-${id}`)];
+    // The arrow is 11 px, in the middle of what can be clicked.
+    assert.ok(dot.$left >= arrow.$left + (arrow.$size + 11) / 2, `${id}: it starts at ${dot.$left}`);
+  };
+  const top = yours("--space", "s2", "add", "Uploads");
+  theirs("Deep", "--under", top);
+  const plain = theirs("Plain");
+  await reread();
+  panel.fold(top, true);
+  await settle();
+  assert.equal(mark(top), "ring");
+  clear(top);
+  assert.equal(drawn(`new-${plain}`).$top, 12, "without an arrow it is beside the box");
+  // In a heading it follows the name, where nothing moves for it.
+  await press(".", ".");
+  panel.fold(id("auth"), true);
+  await settle();
+  assert.equal(mark(id("auth")), "ring");
+  assert.notEqual(drawn(`new-${id("auth")}`).$absolute, true);
+});
+
 // Herdr stops a drawing that takes too long. There can be hundreds of tasks,
 // and any change anywhere draws the panel again.
 test("drawing again doesn't go through the tasks again for what is new", async () => {
