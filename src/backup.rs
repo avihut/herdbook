@@ -1,7 +1,8 @@
 //! A copy of the whole database for each day on which the list changed, the last
 //! 14 of them, and going back to one.
 //!
-//! The command makes it before the first change of the day, so there is nothing
+//! The command makes it before the first change of the day, and before a new
+//! version of Herdbook changes how the list is kept, so there is nothing
 //! that has to run by itself. Each copy is the database as it was then, history
 //! and all. Going back takes only the list from it, as one change that can be
 //! undone. What agents were told stays as it is, or one would hear an old answer

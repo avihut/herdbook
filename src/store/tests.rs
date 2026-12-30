@@ -676,6 +676,41 @@ fn ids_are_short_and_never_repeat() {
     assert_eq!(encode(8_000).len(), 4);
 }
 
+/// An update that goes wrong must not be the end of the list.
+#[test]
+fn a_list_is_copied_before_a_new_version_converts_it() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("herdbook.db");
+    let version = |path: &std::path::Path| -> i64 {
+        let db = Connection::open(path).unwrap();
+        db.query_row("pragma user_version", [], |r| r.get(0))
+            .unwrap()
+    };
+    let copies = || -> Vec<_> {
+        let all = std::fs::read_dir(dir.path().join("herdbook/backups"));
+        let all = all.into_iter().flatten().map(|f| f.unwrap().path());
+        all.filter(|f| f.extension().is_some_and(|x| x == "db"))
+            .collect()
+    };
+    let db = Connection::open(&file).unwrap();
+    db.execute_batch(include_str!("v2.sql")).unwrap();
+    db.pragma_update(None, "user_version", 2).unwrap();
+    drop(db);
+    let tasks = Store::open(&file).unwrap().book().unwrap().len();
+    assert_eq!(version(&file), i64::try_from(MIGRATIONS.len()).unwrap());
+    let [copy] = copies().try_into().unwrap();
+    assert_eq!(version(&copy), 2, "as it was before");
+    // And going back to it works, though it is older.
+    let day = copy.file_stem().unwrap().to_str().unwrap().to_string();
+    let was = Store::open(&file).unwrap().backup(&day).unwrap();
+    assert_eq!(was.len(), tasks);
+    // Neither an up-to-date list nor one that is just being made needs one.
+    std::fs::remove_file(copy).unwrap();
+    Store::open(&file).unwrap();
+    Store::open(&dir.path().join("new.db")).unwrap();
+    assert!(copies().is_empty());
+}
+
 /// A list as the first version of Herdbook left it, with its history. Nothing
 /// in it may be lost, and all of it can still be undone.
 #[test]

@@ -29,7 +29,7 @@ The database must not sit in a synced folder such as iCloud.
 
 ### Backups
 
-The first change of a day, whoever makes it, first copies the whole database to `memory/herdbook/backups`, one file per day. The last 14 are kept, in a folder that only you can read. Nothing has to run by itself for it. The copy is made with `VACUUM INTO`, so it is whole while others write, and of two commands at once one makes it while the other waits. If it can't be made, say on a full disk, the change still goes through, and the command and the panel say why. Once a day it makes one change slower: by 30 ms with 5,000 tasks and 20,000 changes in the history, and by 70 ms with four times that, measured on a busy computer.
+The first change of a day, whoever makes it, first copies the whole database to `memory/herdbook/backups`, one file per day. The last 14 are kept, in a folder that only you can read. A new version of Herdbook that keeps the list in another way also makes one first, if the day has none. Nothing has to run by itself for it. The copy is made with `VACUUM INTO`, so it is whole while others write, and of two commands at once one makes it while the other waits. If it can't be made, say on a full disk, the change still goes through, and the command and the panel say why. Once a day it makes one change slower: by 30 ms with 5,000 tasks and 20,000 changes in the history, and by 70 ms with four times that, measured on a busy computer.
 
 `herdbook backups` lists them with how many tasks each has. `herdbook restore 2026-12-29` says what going back would change, and with `--yes` does it, as one change that undo takes back.
 

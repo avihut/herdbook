@@ -183,8 +183,16 @@ impl Store {
         // No write-ahead log: every program here runs for milliseconds, and
         // SQLite doesn't wait for others while it switches that on.
         db.busy_timeout(Duration::from_secs(10))?;
+        let folder = path.parent().map(Path::to_path_buf);
+        // Before a new version changes how the list is kept. An empty file is
+        // no list yet.
+        let have: i64 = db.query_row("pragma user_version", [], |r| r.get(0))?;
+        let older = have > 0 && usize::try_from(have)? < MIGRATIONS.len();
+        if let Some(folder) = folder.as_ref().filter(|_| older) {
+            backup::keep(&db, folder, tell::now()?);
+        }
         let mut store = Self::with(db)?;
-        store.folder = path.parent().map(Path::to_path_buf);
+        store.folder = folder;
         Ok(store)
     }
 
