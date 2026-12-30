@@ -3272,6 +3272,9 @@ test("the pane changes labels too, and filters the list", async () => {
   await enter();
   await press("escape");
   assert.deepEqual(labels(id), ["ci", "docs"]);
+  await press("w");
+  assert.equal(panel.menu.by, "waits");
+  await press("escape");
   host.ran = [];
   await click("label-0");
   assert.deepEqual(host.ran, [["herdbook.only ci"]]);
@@ -3282,9 +3285,9 @@ test("the pane changes labels too, and filters the list", async () => {
   assert.equal(panel.query.value(), "#ci");
 });
 
-// Herdr stops a drawing that takes too long. Every row asks for its labels, and
-// the plan's come from going through the tasks of its project.
-test("drawing again costs no more for labels, however long the list is", async () => {
+// Herdr stops a drawing that takes too long. Every row asks for its labels and
+// for what it waits for, and both come from going through many tasks.
+test("drawing again costs no more for labels and waiting, however long the list is", async () => {
   await withPlan(async () => {
     cli("--space", "s2", "add", "--plan", "S1.2", "--repo", host.spaces.find((s) => s.id === "s1").folder);
     await reread();
@@ -3293,36 +3296,156 @@ test("drawing again costs no more for labels, however long the list is", async (
     await press(".");
     let asked = 0;
     const spy = (task) => {
-      const { labels, plan } = task;
-      return Object.defineProperties({ ...task, kids: task.kids.map(spy) }, {
-        labels: { enumerable: true, get: () => (asked++, labels) },
-        plan: { enumerable: true, get: () => (asked++, plan) },
-      });
+      const counted = Object.fromEntries(["labels", "plan", "waits_for", "blocked_by"].map((key) => {
+        const value = task[key];
+        return [key, { enumerable: true, get: () => (asked++, value) }];
+      }));
+      return Object.defineProperties({ ...task, kids: task.kids.map(spy) }, counted);
     };
     const { spaces } = panel;
     const one = spaces.flatMap((s) => s.tasks)[0];
     // What two drawings ask of the tasks, with `n` more of them in the project.
-    const drawing = async (n, open) => {
-      const more = Array.from({ length: n }, (_, i) => ({ id: `more${i}`, name: `more ${i}`, herdr: null, parent: panel.members()[0].id, tasks: [spy({ ...one, id: `m${i}`, title: `One of many ${i}`, body: "x", plan: null, labels: ["docs"] })] }));
+    const drawing = async (n, how) => {
+      const more = Array.from({ length: n }, (_, i) => ({ id: `more${i}`, name: `more ${i}`, herdr: null, parent: panel.members()[0].id, tasks: [spy({ ...one, id: `m${i}`, title: `One of many ${i}`, body: "x", plan: null, labels: ["docs"], waits_for: [one.id], blocked_by: [one.id] })] }));
       panel.menu = null;
       panel.take([...spaces.map((s) => ({ ...s, tasks: s.tasks.map(spy) })), ...more]);
       panel.go(now(), { scope: "project" });
       await settle();
+      const row = panel.rows().find((r) => r.kind === "task").id;
+      panel.select(row);
+      if (how === "page") panel.go(now(), { open: row, task: row });
+      else if (how) await press(how);
       panel.render(now());
-      if (open) {
-        panel.select(panel.rows().find((r) => r.kind === "task").id);
-        await press("t");
-      }
-      panel.render(now());
-      assert.equal(panel.menu?.by === "labels", open);
+      assert.equal(Boolean(panel.menu), how === "t" || how === "w");
       asked = 0;
       panel.render(now());
       panel.render(now());
       return asked;
     };
-    for (const open of [false, true]) {
-      const [few, many] = [await drawing(150, open), await drawing(600, open)];
-      assert.ok(many <= few + 50, `${few} with 150 more tasks, ${many} with 600${open ? ", the menu open" : ""}`);
+    for (const how of [null, "t", "w", "page"]) {
+      const [few, many] = [await drawing(150, how), await drawing(600, how)];
+      assert.ok(many <= few + 50, `${few} with 150 more tasks, ${many} with 600${how ? `, ${how}` : ""}`);
     }
   });
+});
+
+// ---- waiting for another task
+
+const waitsOn = (id) => task(id).waits_for;
+const found = async () => { panel.seek.handlers.submit({}, now()); await settle(); };
+const sought = async (text) => { panel.seek.set_value(""); panel.seek.type(text); await settle(); };
+
+test("what a task waits for is picked in a menu at the row, and saved as one change", async () => {
+  const release = added("Release");
+  added("Write notes", "--under", release);
+  const review = added("Review");
+  const audit = added("Audit");
+  await reread();
+  panel.select(review);
+  await press("w");
+  assert.equal(panel.writing, panel.seek, "the keyboard is in its field");
+  assert.match(words(), /save and close/, "the keys of this menu");
+  assert.deepEqual(items(), ["Release", "Audit", "Write notes"], "those beside it first");
+  await found();
+  await press("down");
+  await found();
+  assert.deepEqual(panel.menu.items.map((item) => item.on), [true, true, false]);
+  assert.deepEqual(waitsOn(review), [], "not before the menu closes");
+  await press("escape");
+  assert.deepEqual(waitsOn(review), [release, audit]);
+  assert.ok(panel.list.is_focused());
+  assert.match(words(), /waits for “Release”, “Audit”/);
+  await press("cmd-z");
+  assert.deepEqual(waitsOn(review), [], "one change");
+  assert.doesNotMatch(words(), /waits for/);
+});
+
+test("the menu of what to wait for offers nothing that would be refused", async () => {
+  const whole = added("Whole");
+  added("Part", "--under", whole);
+  const first = added("First");
+  cli("wait-for", first, whole);
+  const later = added("Later");
+  const old = added("Old one");
+  cli("wait-for", later, old);
+  cli("done", old);
+  const number = task(ask("Which way?")).ask.num;
+  await reread();
+  panel.select(whole);
+  await press("w");
+  assert.deepEqual(items(), ["Later", "Which way?"], "not its part, not what waits for it, nothing finished");
+  await press("escape");
+
+  panel.select(later);
+  await press("w");
+  assert.deepEqual(items(), ["Old one", "Whole", "First", "Which way?", "Part"], "what it waits for, finished or not, comes first");
+  assert.equal(panel.menu.items[0].about, "finished");
+  await sought("fir");
+  assert.deepEqual(items(), ["First"]);
+  await sought(`#${number}`);
+  assert.deepEqual(items(), ["Which way?"]);
+  await sought(first);
+  assert.deepEqual(items(), ["First"]);
+  await sought("nothing like it");
+  assert.match(words(), /No open task it could wait for/);
+});
+
+test("a task that waits says so until the others are over, and the foot says when it can start", async () => {
+  const review = added("Review");
+  const deploy = added("Deploy");
+  cli("wait-for", deploy, review);
+  await reread();
+  await press("v");
+  const waiting = "To do 1: Review + Waiting on another task 1: Deploy";
+  assert.equal(listed(), waiting);
+  panel.select(review);
+  await press("space");
+  assert.match(panel.note.text, /^Finished “Review”\. “Deploy” can start$/);
+  assert.match(listed(), /^To do 1: Deploy \+/);
+  await press("cmd-z");
+  assert.equal(listed(), waiting, "reopened, it waits again");
+
+  // The same when somebody else does it, however it goes.
+  for (const over of [["done", review], ["status", review, "dropped"], ["remove", review]]) {
+    panel.note = null;
+    cli(...over);
+    await reread();
+    assert.equal(panel.note?.text, "“Deploy” can start", over[0]);
+    cli("undo");
+    await reread();
+    assert.equal(listed(), waiting, `undo of ${over[0]}`);
+  }
+
+  // A group is no status to drag it from or to.
+  const row = panel.rows().find((r) => r.name === "To do").id;
+  panel.drag = { id: deploy, on: true, moving: new Set([deploy]) };
+  panel.aim(now(), { id: row, part: 0.5, want: 0 });
+  assert.equal(panel.drag.to, null);
+  panel.drag = { id: review, on: true, moving: new Set([review]) };
+  panel.aim(now(), { id: deploy, part: 0.5, want: 0 });
+  assert.equal(panel.drag.to, null);
+  panel.drag = null;
+});
+
+test("a task's page says what it waits for and what it holds up, each a way there", async () => {
+  const review = added("Review");
+  const deploy = added("Deploy");
+  cli("wait-for", deploy, review);
+  await reread();
+  panel.go(now(), { open: deploy, task: deploy });
+  await settle();
+  assert.match(words(), /Waits for “Review” Change/);
+  await click(`need-${review}`);
+  assert.equal(panel.place.open, review);
+  assert.match(words(), /Holds up “Deploy”/);
+  assert.match(words(), /Wait for a task/);
+  await click(`holds-${deploy}`);
+  assert.equal(panel.place.open, deploy);
+  await click("waits");
+  assert.equal(panel.menu.by, "waits");
+  assert.deepEqual(items(), ["Review"]);
+  await found(); // ticked off
+  await press("escape");
+  assert.deepEqual(waitsOn(deploy), []);
+  assert.doesNotMatch(words(), /Waits for/);
 });

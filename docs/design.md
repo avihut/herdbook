@@ -60,6 +60,7 @@ On a very busy computer, Herdr can start a command and never say what became of 
 | Assignee | you, or an agent: a role in a space | a round initial in the space's color |
 | Importance | high, normal, low | an arrow, nothing for normal |
 | Labels | any words: what it is about | small pills below the title, see [Labels](#labels) |
+| Waits for | other tasks that are to be done first | muted, with a sign, see [Waiting for another task](#waiting-for-another-task) |
 | Text | Markdown | a page icon and its first line |
 | Row of the plan | a link to it, if the task was made from one | the row's ID and first line |
 | Created, changed, finished, and by whom | set by Herdbook | in the pane |
@@ -69,7 +70,7 @@ On a very busy computer, Herdr can start a command and never say what became of 
 - **Landed** is merged and not out yet, **parked** is kept but not now, and **dropped** is decided against. Only done and dropped are finished.
 - Finishing a task finishes everything under it. Dropping it drops what is still open there. Reopening one reopens its parents. Finishing the last subtask does not finish the parent.
 - A question gets no status by hand, because its answer decides that. It can be dropped, and whoever asked hears that it was closed without an answer.
-- "Changed" means the title, text, status, assignee, importance, labels or parent. Reordering doesn't count.
+- "Changed" means the title, text, status, assignee, importance, labels, what it waits for, or parent. Reordering doesn't count.
 - A task has a short id without digits or vowels. It is never used twice.
 
 ## Labels
@@ -82,6 +83,18 @@ A label says what a task is about, in any words, such as "docs" or "security". `
 - **A press on one shows only what has it.** The filter bar then says `#docs`, and `Esc`, its cross or the same pill again shows all. Typed words find labels too.
 - A task made from a row of the plan has the row's labels, as the file has them at the time. They aren't kept with the task, so they are changed in the plan. `herdbook plan` has them; `herdbook list` and `show` only what was put on the task.
 - Labels are for topics. How far a task is and how urgent it is are its status and importance.
+
+## Waiting for another task
+
+A task can't start before another is done. `w` picks the other one, in a menu at the row with a field that finds open tasks by title, number or ID, those nearby first. Several can be picked, and they are saved as one change when the menu closes. `herdbook wait-for` does the same.
+
+- **What holds it up by now is worked out,** from how the others stand. Done, dropped and removed let go. Reopening one, and undo, make it wait again.
+- **No circles,** also not through others, and no waiting between a task and its own parts, which it needs already. The command refuses with a reason, and the menu doesn't offer them.
+- A move isn't refused for this. A task moved under the one it waits for doesn't wait while it is there, and a longer circle that a move closes stays until one of its waits is taken off.
+- **Only the task itself waits,** not what is under it.
+- In the list it is muted, with a sign and "waits for …", as a row of the plan is. Its page says what it waits for and what it holds up, each a way there.
+- By status it is under "Waiting on another task", unless somebody has given it a status: what is in progress stays there. It isn't "waiting on you", which is a status somebody sets.
+- When the last one it waited for is over, the message at the foot says that it can start. Agents are sent nothing.
 
 ## Spaces and projects
 
@@ -308,14 +321,14 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 
 ## Keyboard
 
-Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits, `t` labels, `s` says that it is in progress, `⇧S` has every status. `?` lists them all. What the keyboard does takes effect at once, without animation.
+Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits, `t` labels, `w` waits for another, `s` says that it is in progress, `⇧S` has every status. `?` lists them all. What the keyboard does takes effect at once, without animation.
 
 ## The outline, or by status
 
 Two views of the same list. The View menu, which opens below its button in the header (`⇧V`), switches between them, and so does `v`. The panel remembers which one it was, how it was sorted, and the other settings in that menu. The menu shows all of them in either view, and choosing how to sort goes to the list by status.
 
 - **The outline** is arranged by hand, and what a panel starts with.
-- **By status** is one flat list in groups: waiting on you, assumed, in progress, to do, landed, parked, done. What was dropped is with what is done. Only those in use are there, and "To do" always is in a tab with a space of its own, since new tasks go there.
+- **By status** is one flat list in groups: waiting on you, assumed, in progress, to do, waiting on another task, landed, parked, done. What was dropped is with what is done. Only those in use are there, and "To do" always is in a tab with a space of its own, since new tasks go there.
 - It lists what can be acted on. A task with others under it comes when those are finished, and of nested tasks in progress only the deepest is there. What was finished along with its parent isn't listed either, nor is what is to do under something parked. What waits on you always is, that of a closed space last. A filter looks at everything.
 - The line under a title says where the task belongs, and the time at its end when it was last changed, created or finished. In a narrow panel the time is there only if it is what the list is sorted by.
 - **Sorted by importance,** then by what changed last; or by last changed, or by created. Importance carries down: what is under something important comes right after what is important itself, with a paler arrow.

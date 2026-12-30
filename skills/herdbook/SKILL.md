@@ -25,6 +25,7 @@ In a Herdr terminal the command knows your space and your name. `herdbook --help
 | work that is merged but not out yet, kept but not now, or decided against | `herdbook status k3f landed`, `parked` or `dropped` |
 | something urgent, or something that can wait | `--importance high` or `--importance low` |
 | a part of a task | `herdbook add` with `--under k3f` |
+| work that can't start before another task is done | `herdbook wait-for k3f m2p`, and `wait-for k3f --remove m2p`. Not for a task and its own parts |
 | a topic that several tasks are about | a label, not a heading: `herdbook label k3f docs`, or `add --label docs` |
 | findings, background, an overview | the text of a task, not a task of its own: `herdbook add "Rotate tokens" --text "Why it matters"`, or `herdbook body k3f < notes.md` |
 

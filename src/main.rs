@@ -14,6 +14,7 @@ mod skill;
 mod store;
 mod tell;
 mod wait;
+mod waits;
 
 use book::{Book, Id, Importance, Slot, Status, Terminal};
 use clap::{Parser, Subcommand};
@@ -272,6 +273,18 @@ enum Cmd {
         #[arg(long, value_name = "NAME", num_args = 1..)]
         remove: Vec<String>,
     },
+    /// Say that a task can't start before others are done
+    ///
+    /// It holds as long as one of them is open. Not for a task and what is part
+    /// of it, and never in a circle.
+    WaitFor {
+        id: Id,
+        #[arg(required_unless_present = "remove", value_name = "OTHER")]
+        add: Vec<Id>,
+        /// No longer wait for these
+        #[arg(long, value_name = "OTHER", num_args = 1..)]
+        remove: Vec<Id>,
+    },
     /// Move a task, with everything under it. Without a place, to the end of --space
     Move {
         id: Id,
@@ -394,6 +407,10 @@ impl Cmd {
             | Self::Importance { id, .. }
             | Self::Label { id, .. }
             | Self::Answer { id, .. } => vec![id],
+            Self::WaitFor { id, add, remove } => std::iter::once(id)
+                .chain(add.iter_mut())
+                .chain(remove.iter_mut())
+                .collect(),
             Self::Highlight { ids, .. } | Self::Wait { ids, .. } => ids.iter_mut().collect(),
             Self::Add {
                 under,
@@ -723,6 +740,17 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             } else {
                 writeln!(out, "{}", line(&book, &id))?;
                 out += &text(task, shelf);
+                for (what, others) in [
+                    ("Waits for", waits::blocked_by(&book, &id)),
+                    ("Holds up", waits::holds_up(&book, &id)),
+                ] {
+                    if !others.is_empty() {
+                        writeln!(out, "\n{what}:")?;
+                        for other in others {
+                            writeln!(out, "{}", line(&book, &other))?;
+                        }
+                    }
+                }
             }
             return Ok(out);
         }
@@ -1181,6 +1209,9 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 labels::change(book, &spaces, &id, &add, &remove)
             })?
         }
+        Cmd::WaitFor { id, add, remove } => store.change(&at.by(), now, |book, _| {
+            waits::change(book, &id, &add, &remove)
+        })?,
         Cmd::Move {
             id,
             under,
@@ -1622,6 +1653,10 @@ fn tree(
             if let Some(mark) = marks.get(id).filter(|m| m.shows(found)) {
                 task["new"] = json!({ "by": mark.by, "at": mark.at });
             }
+            let held = waits::blocked_by(book, id);
+            if !held.is_empty() {
+                task["blocked_by"] = held.into();
+            }
             task["kids"] = tree(book, news, marks, &Slot::Task(id.clone()), label).into();
             Some(task)
         })
@@ -1658,9 +1693,13 @@ fn line(book: &Book, id: &str) -> String {
     };
     let more = if task.body.is_some() { "  …" } else { "" };
     let tags: String = task.labels.iter().map(|l| format!("  #{l}")).collect();
+    let held = match &waits::blocked_by(book, id)[..] {
+        [] => String::new(),
+        others => format!("  waits:{}", others.join(",")),
+    };
     let plan = (task.plan.as_ref()).map_or(String::new(), |row| format!("  plan:{row}"));
     format!(
-        "- [{mark}] {num}{}{answer}{more}{who}{how}{tags}{plan}  ^{id}",
+        "- [{mark}] {num}{}{answer}{more}{who}{how}{tags}{held}{plan}  ^{id}",
         task.title
     )
 }

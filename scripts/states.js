@@ -88,7 +88,7 @@ export function set(view, name) {
     spaces: book, error: null, synced: "", stale: false, active: "s2", busy: 0, slow: false, acting: new Set(), streak: { n: 0, at: 0 },
     edit: null, menu: null, drag: null, note: null, finding: false, hideDone: false, byStatus: false, sort: "importance", lift: true, allDone: false, folded: new Set(), trail: { past: [], future: [] },
     place: { space: "auth", scope: "space", task: first.id, open: null },
-    planDone: false, aside: null, want: "space", plans: new Map([["tide", { id: null, groups: null }]]), texts: new Map(), tagging: null,
+    planDone: false, aside: null, want: "space", plans: new Map([["tide", { id: null, groups: null }]]), texts: new Map(), picking: null,
     lingering: null, dotted: new Map(), // no mark fades out from the state before
     kept: {}, read() {}, checkPlans() {}, // nothing is read while these are drawn
   });
@@ -175,8 +175,21 @@ const picking = (view, id, typed) => {
   view.tag({ notify() {} }, id);
   if (typed === undefined) return;
   view.tags.set_value(typed);
-  view.typedLabel({ notify() {} }, typed);
+  view.typedPick({ notify() {} }, typed);
 };
+// Some that wait for another task, one for two of them, and what they wait for.
+const guide = task("Write the migration guide", [], { status: "doing", assignee: "auth/builder" });
+const review = task("Ask for a review of the threat model, and say which of the findings block the release");
+const waiting = [
+  guide, review,
+  task("Announce 2.0", [], { waits_for: [guide.id, review.id], blocked_by: [guide.id, review.id] }),
+  task("Tag and publish the release, once everybody who has to read the guide has done that", [], { waits_for: [guide.id], blocked_by: [guide.id], labels: ["ops", "server"], body: "After the guide is out." }),
+];
+const withWaits = (view, more = {}) => {
+  view.spaces = book.map((s) => (s.id === "auth" ? { ...s, tasks: waiting } : s));
+  Object.assign(view.place, { task: waiting[2].id }, more);
+};
+const seeking = (view, id) => view.waitMenu({ notify() {} }, id);
 
 export const states = {
   labels: (v) => withLabels(v),
@@ -188,6 +201,13 @@ export const states = {
   "labels on a page": (v) => withLabels(v, { open: labelled[2].id, task: labelled[2].id }),
   "the labels menu on a page": (v) => { withLabels(v, { open: labelled[1].id, task: labelled[1].id }); picking(v, labelled[1].id); },
   "labels of the plan's rows": (v) => atPlan(v, { task: planId("tide", "S2.1") }),
+  "tasks that wait": (v) => withWaits(v),
+  "tasks that wait, in a narrow panel": (v) => { withWaits(v); v.width = 280; },
+  "tasks that wait, by status": (v) => { withWaits(v); v.byStatus = true; },
+  "the waits menu": (v) => { withWaits(v); seeking(v, waiting[2].id); },
+  "the waits menu in a narrow panel": (v) => { withWaits(v, { task: waiting[3].id }); v.width = 280; seeking(v, waiting[3].id); },
+  "a page of a task that waits": (v) => withWaits(v, { open: waiting[2].id }),
+  "a page of a task that holds others up": (v) => withWaits(v, { open: guide.id, task: guide.id }),
   loading: (v) => { v.spaces = null; },
   "loading a new space": (v) => { v.place.space = null; },
   "no command": (v) => { v.spaces = null; v.error = Object.assign(new Error("not found"), { missing: true }); },

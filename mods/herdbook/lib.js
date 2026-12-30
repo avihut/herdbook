@@ -105,12 +105,13 @@ export function find(spaces, id) {
   return null;
 }
 
-// What `find` says of each task, by its ID: for whoever asks for many of them.
+// What `find` says of each task, by its ID, and its space (`home`): for whoever
+// asks for many of them.
 export function byId(spaces) {
   const all = new Map();
   for (const space of spaces) {
     const walk = (siblings, parent) => siblings.forEach((task, at) => {
-      if (!all.has(task.id)) all.set(task.id, { task, parent, siblings, space: space.id, at });
+      if (!all.has(task.id)) all.set(task.id, { task, parent, siblings, space: space.id, home: space, at });
       walk(task.kids, task);
     });
     walk(space.tasks, null);
@@ -329,7 +330,8 @@ const DOING = "by:doing";
 const WENT = "by:went";
 const LANDED = "by:landed";
 const PARKED = "by:parked";
-const GROUPS = [[ASKS, WAITING], [WENT, "Assumed"], [DOING, "In progress"], [TODO, "To do"], [LANDED, "Landed"], [PARKED, "Parked"], [DONE, "Done"]];
+const BLOCKED = "by:blocked";
+const GROUPS = [[ASKS, WAITING], [WENT, "Assumed"], [DOING, "In progress"], [TODO, "To do"], [BLOCKED, "Waiting on another task"], [LANDED, "Landed"], [PARKED, "Parked"], [DONE, "Done"]];
 // What a task can be set to, in the order of the menu: its name, what that
 // means, and the group it is in.
 export const STATUSES = {
@@ -341,7 +343,10 @@ export const STATUSES = {
   parked: ["Parked", "kept, not now", PARKED],
   dropped: ["Dropped", "decided against", DONE],
 };
-export const groupOf = (task) => (waits(task) ? ASKS : isAsked(task) ? WENT : STATUSES[task.status][2]);
+// Another task has to be done before this one can start. The command says which.
+export const blocked = (task) => Boolean(task.blocked_by?.length);
+// A status somebody set comes first: what waits can be in progress nonetheless.
+export const groupOf = (task) => (waits(task) ? ASKS : isAsked(task) ? WENT : task.status === "todo" && blocked(task) ? BLOCKED : STATUSES[task.status][2]);
 // The status a task gets in a group. Where a question goes is up to its answer.
 export const INTO = { [ASKS]: "waiting", [DOING]: "doing", [TODO]: "todo", [LANDED]: "landed", [PARKED]: "parked", [DONE]: "done" };
 // Groups for what you are through with, for now or for good.
@@ -367,7 +372,7 @@ export function statusRows(shown, { sort = "importance", heads = false, folded =
       const asks = group === ASKS || group === WENT;
       const own = task.importance;
       const has = own === "normal" ? above : own;
-      if (finding ? matches(task, words, labels(task)) : !(later && group === TODO) && (listed[group]?.(task, parent) ?? true)) {
+      if (finding ? matches(task, words, labels(task)) : !(later && (group === TODO || group === BLOCKED)) && (listed[group]?.(task, parent) ?? true)) {
         const when = group === DONE ? task.finished ?? task.changed : sort === "created" || (asks && sort === "importance") ? task.created : task.changed;
         pools.get(group).push({
           kind: "task", id: task.id, task, space: s.id, gone, group, depth: 0, kids: 0, open: false, hit: finding, when, where: placeOf(heads && s, parent),
@@ -708,7 +713,7 @@ export const guess = (row, room) => {
   const it = row.task ?? row.item;
   if (!it || isHead(row)) return 38;
   const lines = Math.max(1, Math.ceil((it.title.length * 6.7) / Math.max(60, room - (row.task?.ask ? 30 : 0))));
-  const second = row.task ? row.where || it.body || it.plan || it.ask || it.labels?.length : it.id || it.gist || it.labels.length || it.needs.length;
+  const second = row.task ? row.where || it.body || it.plan || it.ask || it.labels?.length || blocked(it) : it.id || it.gist || it.labels.length || it.needs.length;
   return 14 + lines * 18 + (second ? 17 : 0);
 };
 
@@ -755,6 +760,52 @@ export function fitLabels(labels, room) {
     used += wide(labels[n]) + 4;
   }
   return { shown: labels.slice(0, n), rest: labels.slice(n) };
+}
+
+// ---- waiting for another task
+
+// Who waited in the list `was` and can start in `now`: what is at the foot says
+// so. null: nobody.
+export function canStart(was, now) {
+  const held = new Set();
+  for (const s of was) each(s.tasks, (task) => { if (blocked(task)) held.add(task.id); });
+  if (!held.size) return null;
+  const free = [];
+  for (const s of now) each(s.tasks, (task) => { if (held.has(task.id) && !blocked(task) && !isDone(task)) free.push(task); });
+  if (!free.length) return null;
+  return free.length > 2 ? `${free.length} tasks can start` : `${free.map((t) => `“${cut(t.title, 32)}”`).join(" and ")} can start`;
+}
+
+// What the task `id` could wait for, those nearby first: its siblings, its
+// space, its project (`near`: the ids of those spaces), the rest. Open tasks,
+// but not itself, what it is part of, what is part of it, or what would make a
+// circle. The command refuses those too, see src/waits.rs.
+export function couldWait(all, id, near) {
+  const me = all.get(id);
+  const under = (a, b) => { for (let at = all.get(a)?.parent; at; at = all.get(at.id)?.parent) if (at.id === b) return true; return false; };
+  const waiting = new Map(); // by what is waited for
+  for (const { task } of all.values()) {
+    for (const other of task.waits_for ?? []) if (!under(task.id, other) && !under(other, task.id)) waiting.set(other, [...(waiting.get(other) ?? []), task.id]);
+  }
+  const after = new Set(); // what can't be finished before this one is
+  const next = [id];
+  while (next.length) {
+    const x = next.pop();
+    if (after.has(x)) continue;
+    after.add(x);
+    const up = all.get(x)?.parent;
+    if (up) next.push(up.id);
+    next.push(...(waiting.get(x) ?? []));
+  }
+  const rank = (at) => (at.space !== me.space ? (near.has(at.space) ? 2 : 3) : at.parent?.id === me.parent?.id ? 0 : 1);
+  return [...all.values()].filter(({ task }) => !isDone(task) && !after.has(task.id) && !under(task.id, id)).sort((a, b) => rank(a) - rank(b));
+}
+
+// Those of `tasks` that have every typed word in the title, or are called so:
+// "#12" or "k3f".
+export function taskChoices(tasks, typed) {
+  const words = wordsOf(typed);
+  return tasks.filter(({ task }) => words.every((w) => task.title.toLowerCase().includes(w) || [task.id, task.ask && String(task.ask.num)].includes(w.replace(/^[#^]/, ""))));
 }
 
 // ---- back and forward
@@ -809,7 +860,7 @@ export function age(at, now) {
 
 // "Finish “X”" happened: "Finished “X”".
 const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Park: "Parked", Drop: "Dropped", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept", Label: "Labeled", Take: "Took" };
-export const past = (label) => label.replace(/^Change the/, "Changed the").replace(/^\w+/, (w) => PAST[w] ?? w);
+export const past = (label) => label.replace(/^Change (the|what)/, "Changed $1").replace(/^\w+/, (w) => PAST[w] ?? w);
 
 // "auth/builder" is the builder in the space auth.
 export const short = (who) => (who === "you" ? "You" : who.split("/").pop());

@@ -95,6 +95,9 @@ const MIGRATIONS: &[&str] = &[
     "
     alter table task add column labels text;
 ",
+    "
+    alter table task add column waits text;
+",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -804,7 +807,7 @@ fn load(db: &Connection) -> Result<Book> {
     let mut q = db.prepare_cached(
         "select id, space, parent, title, body, status, assignee, importance,
                 created, created_by, changed, finished, finished_by, plan, ask, assumed, answer,
-                labels
+                labels, waits
          from task order by pos",
     )?;
     let mut rows = q.query([])?;
@@ -836,6 +839,9 @@ fn load(db: &Connection) -> Result<Book> {
             labels: (json(17)?.map(|s| serde_json::from_str(&s)))
                 .transpose()?
                 .unwrap_or_default(),
+            waits_for: (json(18)?.map(|s| serde_json::from_str(&s)))
+                .transpose()?
+                .unwrap_or_default(),
         };
         book.insert(task, slot, usize::MAX);
     }
@@ -859,8 +865,8 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
     let mut put = tx.prepare_cached(
         "insert into task (id, space, parent, pos, title, body, status, assignee, importance,
                            created, created_by, changed, finished, finished_by, plan,
-                           ask, assumed, answer, labels)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           ask, assumed, answer, labels, waits)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict (id) do update set
             space = excluded.space, parent = excluded.parent, pos = excluded.pos,
             title = excluded.title, body = excluded.body, status = excluded.status,
@@ -869,7 +875,7 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
             changed = excluded.changed, finished = excluded.finished,
             finished_by = excluded.finished_by, plan = excluded.plan,
             ask = excluded.ask, assumed = excluded.assumed, answer = excluded.answer,
-            labels = excluded.labels",
+            labels = excluded.labels, waits = excluded.waits",
     )?;
     for (id, (slot, pos)) in &now {
         let task = after.get(id).expect("walked");
@@ -901,6 +907,9 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
             (task.answer.as_ref().map(serde_json::to_string)).transpose()?,
             (!task.labels.is_empty())
                 .then(|| serde_json::to_string(&task.labels))
+                .transpose()?,
+            (!task.waits_for.is_empty())
+                .then(|| serde_json::to_string(&task.waits_for))
                 .transpose()?,
         ])?;
     }

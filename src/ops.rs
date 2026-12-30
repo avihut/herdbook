@@ -69,6 +69,7 @@ pub fn add(
         assignee: None,
         importance: Default::default(),
         labels: Vec::new(),
+        waits_for: Vec::new(),
         created: now,
         created_by: by.to_string(),
         changed: now,

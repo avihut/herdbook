@@ -148,6 +148,10 @@ pub struct Task {
     /// Its topics, in any words.
     #[serde(default)]
     pub labels: Vec<String>,
+    /// The tasks that are to be done before this one can start. Which of them
+    /// still hold it up is worked out, see `waits`.
+    #[serde(default)]
+    pub waits_for: Vec<Id>,
     pub created: i64,
     pub created_by: String,
     pub changed: i64,

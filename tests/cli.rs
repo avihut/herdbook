@@ -1786,6 +1786,132 @@ fn a_list_can_be_cut_to_a_label() {
     assert!(tasks[0]["kids"][0]["kids"].as_array().unwrap().is_empty());
 }
 
+/// What holds a task up by now, as the list says it.
+fn held(dir: &TempDir, id: &str) -> Vec<String> {
+    let all: Value = serde_json::from_str(&ok(dir, &["--json", "list", "--all"])).unwrap();
+    let mut left: Vec<&Value> = (all["spaces"].as_array().unwrap().iter())
+        .flat_map(|s| s["tasks"].as_array().unwrap())
+        .collect();
+    while let Some(task) = left.pop() {
+        if task["id"] == id {
+            let held = task["blocked_by"].as_array().into_iter().flatten();
+            return held.map(|x| x.as_str().unwrap().to_string()).collect();
+        }
+        left.extend(task["kids"].as_array().unwrap());
+    }
+    panic!("no task {id}");
+}
+
+#[test]
+fn a_task_waits_until_the_others_are_over() {
+    let dir = desk();
+    let deploy = add(&dir, "Deploy", &[]);
+    let review = add(&dir, "Review", &[]);
+    let docs = add(&dir, "Docs", &[]);
+
+    let said = ok(&dir, &["wait-for", &deploy, &review, &docs]);
+    assert_eq!(said, "Make “Deploy” wait for “Review”, “Docs”\n");
+    assert_eq!(held(&dir, &deploy), [review.clone(), docs.clone()]);
+    assert!(held(&dir, &review).is_empty());
+    let shown = list(&dir);
+    assert!(
+        shown.contains(&format!("Deploy  waits:{review},{docs}  ^{deploy}")),
+        "{shown}"
+    );
+    let shown = ok(&dir, &["show", &deploy]);
+    assert!(shown.contains("\nWaits for:\n- [ ] Review  ^"), "{shown}");
+    let shown = ok(&dir, &["show", &review]);
+    assert!(
+        shown.contains("\nHolds up:\n- [ ] Deploy  waits:"),
+        "{shown}"
+    );
+
+    // Done, dropped and removed each let go, and reopening makes it wait again.
+    ok(&dir, &["done", &review]);
+    assert_eq!(held(&dir, &deploy), std::slice::from_ref(&docs));
+    ok(&dir, &["status", &docs, "dropped"]);
+    assert!(held(&dir, &deploy).is_empty());
+    ok(&dir, &["reopen", &review]);
+    assert_eq!(held(&dir, &deploy), std::slice::from_ref(&review));
+    ok(&dir, &["remove", &review]);
+    assert!(held(&dir, &deploy).is_empty());
+    ok(&dir, &["undo"]); // the removal
+    assert_eq!(held(&dir, &deploy), std::slice::from_ref(&review));
+    ok(&dir, &["undo"]); // the reopening
+    assert!(held(&dir, &deploy).is_empty());
+
+    // A finished task isn't held up, whatever it was to wait for.
+    ok(&dir, &["reopen", &review]);
+    ok(&dir, &["done", &deploy]);
+    assert!(held(&dir, &deploy).is_empty());
+    assert!(!ok(&dir, &["show", &review]).contains("Holds up"));
+}
+
+#[test]
+fn waiting_never_goes_in_a_circle() {
+    let dir = desk();
+    let [a, b, c] = ["A", "B", "C"].map(|x| add(&dir, x, &[]));
+    let whole = add(&dir, "Whole", &[]);
+    let part = add(&dir, "Part", &["--under", &whole]);
+    let step = add(&dir, "Step", &["--under", &part]);
+
+    assert!(fails(&dir, &["wait-for", &a, &a]).contains("can't wait for itself"));
+    for (who, on) in [(&part, &whole), (&step, &whole)] {
+        assert!(fails(&dir, &["wait-for", who, on]).contains("is a part of"));
+    }
+    for (who, on) in [(&whole, &part), (&whole, &step)] {
+        assert!(fails(&dir, &["wait-for", who, on]).contains("needs it already"));
+    }
+
+    ok(&dir, &["wait-for", &a, &b]);
+    assert!(fails(&dir, &["wait-for", &b, &a]).contains("circle"));
+    ok(&dir, &["wait-for", &b, &c]);
+    assert!(
+        fails(&dir, &["wait-for", &c, &a]).contains("circle"),
+        "through others"
+    );
+
+    // Through what is part of what: the step can't begin before C is done, C not
+    // before the whole is, and the whole has the step in it.
+    ok(&dir, &["wait-for", &c, &whole]);
+    assert!(fails(&dir, &["wait-for", &step, &c]).contains("circle"));
+    assert!(fails(&dir, &["wait-for", &step, &a]).contains("circle"));
+
+    // All or nothing, and against what the same command has added.
+    let [x, y] = ["X", "Y"].map(|x| add(&dir, x, &[]));
+    ok(&dir, &["wait-for", &y, &x]);
+    assert!(fails(&dir, &["wait-for", &x, &b, &y]).contains("circle"));
+    assert!(held(&dir, &x).is_empty(), "not even the one that was fine");
+    assert!(fails(&dir, &["wait-for", &x, "nope"]).contains("no task nope"));
+
+    ok(&dir, &["done", &x]);
+    assert!(fails(&dir, &["wait-for", &b, &x]).contains("is finished"));
+}
+
+#[test]
+fn waits_change_as_one() {
+    let dir = desk();
+    let [a, b, c, d] = ["A", "B", "C", "D"].map(|x| add(&dir, x, &[]));
+    ok(&dir, &["wait-for", &a, &b]);
+    assert_eq!(ok(&dir, &["wait-for", &a, &b]), "Nothing to change\n");
+    let said = ok(&dir, &["wait-for", &a, &c, &d, "--remove", &b]);
+    assert_eq!(said, "Change what “A” waits for\n");
+    ok(&dir, &["undo"]);
+    assert_eq!(held(&dir, &a), std::slice::from_ref(&b));
+    ok(&dir, &["redo"]);
+    assert_eq!(held(&dir, &a), [c.clone(), d.clone()]);
+    let said = ok(&dir, &["wait-for", &a, "--remove", &c, &d, &b]);
+    assert_eq!(said, "Stop “A” waiting for “C”, “D”\n");
+    assert!(held(&dir, &a).is_empty());
+
+    // Moved under the one it waits for, it is a part of it and waits no longer.
+    ok(&dir, &["wait-for", &a, &b]);
+    ok(&dir, &["move", &a, "--under", &b]);
+    assert!(held(&dir, &a).is_empty());
+    ok(&dir, &["undo"]);
+    assert_eq!(held(&dir, &a), [b]);
+}
+
 #[cfg(unix)]
 #[test]
 fn previews_of_links() {

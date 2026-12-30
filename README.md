@@ -85,6 +85,7 @@ Undid 3 changes
 | `waiting`, `answer ID [-o N\|--none] [TEXT]`, `wait ID...` | what waits for an answer, answer it, wait for the first of the answers |
 | `assign ID [NAME]`, `importance ID low\|normal\|high` | who, and how urgent |
 | `label ID NAME... [--remove NAME...]`, `add --label NAME`, `list --label NAME` | [topics](docs/design.md#labels): put them on, take them off, show only one |
+| `wait-for ID OTHER... [--remove OTHER...]` | it [can't start](docs/design.md#waiting-for-another-task) before they are done |
 | `move ID --under\|--before\|--after ID`, `remove ID` | arrange |
 | `plan [ROW]`, `add --plan ROW` | the [plan](docs/design.md#the-plan) in git, and tasks made from it |
 | `undo`, `redo`, each with `--run` or `--only N` | take back, bring back |

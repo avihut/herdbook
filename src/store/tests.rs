@@ -1,5 +1,5 @@
 use super::*;
-use crate::{labels, ops};
+use crate::{labels, ops, waits};
 use tempfile::TempDir;
 
 /// Small and repeatable, so a failing session can be run again by its number.
@@ -117,6 +117,12 @@ impl Desk {
                     let off = [names[dice.roll(3)].clone()];
                     labels::change(book, &spaces, &id, &on, &off)
                 }
+                17 => {
+                    let other = all[dice.roll(all.len())].clone();
+                    let off: Vec<_> = on.waits_for.iter().take(dice.roll(2)).cloned().collect();
+                    // Refused, it may have taken something off already.
+                    Ok(waits::change(book, &id, &[other], &off).unwrap_or_else(|_| "Waits".into()))
+                }
                 // Several things in one change, as editing the list as text will do.
                 _ => {
                     for id in &all {
@@ -186,7 +192,7 @@ fn undo_reaches_the_start_and_redo_the_end() {
                     plucked = true;
                     desk.pluck("you", &mut dice)
                 }
-                _ => desk.act("you", &mut dice, 17).is_some(),
+                _ => desk.act("you", &mut dice, 18).is_some(),
             };
             // Taking back only an old move leaves a question its number from
             // there. `numbered` then finds two.
@@ -283,7 +289,7 @@ fn askers_hear_the_last_word() {
             match dice.roll(6) {
                 0 => {
                     // It may have asked again, or answered itself.
-                    desk.act("agent", &mut dice, 17);
+                    desk.act("agent", &mut dice, 18);
                     last.clear();
                 }
                 1 => {
@@ -293,7 +299,7 @@ fn askers_hear_the_last_word() {
                     desk.pluck("you", &mut dice);
                 }
                 _ => {
-                    desk.act("you", &mut dice, 17);
+                    desk.act("you", &mut dice, 18);
                 }
             }
             desk.now += [10, 1_000, 8_000][dice.roll(3)];
@@ -331,7 +337,7 @@ fn undo_leaves_what_others_did() {
             if dice.roll(3) == 0 {
                 desk.act("agent", &mut dice, 3);
             } else {
-                desk.act("you", &mut dice, 17);
+                desk.act("you", &mut dice, 18);
             }
             if dice.roll(9) == 0 {
                 desk.store.undo("you", 1, dice.roll(2) == 0).unwrap();
@@ -1179,6 +1185,49 @@ fn a_list_from_before_labels_takes_them() {
     store.redo("you", then + 3, false).unwrap();
     store.redo("you", then + 4, false).unwrap();
     assert_eq!(of(&store).labels, ["docs"]);
+}
+
+#[test]
+fn a_list_from_before_waiting_takes_it() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("v2.sql")).unwrap();
+    db.pragma_update(None, "user_version", 2).unwrap();
+    let mut store = Store::with(db).unwrap();
+    let book = store.book().unwrap();
+    let of = |title: &str| {
+        (book.walk().into_iter())
+            .find(|id| book.get(id).unwrap().title == title)
+            .unwrap()
+    };
+    // The second is a part of the first, so another one is needed to wait for.
+    let first = of("Rotate tokens on refresh");
+    assert!(
+        book.walk()
+            .iter()
+            .all(|id| book.get(id).unwrap().waits_for.is_empty())
+    );
+
+    let then = 1_797_780_000_000; // after all that is in it
+    let slot = book.slot(&first).unwrap().clone();
+    let mut other = String::new();
+    store
+        .change("you", then, |book, next| {
+            other = next.id()?;
+            ops::add(book, other.clone(), slot, usize::MAX, "Review", "you", then)?;
+            waits::change(book, &first, std::slice::from_ref(&other), &[])
+        })
+        .unwrap();
+    let held = |store: &Store| waits::blocked_by(&store.book().unwrap(), &first);
+    assert_eq!(held(&store), [other.clone()]);
+
+    // All of it is taken back, and then a change from before there was waiting.
+    store.undo("you", then + 1, false).unwrap();
+    assert!(held(&store).is_empty());
+    let older = store.undo("you", then + 2, false).unwrap();
+    assert_eq!((older.labels.len(), older.outcome.kept), (1, 0));
+    store.redo("you", then + 3, false).unwrap();
+    store.redo("you", then + 4, false).unwrap();
+    assert_eq!(held(&store), [other]);
 }
 
 #[test]

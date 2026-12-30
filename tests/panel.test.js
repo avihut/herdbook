@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, chipped, closedSpaces, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, taskChoices, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -206,6 +206,9 @@ test("words", () => {
   assert.equal(past("Label “Make it” with docs"), "Labeled “Make it” with docs");
   assert.equal(past("Take docs off “Make it”"), "Took docs off “Make it”");
   assert.equal(past("Change the labels of “Make it”"), "Changed the labels of “Make it”");
+  assert.equal(past("Make “A” wait for “B”"), "Made “A” wait for “B”");
+  assert.equal(past("Stop “A” waiting for “B”"), "Stopped “A” waiting for “B”");
+  assert.equal(past("Change what “A” waits for"), "Changed what “A” waits for");
 });
 
 test("a text loads no images", () => {
@@ -669,7 +672,11 @@ test("the index says of each task what looking for it says", () => {
   const spaces = [{ id: "a", tasks: [task("1", task("2"), task("3", task("4"))), task("5")] }, { id: "b", tasks: [] }, { id: "c", tasks: [task("6", task("7"))] }];
   const all = byId(spaces);
   assert.equal(all.size, 7);
-  for (const id of ["1", "2", "3", "4", "5", "6", "7"]) assert.deepEqual(all.get(id), find(spaces, id));
+  for (const id of ["1", "2", "3", "4", "5", "6", "7"]) {
+    const { home, ...found } = all.get(id);
+    assert.deepEqual(found, find(spaces, id));
+    assert.equal(home.id, found.space);
+  }
   assert.equal(all.get("8"), undefined);
 });
 
@@ -714,4 +721,37 @@ test("the filter finds labels, and # is a label by its whole name", () => {
   const labels = (t) => (t.id === "d" ? ["docs"] : t.labels ?? []);
   assert.equal(found("#docs", { labels }), "a d", "what its plan row has");
   assert.equal(ids(statusRows(spaces, { query: "#docs", labels })), "by:todo a d");
+});
+
+test("what waits for another task is in a group of its own, after what is to do", () => {
+  const spaces = [{ id: "s", name: "s", tasks: [task("a", [], { blocked_by: ["b"] }), task("b"), task("c", [], { status: "doing", blocked_by: ["b"] }), task("d", [], { status: "waiting", blocked_by: ["b"] }), task("e", [], { status: "parked", blocked_by: ["b"] })] }];
+  assert.deepEqual(statusRows(spaces).map((r) => r.name ?? r.id), ["Waiting on you", "d", "In progress", "c", "To do", "b", "Waiting on another task", "a", "Parked", "e"]);
+  assert.equal(groupOf(spaces[0].tasks[0]), "by:blocked");
+});
+
+test("who can start after a change, and nobody who couldn't before", () => {
+  const was = [{ tasks: ["a", "b", "c"].map((id) => task(id, [], { blocked_by: ["x"] })) }];
+  const now = [{ tasks: [task("a"), task("b", [], { status: "done" }), task("c", [], { blocked_by: ["x"] }), task("new")] }];
+  assert.equal(canStart(was, now), "“Task a” can start");
+  assert.equal(canStart(now, was), null);
+  assert.equal(canStart(was, [{ tasks: [task("a"), task("b")] }]), "“Task a” and “Task b” can start");
+  assert.equal(canStart(was, [{ tasks: [task("a"), task("b"), task("c")] }]), "3 tasks can start");
+});
+
+test("what a task could wait for: not itself, its family or a circle, those nearby first", () => {
+  const spaces = [
+    { id: "here", tasks: [task("whole", [task("part", [task("step")]), task("other")]), task("a", [], { waits_for: ["b"] }), task("b", [], { waits_for: ["c"] }), task("c", [], { waits_for: ["whole"] }), task("done", [], { status: "done" })] },
+    { id: "far", tasks: [task("far")] },
+    { id: "beside", tasks: [task("beside", [], { ask: { num: 12 } })] },
+  ];
+  const all = byId(spaces);
+  const could = (id) => couldWait(all, id, new Set(["here", "beside"]));
+  const ids = (id) => could(id).map((x) => x.task.id);
+  assert.deepEqual(ids("c"), ["whole", "part", "step", "other", "beside", "far"]);
+  assert.deepEqual(ids("whole"), ["beside", "far"], "a, b and c wait for it already, through each other");
+  assert.deepEqual(ids("step"), ["other", "beside", "far"], "c waits for the whole, which has the step in it");
+  assert.deepEqual(ids("a"), ["whole", "b", "c", "part", "step", "other", "beside", "far"]);
+  assert.deepEqual(taskChoices(could("a"), "task st").map((x) => x.task.id), ["step"]);
+  assert.deepEqual(taskChoices(could("a"), "#12").map((x) => x.task.id), ["beside"]);
+  assert.deepEqual(taskChoices(could("a"), "^whole").map((x) => x.task.id), ["whole"]);
 });
