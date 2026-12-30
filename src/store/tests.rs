@@ -824,11 +824,16 @@ fn answering_leaves_the_tasks_under_it() {
     assert!(!book.get(&id).unwrap().open_question());
 }
 
+fn hear_one(store: &mut Store, id: &Id, by: &str, now: i64) -> Heard {
+    let ids = std::slice::from_ref(id);
+    store.hear(ids, by, now).unwrap().remove(0)
+}
+
 #[test]
 fn who_waits_for_an_answer_gets_no_message() {
     let (mut store, _, id) = asked(None);
-    let heard = |store: &mut Store, by, now| match store.hear(&id, by, now).unwrap() {
-        Heard::Settled(_, text) => Some(text),
+    let heard = |store: &mut Store, by, now| match hear_one(store, &id, by, now) {
+        Heard::Settled(_, text, _) => Some(text),
         Heard::At(_) => None,
         Heard::Unknown => panic!("unknown"),
     };
@@ -919,12 +924,12 @@ fn a_question_for_yourself_is_told_to_nobody() {
     answer(&mut store, 2, &id, 0);
     assert_eq!(store.due().unwrap(), None);
     assert!(matches!(
-        store.hear(&id, "you", 3).unwrap(),
+        hear_one(&mut store, &id, "you", 3),
         Heard::Settled(..)
     ));
     let task = add(&mut store, "you", 4, space, "No question");
     assert!(matches!(
-        store.hear(&task, "you", 5).unwrap(),
+        hear_one(&mut store, &task, "you", 5),
         Heard::Unknown
     ));
 }

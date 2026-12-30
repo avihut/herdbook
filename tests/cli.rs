@@ -770,6 +770,341 @@ fn an_agent_can_wait_for_the_answer() {
     assert_eq!(left.count(), 0, "nothing stays behind");
 }
 
+// ---- waiting for several
+
+/// Three questions of the agent in t2: #1, #2 and #3, by their ids.
+#[cfg(unix)]
+fn three(herdr: &Herdr) -> [String; 3] {
+    ["How long?", "Which route?", "Rename it?"].map(|title| {
+        let asked = herdr.run(Some("t2"), &["--json", "ask", title]);
+        let asked: Value = serde_json::from_str(&asked).unwrap();
+        asked["id"].as_str().unwrap().to_string()
+    })
+}
+
+#[cfg(unix)]
+impl Herdr {
+    /// The questions that somebody is waiting for, in order.
+    fn ears(&self) -> Vec<String> {
+        let files = std::fs::read_dir(self.dir.path().join("herdbook"));
+        let mut all: Vec<_> = (files.into_iter().flatten().flatten())
+            .filter_map(|f| {
+                let name = f.file_name().into_string().ok()?;
+                Some(
+                    name.strip_prefix("wait-")?
+                        .strip_suffix(".lock")?
+                        .to_string(),
+                )
+            })
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// Starts to wait in t2, and comes back once it listens for all of these.
+    fn listening(&self, args: &[&str], to: &[&String]) -> std::process::Child {
+        let args = [args, &["--timeout", "60"]].concat();
+        let child = (self.command(Some("t2"), &args))
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        self.until("listening", |h| {
+            let ears = h.ears();
+            to.iter().all(|id| ears.contains(id))
+        });
+        child
+    }
+
+    /// What the askers of the questions know, in the order they were asked.
+    fn all_told(&self) -> Vec<Value> {
+        let all: Value = serde_json::from_str(&self.you(&["--json", "list"])).unwrap();
+        let tasks = all["spaces"][0]["tasks"].as_array().unwrap();
+        tasks.iter().map(|t| t["told"].clone()).collect()
+    }
+}
+
+#[cfg(unix)]
+fn ended(waiting: std::process::Child) -> String {
+    let out = waiting.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn several_questions_are_waited_for_at_once() {
+    let herdr = Herdr::new();
+    let [a, b, c] = three(&herdr);
+
+    let waiting = herdr.listening(&["wait", "1", "#2", &c], &[&a, &b, &c]);
+    herdr.you(&["answer", "2", "the old one"]);
+    assert_eq!(
+        ended(waiting),
+        format!(
+            "Answer to #2 “Which route?”: the old one\n\nStill open: #1, #3. `herdbook wait {a} {c}` waits for them.\n"
+        )
+    );
+    assert!(
+        herdr.ears().is_empty(),
+        "the others are no longer waited for"
+    );
+    assert_eq!(herdr.all_told(), [Value::Null, "told".into(), Value::Null]);
+
+    // The command it named waits for the rest, and so on.
+    let waiting = herdr.listening(&["--json", "wait", &a, &c], &[&a, &c]);
+    herdr.you(&["answer", "3", "yes"]);
+    let json: Value = serde_json::from_str(&ended(waiting)).unwrap();
+    assert_eq!(
+        json,
+        json!({
+            "ended": [{
+                "id": c, "num": 3, "state": "answered",
+                "answer": { "option": null, "choice": null, "text": "yes", "by": "you" },
+                "text": "Answer to #3 “Rename it?”: yes",
+            }],
+            "open": [{ "id": a, "num": 1 }],
+        })
+    );
+
+    let waiting = herdr.listening(&["wait", &a], &[&a]);
+    herdr.you(&["answer", "1", "a day"]);
+    assert_eq!(ended(waiting), "Answer to #1 “How long?”: a day\n");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(herdr.sent(), "", "it has all three, and nothing is typed");
+}
+
+/// Two answers can come while nobody looks. Both are taken at once, or one
+/// would be typed and then given again by the next wait.
+#[cfg(unix)]
+#[test]
+fn all_that_have_ended_are_given_together_and_once() {
+    let herdr = Herdr::new();
+    let [a, b, c] = three(&herdr);
+    // Nobody is there to hear it, so it stays to be taken.
+    herdr.agent("null");
+    herdr.you(&["answer", "1", "a day"]);
+    herdr.you(&["answer", "2", "the old one"]);
+    herdr.until("missed", |h| h.all_told()[..2] == ["missed", "missed"]);
+    herdr.agent(r#""codex""#);
+
+    let first = herdr.run(Some("t2"), &["wait", "1", "2", "3"]);
+    assert_eq!(
+        first,
+        format!(
+            "Answer to #1 “How long?”: a day\n\nAnswer to #2 “Which route?”: the old one\n\nStill open: #3. `herdbook wait {c}` waits for it.\n"
+        ),
+        "what was never heard is new"
+    );
+    assert_eq!(
+        herdr.all_told(),
+        ["told".into(), "told".into(), Value::Null]
+    );
+
+    // Asked for again, they end it at once and aren't passed off as new.
+    let again = herdr.run(Some("t2"), &["wait", "1", "2", "3"]);
+    assert_eq!(
+        again.matches("You had this one already:\n").count(),
+        2,
+        "{again}"
+    );
+    let json = herdr.run(Some("t2"), &["--json", "wait", &a, &b]);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["ended"][0]["again"], true);
+    assert_eq!(json["ended"][1]["again"], true);
+    assert_eq!(json["open"], json!([]));
+
+    // Another agent hasn't been told anything by the asker being told.
+    let other = herdr.run(
+        Some("t2"),
+        &["--as", "auth/other", "--json", "wait", "1", "2"],
+    );
+    let other: Value = serde_json::from_str(&other).unwrap();
+    assert_eq!(other["ended"][0].get("again"), None);
+    assert_eq!(herdr.sent(), "");
+}
+
+/// Whatever the timing, each answer is given once: by a wait or in the
+/// terminal, and never by both as new.
+#[cfg(unix)]
+#[test]
+fn answers_close_together_are_each_given_once() {
+    let herdr = Herdr::new();
+    let ids = three(&herdr);
+    let waiting = herdr.listening(
+        &["--json", "wait", "1", "2", "3"],
+        &ids.iter().collect::<Vec<_>>(),
+    );
+    let answering: Vec<_> = (["1", "2", "3"].iter())
+        .map(|n| {
+            (herdr.command(
+                None,
+                &["--as", "you", "--space", "auth", "answer", n, "yes"],
+            ))
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+        })
+        .collect();
+    for mut child in answering {
+        assert!(child.wait().unwrap().success());
+    }
+
+    let mut heard: Vec<String> = Vec::new();
+    let mut said = ended(waiting);
+    loop {
+        let json: Value = serde_json::from_str(&said).unwrap();
+        for one in json["ended"].as_array().unwrap() {
+            if one.get("again").is_none() {
+                heard.push(one["id"].as_str().unwrap().to_string());
+            }
+        }
+        let open: Vec<_> = (json["open"].as_array().unwrap().iter())
+            .filter(|o| o.get("coming").is_none())
+            .map(|o| o["id"].as_str().unwrap().to_string())
+            .collect();
+        match &open[..] {
+            [] => break,
+            // It may have been typed since, as nobody waited. Asked for alone it
+            // would be given again without a word about that, so ask for all.
+            [_] => {
+                said = herdr.run(Some("t2"), &["--json", "wait", "1", "2", "3"]);
+            }
+            many => {
+                let args: Vec<_> = many.iter().map(String::as_str).collect();
+                let args = [&["--json", "wait"], &args[..], &["--timeout", "60"]].concat();
+                said = herdr.run(Some("t2"), &args);
+            }
+        }
+    }
+    herdr.until("all heard", |h| h.all_told() == ["told", "told", "told"]);
+    for (i, id) in ids.iter().enumerate() {
+        let waited = heard.iter().filter(|h| *h == id).count();
+        let typed = herdr
+            .sent()
+            .matches(&format!("Answer to #{} ", i + 1))
+            .count();
+        assert_eq!(waited + typed, 1, "#{}: {heard:?} {}", i + 1, herdr.sent());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_ends_without_an_answer_ends_the_wait_too() {
+    let herdr = Herdr::new();
+    let [a, b, c] = three(&herdr);
+    let waiting = herdr.listening(&["wait", "1", "2", "3"], &[&a, &b, &c]);
+    herdr.you(&["status", &b, "dropped"]);
+    assert_eq!(
+        ended(waiting),
+        format!(
+            "#2 “Which route?” was closed without an answer.\n\nStill open: #1, #3. `herdbook wait {a} {c}` waits for them.\n"
+        )
+    );
+
+    let waiting = herdr.listening(&["wait", &a, &c], &[&a, &c]);
+    herdr.you(&["remove", &a]);
+    assert_eq!(
+        ended(waiting),
+        format!(
+            "#1 “How long?” was deleted without an answer.\n\nStill open: #3. `herdbook wait {c}` waits for it.\n"
+        ),
+        "it has its number, although it is gone"
+    );
+
+    // Gone before the wait began: the id still says what became of it.
+    let json = herdr.run(Some("t2"), &["--json", "wait", &a, &c]);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["ended"][0]["state"], "gone");
+    assert_eq!(json["ended"][0]["num"], Value::Null);
+    assert_eq!(json["ended"][0]["again"], true, "it was told so above");
+    let text = herdr.run(Some("t2"), &["wait", &a, &c]);
+    assert!(text.starts_with("You had this one already:\n#1 "), "{text}");
+
+    // An answer taken back before anybody looked: nothing has ended.
+    herdr.agent("null");
+    herdr.you(&["answer", "3", "yes"]);
+    herdr.you(&["undo"]);
+    herdr.agent(r#""codex""#);
+    let none = (herdr.command(Some("t2"), &["wait", "3", "3", &c, "--timeout", "0"]))
+        .output()
+        .unwrap();
+    assert_eq!((none.status.code(), none.stdout), (Some(2), Vec::new()));
+}
+
+/// An agent must learn of a mistyped id at once, and without losing an answer.
+#[cfg(unix)]
+#[test]
+fn a_question_that_is_not_there_ends_it_and_takes_nothing() {
+    let herdr = Herdr::new();
+    let [a, ..] = three(&herdr);
+    let task = herdr.you(&["--json", "add", "No question"]);
+    let task: Value = serde_json::from_str(&task).unwrap();
+    let task = task["id"].as_str().unwrap();
+    herdr.agent("null");
+    herdr.you(&["answer", "1", "a day"]);
+    herdr.until("missed", |h| h.all_told()[0] == "missed");
+    herdr.agent(r#""codex""#);
+
+    for (other, said) in [
+        ("zzz", "no task zzz"),
+        ("99", "no question #99 in this project"),
+        (task, &format!("no task {task}")),
+    ] {
+        let out = (herdr.command(Some("t2"), &["wait", "1", other, "--timeout", "60"]))
+            .output()
+            .unwrap();
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{other}: {error}");
+        assert!(out.stdout.is_empty() && error.contains(said), "{error}");
+        assert_eq!(herdr.all_told()[0], "missed", "it is still to be heard");
+        assert!(herdr.ears().is_empty());
+    }
+
+    // The same question twice is one question, by number or by id.
+    for twice in [["1", "1"], ["1", &a]] {
+        let out = herdr.run(Some("t2"), &["wait", twice[0], twice[1]]);
+        assert_eq!(out, "Answer to #1 “How long?”: a day\n", "{twice:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn several_waits_share_their_questions() {
+    let herdr = Herdr::new();
+    let [a, b, _] = three(&herdr);
+
+    let one = herdr.listening(&["wait", "1"], &[&a]);
+    let both = herdr.listening(&["wait", "1", "2"], &[&a, &b]);
+    herdr.you(&["answer", "2", "the old one"]);
+    assert!(ended(both).starts_with("Answer to #2 "));
+    // The one that is left still listens, or #1 would be typed as well.
+    let ear = herdr.dir.path().join(format!("herdbook/wait-{a}.lock"));
+    let held = std::fs::File::open(ear).unwrap().try_lock();
+    assert!(
+        matches!(held, Err(std::fs::TryLockError::WouldBlock)),
+        "{held:?}"
+    );
+    herdr.you(&["answer", "1", "a day"]);
+    assert_eq!(ended(one), "Answer to #1 “How long?”: a day\n");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(herdr.sent(), "");
+    assert!(herdr.ears().is_empty(), "nothing stays behind");
+
+    // Only for one's own questions: who asked hears the others as ever.
+    let other = herdr.run(
+        Some("t2"),
+        &["--as", "auth/other", "--json", "ask", "Theirs?"],
+    );
+    let other: Value = serde_json::from_str(&other).unwrap();
+    let other = other["id"].as_str().unwrap().to_string();
+    let mut waiting = herdr.listening(&["wait", "3", &other], &[]);
+    herdr.until("listening", |h| !h.ears().is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(herdr.ears().len(), 1, "{:?}", herdr.ears());
+    waiting.kill().unwrap();
+    waiting.wait().unwrap();
+}
+
 #[test]
 fn asking_and_answering() {
     let dir = desk();

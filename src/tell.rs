@@ -7,7 +7,6 @@
 
 use crate::book::{Answer, Task, Terminal};
 use crate::herdr;
-use crate::ops;
 use crate::pictures::Shelf;
 use crate::store::{Result, Store};
 use serde::{Deserialize, Serialize};
@@ -136,6 +135,8 @@ pub struct Message {
     /// The same for somebody who hasn't heard anything yet.
     pub whole: Option<String>,
     pub fate: Fate,
+    /// Who asked has been told just this.
+    pub known: bool,
 }
 
 pub enum Sent {
@@ -244,25 +245,40 @@ fn tagged(task: &str, text: &str) -> String {
 
 /// Held by who asked for as long as it waits for the answer. It ends with the
 /// program, however that ends.
-struct Ear(PathBuf, #[allow(dead_code)] File);
+pub struct Ear(PathBuf, File);
 
 fn ear(shelf: &Shelf, id: &str) -> PathBuf {
     shelf.folder().join(format!("wait-{id}.lock"))
 }
 
 impl Ear {
-    fn new(shelf: &Shelf, id: &str) -> Result<Self> {
+    pub fn new(shelf: &Shelf, id: &str) -> Result<Self> {
         std::fs::create_dir_all(shelf.folder())?;
         let path = ear(shelf, id);
-        let file = File::create(&path)?;
-        file.lock_shared()?;
-        Ok(Self(path, file))
+        loop {
+            let file = File::create(&path)?;
+            file.lock_shared()?;
+            // Another one that waited may just have taken the file away.
+            if path.exists() {
+                return Ok(Self(path, file));
+            }
+        }
     }
 }
 
 impl Drop for Ear {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        // While somebody else waits for the same question, the file stays, or
+        // the answer would be typed as well.
+        let _ = self.1.unlock();
+        for _ in 0..10 {
+            if self.1.try_lock().is_ok() {
+                let _ = std::fs::remove_file(&self.0);
+                return;
+            }
+            // A courier only looks for a moment.
+            sleep(Duration::from_millis(1));
+        }
     }
 }
 
@@ -270,44 +286,10 @@ fn waited(shelf: &Shelf, id: &str) -> bool {
     File::open(ear(shelf, id)).is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
-/// Waits until a question is answered or closed, and says how.
-pub fn wait(
-    store: &mut Store,
-    shelf: &Shelf,
-    id: &str,
-    by: &str,
-    timeout: Option<u64>,
-) -> Result<Option<(Fate, String)>> {
-    let start = now()?;
-    let book = store.book()?;
-    let asked = (book.get(id).and_then(|t| t.ask.as_ref())).is_some_and(|ask| ask.by == by);
-    // Then nothing is typed into its terminal as well.
-    let _ear = asked.then(|| Ear::new(shelf, id)).transpose()?;
-    let mut seen = None;
-    let mut due = None;
-    loop {
-        let at = now()?;
-        // Loading the list is only worth it after a change.
-        let version = store.version()?;
-        if seen != Some(version) || due.is_some_and(|due| due <= at) {
-            seen = Some(version);
-            match store.hear(id, by, at)? {
-                Heard::Settled(fate, text) => return Ok(Some((fate, shelf.spelled(&text)))),
-                Heard::At(next) => due = next,
-                Heard::Unknown => return Err(ops::missing(id).into()),
-            }
-        }
-        if timeout.is_some_and(|s| {
-            at - start >= i64::try_from(s.saturating_mul(1_000)).unwrap_or(i64::MAX)
-        }) {
-            return Ok(None);
-        }
-        sleep(Duration::from_millis(100));
-    }
-}
-
+/// What somebody who waits gets to hear about one question.
 pub enum Heard {
-    Settled(Fate, String),
+    /// How it ended, in words, and whether its asker had been told before.
+    Settled(Fate, String, bool),
     /// Nothing yet. If somebody is just saying it, this is when to look again.
     At(Option<i64>),
     Unknown,

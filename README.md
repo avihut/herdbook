@@ -82,7 +82,7 @@ Undid 3 changes
 | `attach FILE...` | copy files and print what to write in a text to show them or link to them. [Dropping them](docs/design.md#files) on a task does the same |
 | `start`, `done`, `reopen`, `status ID waiting\|landed\|parked\|dropped` | status |
 | `ask TITLE -o "OPTION: why" [--many] [--recommend N] [--assume N] [--importance high] [--picture N=FILE] [--still N=FILE]` | put a [decision](docs/design.md#decisions-and-bodies) in the list |
-| `waiting`, `answer ID [-o N\|--none] [TEXT]`, `wait ID` | what waits for an answer, answer it, wait for the answer |
+| `waiting`, `answer ID [-o N\|--none] [TEXT]`, `wait ID...` | what waits for an answer, answer it, wait for the first of the answers |
 | `assign ID [NAME]`, `importance ID low\|normal\|high` | who, and how urgent |
 | `move ID --under\|--before\|--after ID`, `remove ID` | arrange |
 | `plan [ROW]`, `add --plan ROW` | the [plan](docs/design.md#the-plan) in git, and tasks made from it |

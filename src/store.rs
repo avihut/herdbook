@@ -482,36 +482,51 @@ impl Store {
         Ok(())
     }
 
-    /// What somebody who waits for an answer gets. When it is the asker, it
-    /// counts as told, and nothing is typed into its terminal.
-    pub fn hear(&mut self, id: &str, by: &str, now: i64) -> Result<Heard> {
+    /// What somebody who waits for answers gets, for each question it waits
+    /// for. When it is the asker, that counts as told, and nothing is typed into
+    /// its terminal. All are looked at in one go, and nothing is given out when
+    /// one of them was never there.
+    pub fn hear(&mut self, ids: &[Id], by: &str, now: i64) -> Result<Vec<Heard>> {
         let tx = self.write()?;
         let book = load(&tx)?;
-        let fate = tell::fate(book.get(id));
-        let Some(message) = message(&tx, &book, id)? else {
-            // Nobody has to be told of your own questions.
-            let Some((task, ask)) = book.get(id).and_then(|t| Some((t, t.ask.as_ref()?))) else {
-                return Ok(Heard::Unknown);
-            };
-            let choice = task.option(task.assumed).map(|c| &*c.title);
-            let text = tell::words(&Fate::Waiting, &fate, ask.num, &task.title, choice);
-            return Ok(text.map_or(Heard::At(None), |text| Heard::Settled(fate, text)));
-        };
-        let asker = message.name == by;
-        let busy: Option<i64> =
-            tx.query_row("select busy from told where task = ?", [id], |r| r.get(0))?;
-        let Some(text) = message.whole else {
-            return Ok(Heard::At(None));
-        };
-        if busy.is_some_and(|busy| busy > now) {
-            return Ok(Heard::At(busy));
-        }
-        if asker {
-            heard(&tx, id, &fate)?;
+        let all = (ids.iter())
+            .map(|id| hear(&tx, &book, id, by, now))
+            .collect::<Result<Vec<_>>>()?;
+        if !all.iter().any(|h| matches!(h, Heard::Unknown)) {
             tx.commit()?;
         }
-        Ok(Heard::Settled(fate, text))
+        Ok(all)
     }
+}
+
+fn hear(db: &Connection, book: &Book, id: &str, by: &str, now: i64) -> Result<Heard> {
+    let fate = tell::fate(book.get(id));
+    let Some(message) = message(db, book, id)? else {
+        // Nobody has to be told of your own questions.
+        let Some((task, ask)) = book.get(id).and_then(|t| Some((t, t.ask.as_ref()?))) else {
+            return Ok(Heard::Unknown);
+        };
+        let choice = task.option(task.assumed).map(|c| &*c.title);
+        let text = tell::words(&Fate::Waiting, &fate, ask.num, &task.title, choice);
+        return Ok(text.map_or(Heard::At(None), |text| Heard::Settled(fate, text, false)));
+    };
+    let asker = message.name == by;
+    let (busy, trouble): (Option<i64>, Option<String>) =
+        db.query_row("select busy, trouble from told where task = ?", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    let Some(text) = message.whole else {
+        return Ok(Heard::At(None));
+    };
+    if busy.is_some_and(|busy| busy > now) {
+        return Ok(Heard::At(busy));
+    }
+    // What was sent where nobody was hasn't been heard.
+    let again = asker && message.known && trouble.as_deref() != Some("missed");
+    if asker {
+        heard(db, id, &fate)?;
+    }
+    Ok(Heard::Settled(fate, text, again))
 }
 
 /// The asker knows this now.
@@ -551,6 +566,7 @@ fn message(db: &Connection, book: &Book, id: &str) -> Result<Option<Message>> {
         task: id.into(),
         name,
         to: (terminal.map(|t| serde_json::from_str(&t))).transpose()?,
+        known: was == fate,
         text: if was == fate { None } else { words(&was) },
         whole: words(&Fate::Waiting),
         fate,

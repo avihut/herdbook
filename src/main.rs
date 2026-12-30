@@ -11,6 +11,7 @@ mod plan;
 mod skill;
 mod store;
 mod tell;
+mod wait;
 
 use book::{Book, Id, Importance, Slot, Status, Terminal};
 use clap::{Parser, Subcommand};
@@ -177,8 +178,13 @@ enum Cmd {
         all: bool,
     },
     /// Wait until a question is answered, and print the answer
+    ///
+    /// With several, it ends as soon as one of them is answered or closed. It
+    /// prints every one that is, then names those still open with the command
+    /// that waits for them.
     Wait {
-        id: Id,
+        #[arg(required = true)]
+        ids: Vec<Id>,
         /// Give up after this long, with exit code 2 [default: never]
         #[arg(long, value_name = "SECONDS")]
         timeout: Option<u64>,
@@ -338,9 +344,8 @@ impl Cmd {
             | Self::Edit { id, .. }
             | Self::Assign { id, .. }
             | Self::Importance { id, .. }
-            | Self::Answer { id, .. }
-            | Self::Wait { id, .. } => vec![id],
-            Self::Highlight { ids, .. } => ids.iter_mut().collect(),
+            | Self::Answer { id, .. } => vec![id],
+            Self::Highlight { ids, .. } | Self::Wait { ids, .. } => ids.iter_mut().collect(),
             Self::Add {
                 under,
                 before,
@@ -793,18 +798,8 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             }
             return Ok(out);
         }
-        Cmd::Wait { id, timeout } => {
-            let Some((fate, text)) = tell::wait(store, shelf, &id, &at.by(), timeout)? else {
-                return Ok(out);
-            };
-            if cli.json {
-                let mut fate = serde_json::to_value(fate)?;
-                fate["text"] = text.into();
-                writeln!(out, "{fate}")?;
-            } else {
-                writeln!(out, "{text}")?;
-            }
-            return Ok(out);
+        Cmd::Wait { ids, timeout } => {
+            return wait::run(store, shelf, &ids, &at.by(), timeout, cli.json);
         }
         Cmd::History { limit } => {
             let entries = store.history()?;

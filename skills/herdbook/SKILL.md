@@ -64,7 +64,7 @@ herdbook ask "How long may a token live?" -o "A week: simple" -o "A day: safer, 
 herdbook wait k3f
 ```
 
-It ends as soon as the person has answered, and prints the answer. Go on with other work meanwhile, and don't look again and again. Without it the answer is typed into your terminal, and Herdr holds that back for as long as the person has unsent text there. Either way, read all of it: there can be a note, and in it files that the person dropped there, each with its whole path. Look at those too.
+It ends as soon as the person has answered, and prints the answer. Go on with other work meanwhile, and don't look again and again. With several questions open, wait for all of them in one, `herdbook wait k3f 12`. It ends with the first and says how to wait for the rest: run that next. A question you ask meanwhile gets a wait of its own. Without a wait the answer is typed into your terminal, and Herdr holds that back for as long as the person has unsent text there. Either way, read all of it: there can be a note, and in it files that the person dropped there, each with its whole path. Look at those too.
 
 ```
 <herdbook task="k3f">Answer to #12 “How long may a token live?”: A day
