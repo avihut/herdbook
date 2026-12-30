@@ -16,6 +16,7 @@ export const LOOK = `${NAME}-look`; // a task's pictures, large: mods/herdbook-l
 export { HISTORY };
 const STEP = 22; // how far each level moves in
 const LEAD = 20; // room for the arrow of the first level
+const ARROW = 12; // how much further left a heading starts, so that its arrow is in it
 const WIDTH = 368; // what a pane of its own needs
 const COLUMNS = 145; // what a terminal needs, so that 80 are left beside the pane
 const TALL = 420; // a picture in a text is no higher than this
@@ -2430,12 +2431,12 @@ export default class Herdbook extends View {
 
   // It starts left of where its content does, so that the checkbox has as much
   // room beside it as above it.
-  surface(row, t) {
+  surface(row, t, wider = 0) {
     const on = this.place.task === row.id && !this.edit?.draft;
     const keyboard = on && (this.list.is_focused() || this.edit?.id === row.id);
     const { to } = this.drag ?? {};
     const into = (to?.mode === "into" && to.parent === row.id) || (to?.mode === "group" && to.group === row.id);
-    return h_flex().id(`row-${row.id}`).flex_1().min_w(0).min_h(30).items_start().ml(-5).mr(-3).pl(7).pr(7).gap(8).rounded(8).border_1()
+    return h_flex().id(`row-${row.id}`).flex_1().min_w(0).min_h(30).items_start().ml(-5 - wider).mr(-3).pl(7 + wider).pr(7).gap(8).rounded(8).border_1()
       .border_color(into ? t.accent : keyboard ? fade(t.accent, "99") : fade(t.accent, "00"))
       .bg(into ? fade(t.accent, "44") : keyboard ? fade(t.accent, "2e") : on ? t.selected : fade(t.hover, "00"))
       .when(!on && !this.drag?.on && !this.menu, (el) => el.hover((s) => s.bg(t.hover))).on_hover((over, cx) => this.hovered(over, cx, row.id));
@@ -2510,8 +2511,8 @@ export default class Herdbook extends View {
     return h_flex().id(`head-${id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8)).on_size_change((size) => this.measured(id, size))
       .on_mouse_down("left", (e, cx) => { this.place.task = id; this.list.focus(); if (e.click_count === 2) this.fold(id); cx.notify(); })
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.planActions(id); cx.notify(); })
-      .child(this.surface(row, t).items_center().pl(12)
-        .child(div().id(`title-${id}`).flex_1().min_w(0).truncate().font_semibold().tooltip([...item.above, item.title].join(" › ")).child(item.title))
+      .child(this.surface(row, t, ARROW).items_center()
+        .child(div().id(`title-${id}`).flex_1().min_w(0).truncate().pl(5).font_semibold().tooltip([...item.above, item.title].join(" › ")).child(item.title))
         .child(this.pill(row.count, t)))
       .child(this.arrow(row, t));
   }
@@ -2590,7 +2591,7 @@ export default class Herdbook extends View {
     return h_flex().id(`head-${id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8)).on_size_change((size) => this.measured(id, size))
       .when(Boolean(this.drag?.on), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
       .on_mouse_down("left", (e, cx) => { this.place.task = id; this.list.focus(); if (e.click_count === 2) this.fold(id); cx.notify(); })
-      .child(this.surface(row, t).items_center()
+      .child(this.surface(row, t, ARROW).items_center()
         .children(id === ASKS ? [div().size(18).flex_none().flex().items_center().justify_center().rounded(5).bg(fade(amber(t), "26")).text_size(11.5).font_bold().text_color(amber(t)).child("?")] : [])
         .child(div().flex_1().min_w(0).truncate().when(id !== ASKS, (el) => el.pl(5)).font_semibold().child(row.name))
         .child(this.pill(row.count, t))
@@ -2620,7 +2621,7 @@ export default class Herdbook extends View {
     return h_flex().id(`space-${row.id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, row.id)))
       .on_mouse_down("left", (_e, cx) => { if (!row.only) this.place.task = row.id; this.list.focus(); cx.notify(); })
-      .child(this.surface(row, t).items_center().when(row.gone, (el) => el.opacity(0.55))
+      .child(this.surface(row, t, row.only ? 0 : ARROW).items_center().when(row.gone, (el) => el.opacity(0.55))
         .children(row.only ? [div().pl(5).font_semibold().child(row.name)] : [
           this.letter(`letter-${row.id}`, space, t),
           div().id(`go-${row.id}`).min_w(0).truncate().font_semibold().cursor_pointer().hover((s) => s.opacity(0.75)).tooltip(`Only ${row.name}`).on_mouse_down("left", stop)

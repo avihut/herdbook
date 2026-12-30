@@ -231,7 +231,7 @@ export const states = {
   broken: (v) => { v.spaces = null; v.error = new Error("the list was made by a newer herdbook"); },
   "one space": (v) => { v.trail.past = [{}]; },
   "whole project": (v) => { v.place.scope = "project"; },
-  "all spaces": (v) => { v.place.scope = "all"; v.folded = new Set(["auth"]); },
+  "all spaces": (v) => { Object.assign(v.place, { scope: "all", task: "auth" }); v.folded = new Set(["auth"]); },
   "a long list": (v) => { v.spaces = book.map((s) => (s.id === "auth" ? { ...s, tasks: many } : s)); v.place.task = v.target = many[200].id; },
   "empty space": (v) => { v.place.space = "docs"; },
   "closed space": (v) => { v.place.space = "gone"; },

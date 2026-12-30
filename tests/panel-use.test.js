@@ -516,6 +516,32 @@ test("{ and } go from heading to heading in the plan, also from the pane", async
   panel = list;
 });
 
+test("the selection of a heading has its arrow in it", async () => {
+  const seen = (outer) => {
+    const { kind, id } = panel.rows().find((r) => ["space", "group", "head"].includes(r.kind) && r.id === panel.place.task);
+    const [row, arrow] = [drawn(`row-${id}`), drawn(`fold-${id}`)];
+    const left = drawn(`${outer}-${id}`).$pl + row.$ml;
+    assert.ok(left > 0 && left < arrow.$left, `${kind}: it starts at ${left}, the arrow at ${arrow.$left}`);
+    assert.equal(left + row.$border_1 + row.$pl, 23, "and what it says stays where it was");
+    assert.ok(arrow.$left + arrow.$size <= 23, "beside the arrow");
+    return kind;
+  };
+  for (const [space, title] of [["s1", "Top"], ["s2", "One"]]) cli("--space", space, "add", title);
+  await reread();
+  await press(".", ".");
+  panel.select(id("auth"));
+  assert.equal(seen("space"), "space");
+  await press("v");
+  panel.select("by:todo");
+  assert.equal(seen("head"), "group");
+  await press("v");
+  await withPlan(async () => {
+    await press(".");
+    panel.select(panel.rows().find((r) => r.kind === "head").id);
+    assert.equal(seen("head"), "head");
+  });
+});
+
 // Herdr stops a drawing that takes too long. There can be hundreds of tasks,
 // and any change anywhere draws the panel again.
 test("drawing again doesn't go through the tasks again for what is new", async () => {
