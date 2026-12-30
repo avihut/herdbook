@@ -57,7 +57,7 @@ const task = (id) => { let found; const walk = (t) => { if (t.id === id) found =
 async function settle() {
   for (let i = 0; i < 3; i++) {
     panel.render(now());
-    while (panel.busy || [...panel.plans.values()].some((p) => p.reading) || [...panel.texts.values()].includes(null)) await new Promise((go) => setTimeout(go, 2));
+    while (panel.busy || panel.hist?.reading || panel.menu?.loading || [...panel.plans.values()].some((p) => p.reading) || [...panel.texts.values()].includes(null)) await new Promise((go) => setTimeout(go, 2));
     await new Promise((go) => setImmediate(go));
   }
   if (failed) { const e = failed; failed = null; throw e; }
@@ -1887,11 +1887,15 @@ test("what is about the list, the pane passes on", async () => {
   host.shared["herdbook.open"] = { tab: "b2", id: a };
   await settle();
   assert.match(words(), /^tide \/ auth B Added/);
+  host.shared["herdbook.open"] = { tab: "b1", id: "history" };
+  await settle();
+  assert.match(words(), /History/);
   // The app starts again, and the list has last spoken to the other tab's pane.
+  host.shared["herdbook.open"] = { tab: "b2", id: a };
   panel = new Reader();
   panel.init(null, now());
   await settle();
-  assert.match(words(), /^tide \/ auth B Added/, "it shows again what it showed");
+  assert.match(words(), /^tide \/ auth B Added/, "it shows the last task again, not the history");
   host.shared["herdbook.open"] = { tab: "b1", id: "zzz" };
   await settle();
   assert.match(words(), /Nothing to read here/);
@@ -3511,4 +3515,268 @@ test("a task's page says what it waits for and what it holds up, each a way ther
   await press("escape");
   assert.deepEqual(waitsOn(deploy), []);
   assert.doesNotMatch(words(), /Waits for/);
+});
+
+// ---- the history
+
+const { historyRows, between, topsOf, dayName } = await import("../mods/herdbook/history.js");
+const { DatabaseSync } = await import("node:sqlite");
+// As the person, at a terminal of their own.
+const mine = (...args) => JSON.parse(execFileSync(BIN, ["--dir", DIR, "--json", ...args], { encoding: "utf8" }));
+const entries = () => mine("history", "-n", "200");
+const numberOf = (label) => entries().find((e) => e.label === label).n;
+// Puts an hour between all so far and what comes, and somebody else's change.
+const fence = () => {
+  const db = new DatabaseSync(join(DIR, "herdbook.db"));
+  db.exec("update change set at = at - 3600000");
+  db.close();
+  cli("--space", "s2", "add", "The agent's");
+};
+const has = (id) => Boolean(drawn(id));
+const menu = () => (panel.menu?.items ?? []).map((item) => item.label);
+const take = (label) => click(`item-${menu().indexOf(label)}`);
+
+test("z shows the history where no pane fits, and what is undone there the list follows", async () => {
+  fence();
+  mine("--space", "s2", "add", "Rotate");
+  mine("--space", "s2", "add", "A slip");
+  await reread();
+  await press("z");
+  assert.equal(panel.place.open, "history");
+  assert.match(words(), /^History Undo Redo .*Today .*Add “A slip” .*Add “Rotate” .*Add “The agent's” /);
+  assert.match(words(), /⌘Z takes back your own changes only\. A backup is kept for each of the last 14 days\./);
+  const rotate = numberOf("Add “Rotate”");
+  await click(`change-${rotate}`);
+  assert.deepEqual(menu(), ["Undo everything from here on", "Undo only this", "Show the task"]);
+  assert.equal(panel.menu.items[0].about, "2 changes");
+  await take("Undo everything from here on");
+  assert.equal(picture(), "The agent's*", "the agent's stays");
+  assert.match(words(), /Undid 2 changes/);
+  assert.equal(panel.place.open, "history");
+  assert.match(words(), /Add “Rotate” undone /, "it is read again");
+  // Redo goes the other way: the one undone last comes first.
+  await click(`change-${rotate}`);
+  assert.deepEqual(menu(), ["Redo only this"]);
+  await click(`change-${numberOf("Add “A slip”")}`);
+  assert.deepEqual(menu().slice(0, 2), ["Redo everything up to here", "Redo only this"]);
+  // The button closes it again.
+  await click(`change-${numberOf("Add “A slip”")}`);
+  assert.equal(panel.menu, null);
+  await click("history-redo");
+  assert.match(picture(), /^The agent's Rotate/);
+  await press("escape");
+  assert.equal(panel.place.open, null);
+  assert.ok(panel.list.is_focused());
+});
+
+test("a change in the history, with the keys", async () => {
+  fence();
+  mine("--space", "s2", "add", "Rotate");
+  await reread();
+  await press("z", "down", "enter");
+  assert.equal(panel.menu.by, `change-${numberOf("Add “Rotate”")}`);
+  await press("enter");
+  assert.equal(picture(), "The agent's*");
+  assert.match(words(), /Undid: Add “Rotate” Undo /);
+  await press("cmd-z");
+  assert.equal(picture(), "The agent's Rotate*", "which ⌘Z takes back");
+  assert.equal(panel.place.open, "history", "it stays, though the list went to that task");
+  // Keys for tasks do nothing to what the history covers: space opens the menu
+  // of the change the keys are on.
+  await press("backspace", "p", "space");
+  assert.equal(picture(), "The agent's Rotate*");
+  assert.ok(panel.menu);
+  await press("escape", "?");
+  assert.match(words(), /Close the history/);
+  await press("escape", "z");
+  assert.equal(panel.place.open, null);
+});
+
+test("a run is one block that opens, with one button", async () => {
+  fence();
+  for (const title of ["One", "Two", "Three", "Four"]) mine("--space", "s2", "add", title);
+  await reread();
+  await press("z");
+  const block = `run-${numberOf("Add “One”")}`;
+  assert.match(words(), /4 changes .*Undo all 4/);
+  assert.doesNotMatch(words(), /Add “Two”/, "closed");
+  await click(block);
+  assert.match(words(), /Add “Four” .*Add “Three” .*Add “Two” .*Add “One”/);
+  await click(block);
+  assert.doesNotMatch(words(), /Add “Two”/);
+  await click(`all-${numberOf("Add “One”")}`);
+  assert.equal(picture(), "The agent's*");
+  assert.deepEqual(host.calls.findLast((args) => args.includes("undo")).slice(-2), ["undo", "--run"], "your latest run, as ⌥⌘Z undoes it");
+  assert.match(words(), /Undid 4 changes/);
+  assert.match(words(), /Redo all 4/);
+  await click(`all-${numberOf("Add “One”")}`);
+  assert.equal(picture(), "The agent's* One Two Three Four");
+});
+
+test("a run that others came after goes back as one change", async () => {
+  fence();
+  for (const title of ["One", "Two", "Three", "Four"]) mine("--space", "s2", "add", title);
+  cli("--space", "s2", "add", "Since");
+  mine("--space", "s2", "add", "Mine, later");
+  await reread();
+  await press("z");
+  const one = numberOf("Add “One”");
+  await click(`all-${one}`);
+  assert.equal(picture(), "The agent's* Since Mine, later");
+  assert.equal(host.calls.findLast((args) => args.includes("undo")).at(-2), "--only");
+  assert.equal(entries()[0].label, "Undo 4 changes");
+});
+
+test("what can't be taken back any more says why", async () => {
+  fence();
+  const id = mine("--space", "s2", "add", "Rotate").id;
+  mine("edit", id, "Rotate the tokens");
+  cli("edit", id, "Renew them");
+  await reread();
+  await press("z");
+  await click(`change-${entries().find((e) => e.by === "you" && e.label.startsWith("Edit")).n}`);
+  assert.ok(menu().includes("Can't be undone: changed since"), menu().join(", "));
+  const off = drawn(`item-${menu().indexOf("Can't be undone: changed since")}`);
+  assert.equal(off.on.on_click, undefined);
+});
+
+test("the pane shows the history, and the list beside it goes on", async () => {
+  const list = panel;
+  host.panes = [...PANES];
+  fence();
+  const id = ask("How long?", ...LASTING);
+  mine("--space", "s2", "add", "Rotate");
+  await reread();
+  list.select(id);
+  await settle();
+  host.ran = [];
+  await press("z");
+  assert.deepEqual(host.ran[0], ["pane.split", { direction: "right", pane: "p1", mod: "herdbook-read" }]);
+  assert.equal(list.place.open, null);
+  host.panes = [...PANES, BESIDE];
+  await settle();
+  assert.deepEqual(host.shared["herdbook.open"], { tab: "b1", id: "history" });
+  // It opened for this, so it goes with it.
+  host.ran = [];
+  await press("z");
+  assert.ok(host.ran.some(([what, of]) => what === "pane.close" && of.pane === "p3"));
+  host.panes = [...PANES];
+  await press("z");
+  host.panes = [...PANES, BESIDE];
+  await settle();
+  // A key for the question that is selected brings the question back first, so
+  // that nothing is chosen out of sight.
+  await press("1");
+  assert.deepEqual([list.hist.pane, host.shared["herdbook.open"].id, list.unsent(id).choice], [null, id, "A week"]);
+  await press("z");
+  assert.equal(host.shared["herdbook.open"].id, "history");
+
+  const pane = (panel = new Reader());
+  panel.init(null, now());
+  await settle();
+  assert.match(words(), /^History Undo Redo .*Add “Rotate”/);
+  await click(`change-${numberOf("Add “Rotate”")}`);
+  await take("Undo only this");
+  assert.doesNotMatch(picture(), /Rotate/);
+  assert.match(words(), /Add “Rotate” undone/);
+  // What is about the list, it passes on.
+  await click(`change-${numberOf("Add “The agent's”")}`);
+  host.ran = [];
+  await take("Show the task");
+  assert.equal(host.ran[0][0].split(" ")[0], "herdbook.show");
+  panel.list.focus();
+  host.ran = [];
+  await press("z");
+  assert.deepEqual(host.ran, [["herdbook.history off"]]);
+  panel = list;
+  host.ran = [];
+  panel.command(now(), "history", "off");
+  await settle();
+  assert.equal(panel.hist.pane, null);
+  assert.equal(host.shared["herdbook.open"].id, panel.place.task, "the task was shown there meanwhile, so it stays for that");
+  assert.ok(!host.ran.some(([what]) => what === "pane.close"));
+  // A pane that is closed by hand takes the history with it.
+  await press("z");
+  host.panes = [...PANES];
+  await settle();
+  assert.equal(panel.hist.pane, null);
+  void pane;
+});
+
+test("a pane that was there before shows the task again", async () => {
+  host.panes = [...PANES, BESIDE];
+  const id = added("Rotate");
+  await reread();
+  panel.select(id);
+  await press("z");
+  assert.equal(host.shared["herdbook.open"].id, "history");
+  host.ran = [];
+  await press("z");
+  assert.deepEqual(host.shared["herdbook.open"], { tab: "b1", id });
+  assert.ok(!host.ran.some(([what]) => what === "pane.close"));
+  // Opening a task's text puts the history away too.
+  await press("z");
+  cli("--space", "s2", "ask", "How long?");
+  await reread();
+  await press("n");
+  assert.equal(panel.hist.pane, null);
+});
+
+test("going back to a day's backup says what it would change first", async () => {
+  // A short history, so that the day's end is in view.
+  const db = new DatabaseSync(join(DIR, "herdbook.db"));
+  db.exec("delete from change");
+  db.close();
+  const kept = added("Kept");
+  rmSync(join(DIR, "herdbook/backups"), { recursive: true, force: true });
+  mine("--space", "s2", "add", "Since the backup");
+  await reread();
+  await press("z");
+  const day = mine("backups").backups[0].day;
+  assert.match(words(), /Daily backup \d+ open/);
+  await click(`backup-${day}`);
+  assert.deepEqual(menu().slice(0, 2), ["Go back to this list", "1 removed"]);
+  assert.match(picture(), /Since the backup/, "nothing is changed yet");
+  await take("Go back to this list");
+  assert.doesNotMatch(picture(), /Since the backup/);
+  assert.ok(task(kept));
+  assert.match(words(), new RegExp(`Went back to the backup of ${day} Undo`));
+  await click(`backup-${day}`);
+  assert.deepEqual(menu(), ["The list reads as it did then"]);
+});
+
+test("the history's rows: days, runs that open, and each day's backup at its end", () => {
+  const at = (day, hour, second = 0) => new Date(2026, 11, day, hour, 0, second).getTime();
+  const one = (n, when, by = "you") => ({ n, at: when, by });
+  const read = [one(9, at(30, 12, 3)), one(8, at(30, 12, 2)), one(7, at(30, 12, 1)), one(6, at(30, 12)), one(5, at(30, 11)), one(4, at(29, 10, 1), "auth/builder"), one(3, at(29, 10))];
+  const backups = ["2026-12-27", "2026-12-30", "2026-12-29"].map((day) => ({ day, open: 1 }));
+  const keys = (open, done) => historyRows(read, backups, open, done).map((row) => row.key);
+  const shown = ["day-2026-12-30", "run-6", "change-5", "backup-2026-12-30", "day-2026-12-29", "change-4", "change-3"];
+  // Older changes of the last day may still be to read, so its backup waits.
+  assert.deepEqual(keys(new Set(), false), shown);
+  assert.deepEqual(keys(new Set(), true), [...shown, "backup-2026-12-29", "day-2026-12-27", "backup-2026-12-27"]);
+  assert.deepEqual(keys(new Set([6]), false).slice(1, 6), ["run-6", "change-9", "change-8", "change-7", "change-6"]);
+  assert.deepEqual([at(30, 23), at(29, 1), at(27, 1), new Date(2027, 0, 2).getTime()].map((when) => dayName("2026-12-29", when)), ["Yesterday", "Today", "Tuesday 29 December", "Tuesday 29 December 2026"]);
+  const tops = topsOf(historyRows(read, backups, new Set(), true));
+  assert.deepEqual(between(tops, 0, 40, 0), { from: 0, to: 2 });
+  assert.deepEqual(between(tops, tops.at(-1) + 100, 40, 0), { from: tops.length - 1, to: tops.length - 1 });
+});
+
+// Herdr stops a drawing that takes too long, and the history has thousands of
+// rows: only those in view are drawn, and they aren't gone through each time.
+test("drawing the history again costs what is in view", async () => {
+  fence();
+  await reread();
+  await press("z");
+  let asked = 0;
+  const [first] = panel.hist.entries;
+  const many = Array.from({ length: 5000 }, (_, i) => Object.defineProperty({ ...first, n: 100_000 - i, at: Date.now() - i * 60_000 }, "by", { enumerable: true, get() { asked++; return "you"; } }));
+  Object.assign(panel.hist, { entries: many, done: true });
+  panel.render(now());
+  asked = 0;
+  panel.render(now());
+  panel.render(now());
+  assert.ok(asked < 100, `they were looked at ${asked} times`);
+  assert.ok(has(`change-${many[0].n}`));
+  assert.ok(!has(`change-${many[200].n}`), "not in view");
 });

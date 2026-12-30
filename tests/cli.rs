@@ -2742,3 +2742,168 @@ fn going_back_leaves_what_agents_were_told() {
         h.sent().lines().count() > sent.lines().count()
     });
 }
+
+// ---- the history, as a program shows it
+
+fn page(dir: &TempDir, more: &[&str]) -> Vec<Value> {
+    let args = [&["--json", "history"], more].concat();
+    serde_json::from_str(&ok(dir, &args)).unwrap()
+}
+
+/// Puts so many seconds between the last `newer` changes and those before.
+fn pause(dir: &TempDir, newer: usize, seconds: i64) {
+    let db = rusqlite::Connection::open(dir.path().join("herdbook.db")).unwrap();
+    db.execute(
+        "update change set at = at - ? where n not in (select n from change order by n desc limit ?)",
+        rusqlite::params![seconds * 1000, newer as i64],
+    )
+    .unwrap();
+}
+
+/// The line about the change with this number.
+fn line(dir: &TempDir, n: i64) -> Value {
+    let all = page(dir, &["-n", "100"]);
+    all.into_iter().find(|line| line["n"] == n).unwrap()
+}
+
+#[test]
+fn history_is_read_in_pages_that_keep_a_run_together() {
+    let dir = desk();
+    add(&dir, "First", &[]);
+    add(&dir, "Second", &[]);
+    pause(&dir, 0, 60);
+    for title in ["Third", "Fourth", "Fifth"] {
+        add(&dir, title, &[]);
+    }
+    let numbers =
+        |lines: &[Value]| -> Vec<i64> { lines.iter().map(|l| l["n"].as_i64().unwrap()).collect() };
+    // Two asked for, and the run of three is whole.
+    let newest = page(&dir, &["-n", "2"]);
+    assert_eq!(numbers(&newest), [5, 4, 3]);
+    let older = page(&dir, &["-n", "2", "--before", "3"]);
+    assert_eq!(numbers(&older), [2, 1]);
+    assert_eq!(page(&dir, &["--before", "1"]), Vec::<Value>::new());
+    assert_eq!(newest[0]["label"], "Add “Fifth”");
+    assert_eq!(newest[0]["on"], true);
+    assert!(newest[0]["task"].is_string());
+    // In words it is as it was.
+    let text = ok(&dir, &["history", "-n", "2", "--before", "3"]);
+    assert_eq!(text.lines().count(), 2);
+    assert!(text.contains("Add “Second”"), "{text}");
+}
+
+#[test]
+fn each_line_of_history_says_what_it_can_still_do() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]); // 1
+    ok(&dir, &["edit", &a, "Rotate the tokens"]); // 2
+    ok(&dir, &["--as", "auth/builder", "edit", &a, "Renew them"]); // 3
+    let b = add(&dir, "Write it down", &[]); // 4
+    // Yours, from here on. The agent's is nobody else's business.
+    assert_eq!(line(&dir, 4)["from"], 1);
+    assert_eq!(line(&dir, 2)["from"], 2);
+    assert_eq!(line(&dir, 1)["from"], 3);
+    assert_eq!(line(&dir, 3)["from"], Value::Null);
+    assert_eq!(line(&dir, 4)["stuck"], Value::Null);
+    assert_eq!(line(&dir, 2)["stuck"], "changed since");
+    // The agent's can be taken back.
+    assert_eq!(line(&dir, 3)["stuck"], Value::Null);
+
+    ok(&dir, &["rm", &a]); // 5
+    assert_eq!(line(&dir, 3)["stuck"], "the task is gone");
+    assert_eq!(line(&dir, 3)["task"], Value::Null);
+    assert_eq!(line(&dir, 4)["task"], b.as_str());
+    // Deleting it can be taken back, which is all there is to it.
+    assert_eq!(line(&dir, 5)["stuck"], Value::Null);
+
+    ok(&dir, &["undo"]);
+    ok(&dir, &["undo"]);
+    // Now the two are what redo goes through, the one undone last first.
+    assert_eq!(line(&dir, 4)["to"], 1);
+    assert_eq!(line(&dir, 5)["to"], 2);
+    assert_eq!(line(&dir, 5)["from"], Value::Null);
+    assert_eq!(line(&dir, 4)["stuck"], Value::Null);
+    // After a new change redo doesn't reach them any more.
+    add(&dir, "Something else", &[]);
+    assert_eq!(line(&dir, 4)["to"], Value::Null);
+    assert_eq!(line(&dir, 4)["on"], false);
+}
+
+#[test]
+fn everything_of_yours_from_a_change_on_can_be_taken_back() {
+    let dir = desk();
+    add(&dir, "Stays", &[]); // 1
+    pause(&dir, 0, 60);
+    add(&dir, "A slip", &[]); // 2
+    pause(&dir, 0, 3600);
+    ok(
+        &dir,
+        &[
+            "--as",
+            "auth/builder",
+            "--space",
+            "auth",
+            "add",
+            "The agent's",
+        ],
+    ); // 3
+    add(&dir, "Another", &[]); // 4
+    let all = list(&dir);
+    assert_eq!(ok(&dir, &["undo", "--from", "2"]), "Undid 2 changes\n");
+    let left = list(&dir);
+    assert!(
+        left.contains("Stays") && left.contains("The agent's"),
+        "{left}"
+    );
+    assert!(
+        !left.contains("A slip") && !left.contains("Another"),
+        "{left}"
+    );
+    // They are stepped over one by one, so redo brings them back.
+    assert_eq!(ok(&dir, &["redo", "--to", "2"]), "Redid: Add “A slip”\n");
+    ok(&dir, &["undo"]);
+    assert_eq!(ok(&dir, &["redo", "--to", "4"]), "Redid 2 changes\n");
+    assert_eq!(list(&dir), all);
+
+    // Only your own, and only what is as the command says.
+    let said = fails(&dir, &["undo", "--from", "3"]);
+    assert!(said.contains("change 3 isn't yours"), "{said}");
+    assert!(fails(&dir, &["redo", "--to", "2"]).contains("already in effect"));
+    ok(&dir, &["undo"]);
+    assert!(fails(&dir, &["undo", "--from", "4"]).contains("already undone"));
+    add(&dir, "Something else", &[]);
+    assert!(fails(&dir, &["redo", "--to", "4"]).contains("out of reach"));
+    assert!(fails(&dir, &["undo", "--from", "99"]).contains("no change 99"));
+}
+
+#[test]
+fn several_changes_are_taken_back_as_one() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]); // 1
+    let under = ["--under", a.as_str()];
+    add(&dir, "Pick a format", &under); // 2
+    ok(&dir, &["done", &a]); // 3
+    add(&dir, "Write it down", &[]); // 4
+    let all = list(&dir);
+    assert_eq!(
+        ok(&dir, &["undo", "--only", "2,4,3"]),
+        "Undid: Undo 3 changes\n"
+    );
+    assert_eq!(list(&dir), format!("# auth\n- [ ] Rotate tokens  ^{a}\n"));
+    assert_eq!(page(&dir, &["-n", "100"]).len(), 5, "one change");
+    for n in [2, 3, 4] {
+        assert_eq!(line(&dir, n)["on"], false);
+    }
+    // In effect already: nothing happens, to any of them.
+    let said = fails(&dir, &["undo", "--only", "1,2"]);
+    assert!(said.contains("change 2 is already undone"), "{said}");
+    assert!(line(&dir, 1)["on"].as_bool().unwrap());
+    // Undo takes the one change back.
+    ok(&dir, &["undo"]);
+    assert_eq!(list(&dir), all);
+    assert_eq!(line(&dir, 3)["on"], true);
+    // Brought back, they come in the order they were made.
+    ok(&dir, &["undo", "--only", "2,3,4"]);
+    ok(&dir, &["redo", "--only", "4,2,3"]);
+    assert_eq!(list(&dir), all);
+}

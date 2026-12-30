@@ -204,6 +204,39 @@ impl Diff {
             .collect()
     }
 
+    /// Why [`Diff::apply`] would find nothing left to do, or None where it
+    /// would still do something.
+    pub fn stuck(&self, book: &Book, back: bool) -> Option<&'static str> {
+        let (come, go) = if back {
+            (&self.removed, &self.added)
+        } else {
+            (&self.added, &self.removed)
+        };
+        let does = come.iter().any(|put| book.get(&put.task.id).is_none())
+            || go.iter().any(|put| book.get(&put.task.id).is_some())
+            || self.moved.iter().any(|m| {
+                let from = if back { &m.to } else { &m.from };
+                book.slot(&m.id) == Some(&from.slot)
+            })
+            || self.edited.iter().any(|edit| {
+                book.get(&edit.id).is_some_and(|task| {
+                    let is = fields(task);
+                    // Every change sets `changed`, which alone says nothing.
+                    edit.fields.iter().any(|(key, (old, new))| {
+                        key != "changed" && is.get(key) == Some(if back { new } else { old })
+                    })
+                })
+            });
+        let gone = || self.touched().iter().all(|id| book.get(id).is_none());
+        (!does).then(|| {
+            if gone() {
+                "the task is gone"
+            } else {
+                "changed since"
+            }
+        })
+    }
+
     /// The tasks it added, removed, moved and edited.
     pub fn parts(&self) -> [Vec<&Id>; 4] {
         [

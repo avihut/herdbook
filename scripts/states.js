@@ -79,6 +79,23 @@ export const live = {
   shared: { "space.colors": { s1: "ansi4", s2: "ansi3", s4: "#8b7cf6" }, "space-hierarchy": { "": { parents: { s2: "s1", s3: "s1" } } } },
 };
 
+// The history, as `herdbook history` and `herdbook backups` print it.
+const change = (n, ago, label, more = {}) => ({ n, at: now - ago, by: "you", label, on: true, ...more });
+const logged = [
+  change(42, 2 * MIN, "Finish “Pick a name for the setting”", { by: "auth/builder", task: long.id }),
+  change(41, 3 * MIN, "Add “A slip”", { from: 1 }),
+  change(40, 9 * MIN, "Edit “Keep the old token valid for 30 seconds, so two requests that refresh at the same moment both work”", { from: 2, stuck: "changed since" }),
+  ...[39, 38, 37, 36, 35, 34, 33, 32].map((n, i) => change(n, 40 * MIN + i * 2000, `Delete “Made-up task ${n}”`, { from: n - 29 })),
+  change(31, 70 * MIN, "Move “Drop the cookie middleware”", { on: false, to: 1 }),
+  ...[30, 29, 28, 27, 26].map((n, i) => change(n, 26 * 60 * MIN + i * 3000, `Add “Step ${n}”`, { by: "tidewater/a-reviewer-with-a-long-name", on: n > 27 })),
+  change(25, 27 * 60 * MIN, "Delete “The old importer” and 3 subtasks", { on: false }),
+];
+const dayOf = (at) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+const copies = [{ day: dayOf(now), tasks: 31, open: 17 }, { day: dayOf(now - 26 * 60 * MIN), tasks: 28, open: 15 }, { day: dayOf(now - 75 * 60 * MIN), tasks: null, open: null }];
+// The view keeps its own handle to scroll with.
+const past = (v, more = {}) => { v.hist = { ...v.hist, entries: logged, backups: copies, done: true, stale: false, reading: false, error: null, open: new Set(), opened: 0, at: null, target: null, range: null, pane: null, ...more }; };
+const inHistory = (v, more) => { past(v, more); v.place.open = "history"; };
+
 // Every state starts from here.
 export function set(view, name) {
   live.shared["herdbook.unsent"] = {};
@@ -299,6 +316,17 @@ export const states = {
   "what is new, by status": (v) => { withNew(v); v.byStatus = true; v.folded = new Set(["by:done"]); },
   "the menu of what is new": (v) => { withNew(v); v.newMenu(); },
   "marked as seen": (v) => { withNew(v); v.spaces = book; v.note = { text: "Marked 4 as seen", unsee: ["t1"] }; },
+  "the history": (v) => inHistory(v),
+  "the history, a run open": (v) => inHistory(v, { open: new Set([32]), at: "change-37" }),
+  "the history in a narrow panel": (v) => { inHistory(v, { open: new Set([26]) }); v.width = 280; },
+  "the history, a change's menu": (v) => { inHistory(v); v.entryMenu("change-41", logged[1]); },
+  "the history, a change that can't be undone": (v) => { inHistory(v); v.entryMenu("change-40", logged[2]); },
+  "the history, a backup's menu": (v) => { inHistory(v); v.backupMenu({ spawn() {} }, `backup-${copies[0].day}`, copies[0]); },
+  "the history, on its way": (v) => inHistory(v, { entries: null }),
+  "the history, nothing yet": (v) => inHistory(v, { entries: [], backups: [] }),
+  "the history, and more to read": (v) => inHistory(v, { done: false, reading: true }),
+  "the history can't be read": (v) => inHistory(v, { entries: null, error: "the list was made by a newer herdbook" }),
+  "the history's keys": (v) => { inHistory(v); v.commands({})["?"](); },
 };
 
 // The same for the pane beside an agent.
@@ -347,6 +375,7 @@ export const pane = {
   "pane: a task": reads(decision.id),
   "pane: a task without a text": reads(long.id),
   "pane: a row of the plan": (v) => { atPlan(v); v.wanted = planId("tide", "S1.2"); },
+  "pane: the history": (v) => { past(v); v.wanted = "history"; },
   "pane: the plan is on its way": (v) => { atPlan(v); v.wanted = planId("tide", "S1.2"); v.plans.clear(); },
 };
 

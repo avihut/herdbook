@@ -287,7 +287,10 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 - **A change is stored as what it did,** per task and field, never as a copy of the list. Undoing takes back only that. If somebody changed the same thing since, theirs stays, and the message says so.
 - `⌘Z` and `⇧⌘Z` step through your own changes only.
 - **A run** is every change with less than 10 seconds between them. From four on, the panel offers "Undo all", and `⌥⌘Z` does the same.
-- **The history** (`z`) lists everything, also what agents did. Any change can be taken back by itself, or everything from there on.
+- **The history** (`z`, or the clock) lists every change, also what agents did: who, when and what, newest first, under the days. It is shown as a task's text is, in the pane, or in place of the list where no pane fits. The list beside it is the list as it is now, so it goes back and forth with what you do there.
+  - A run of four or more by the same one is one block, which opens, with one button for all of it.
+  - A click on a change offers what can be done: undo only that one, or, for yours, everything from there on, which is `⌘Z` that many times. An agent's changes are never part of that. Where nothing is left to take back, it says why.
+  - Each day ends with its [backup](#backups), which says what going back would change before it does.
 - A new change after an undo ends redo, as everywhere, but what was undone stays in the history and can be brought back.
 - A task an agent put under yours moves up when you undo yours. It is never deleted with it.
 - `⌘Z` in a terminal belongs to the terminal. The selected task is only blue while the list has the keyboard.

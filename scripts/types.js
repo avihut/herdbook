@@ -12,6 +12,9 @@ if (!existsSync(typings)) throw new Error(`Herdr's typings aren't at ${typings}`
 
 // What the methods that take an event are given. Everything else is inferred.
 const EVENTS = { key: "KeyEvent", handle: "KeyEvent", press: "MouseButtonEvent", dragTo: "MouseMoveEvent", dragOver: "MouseMoveEvent" };
+const METHOD = /^  (\w+)\((.*)\) \{$/gm;
+// The list gets these by Object.assign, which TypeScript doesn't follow.
+const added = new Set([...readFileSync(join(mods, "herdbook/history.js"), "utf8").matchAll(METHOD)].map(([, name]) => name));
 const typed = (name, type) => `/** @type {import("gpui-kit").${type}} */ ${name}`;
 
 const temp = mkdtempSync(join(tmpdir(), "herdbook-types-"));
@@ -24,20 +27,20 @@ try {
   writeFileSync(join(temp, "jsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2023", lib: ["ES2023"], module: "ES2022", moduleResolution: "bundler", checkJs: true, strict: false, skipLibCheck: true, noEmit: true } }));
   for (const mod of readdirSync(mods)) {
     cpSync(join(mods, mod), join(temp, mod), { recursive: true });
-    if (mod === "herdbook-read") for (const [from, to] of [["main.js", "panel.js"], ["lib.js", "lib.js"], ["config.js", "config.js"]]) cpSync(join(mods, "herdbook", from), join(temp, mod, to)); // as scripts/panel.sh does
+    if (mod === "herdbook-read") for (const [from, to] of [["main.js", "panel.js"], ["lib.js", "lib.js"], ["history.js", "history.js"], ["config.js", "config.js"]]) cpSync(join(mods, "herdbook", from), join(temp, mod, to)); // as scripts/panel.sh does
     if (mod === "herdbook-look") cpSync(join(mods, "herdbook/lib.js"), join(temp, mod, "lib.js"));
     if (mod === "herdbook-focus") for (const file of ["herdbook/config.js", "herdbook-toggle/place.js"]) cpSync(join(mods, file), join(temp, mod, file.split("/")[1]));
-    const main = join(temp, mod, "main.js");
-    const source = readFileSync(main, "utf8").replace(/^  (\w+)\((.*)\) \{$/gm, (line, name, args) =>
-      `  ${name}(${args.replace(/\bcx\b/, typed("cx", "Context")).replace(/^e\b/, EVENTS[name] ? typed("e", EVENTS[name]) : "e")}) {`);
-    writeFileSync(main, source);
+    for (const file of ["main.js", "history.js"].map((name) => join(temp, mod, name)).filter(existsSync)) {
+      writeFileSync(file, readFileSync(file, "utf8").replace(METHOD, (line, name, args) =>
+        `  ${name}(${args.replace(/\bcx\b/, typed("cx", "Context")).replace(/^e\b/, EVENTS[name] ? typed("e", EVENTS[name]) : "e")}) {`));
+    }
   }
   const r = spawnSync("pnpm", ["dlx", "--package", "typescript@5.9.3", "tsc", "-p", "jsconfig.json", "--pretty", "false"], { cwd: temp, encoding: "utf8" });
   const errors = r.stdout.split("\n").filter((line) => /: error TS/.test(line));
   if (r.error || (r.status && !errors.length)) throw new Error(`TypeScript didn't run: ${r.error?.message ?? r.stderr + r.stdout}`);
   // Only what isn't there, or is called with too much or too little. The mods
   // have no types of their own, so the rest says little.
-  const real = errors.filter((line) => /TS(2304|2305|2307|2339|2551|2554|2555|2724):/.test(line) && !/on type '\{\}'/.test(line));
+  const real = errors.filter((line) => /TS(2304|2305|2307|2339|2551|2554|2555|2724):/.test(line) && !/on type '\{\}'/.test(line) && !added.has(line.match(/Property '(\w+)' does not exist on type '(Herdbook|Reader)'/)?.[1]));
   if (real.length) {
     console.error(real.join("\n"));
     process.exitCode = 1;

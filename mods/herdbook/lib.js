@@ -880,7 +880,7 @@ export function age(at, now) {
 }
 
 // "Finish “X”" happened: "Finished “X”".
-const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Park: "Parked", Drop: "Dropped", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept", Label: "Labeled", Take: "Took" };
+const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Park: "Parked", Drop: "Dropped", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept", Label: "Labeled", Take: "Took", Go: "Went" };
 export const past = (label) => label.replace(/^Change (the|what)/, "Changed $1").replace(/^\w+/, (w) => PAST[w] ?? w);
 
 // "auth/builder" is the builder in the space auth.

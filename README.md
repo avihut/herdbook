@@ -2,7 +2,7 @@
 
 A nested task list for the [Herdr](https://herdr.dev) desktop app, shared by you and your agents.
 
-> **Early days.** The `herdbook` command works and is tested. A first version of the panel runs in Herdr, with the plan and decisions. The history is still to come. See the [roadmap](docs/roadmap.md).
+> **Early days.** The `herdbook` command works and is tested. A first version of the panel runs in Herdr, with the plan and decisions. See the [roadmap](docs/roadmap.md).
 
 A herd book is the register of a breed: every animal, and who it descends from. This one keeps tasks and what they descend from, one book for all your projects.
 
@@ -75,7 +75,7 @@ Undid 3 changes
 
 | | |
 | --- | --- |
-| `list`, `show ID`, `history` | look |
+| `list`, `show ID`, `history [-n N] [--before N]` | look |
 | `focus ID` | open a task beside the agent that runs it, when you ask which one it means |
 | `highlight ID...`, `highlight --off` | light up some tasks in the list, such as the four that matter most, or take that away |
 | `add TITLE [--text TEXT] [--under ID] [--importance high]`, `edit ID TITLE [--text TEXT]`, `body ID < notes.md` | write |
@@ -88,7 +88,7 @@ Undid 3 changes
 | `wait-for ID OTHER... [--remove OTHER...]` | it [can't start](docs/design.md#waiting-for-another-task) before they are done |
 | `move ID --under\|--before\|--after ID`, `remove ID` | arrange |
 | `plan [ROW]`, `add --plan ROW` | the [plan](docs/design.md#the-plan) in git, and tasks made from it |
-| `undo`, `redo`, each with `--run` or `--only N` | take back, bring back |
+| `undo`, `redo`, each with `--run` or `--only N,...`; `undo --from N`, `redo --to N` | take back, bring back |
 | `backups`, `restore DAY [--yes]` | the [daily backups](docs/design.md#backups), and going back to one |
 | `spaces [--add NAME [--under SPACE]]` | spaces and projects |
 | `skill install`, `skill show`, `skill uninstall` | teach your agents |

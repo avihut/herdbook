@@ -5,12 +5,12 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { focused, panes, run, shared, theme } from "herdr";
-import Herdbook, { NAME, READER } from "./panel.js";
+import Herdbook, { HISTORY, NAME, READER } from "./panel.js";
 import { planKey } from "./lib.js";
 
 const WIDTH = 440;
-const NAMES = /^(Task|Plan|Decision #\d+)$/; // what it calls itself. Any other name is yours.
-const PASSED_ON = ["up", "down", "j", "k", "n", "u", "shift-u", "o", "x", "[", "]", "{", "}"]; // keys that are about the list
+const NAMES = /^(Task|Plan|History|Decision #\d+)$/; // what it calls itself. Any other name is yours.
+const PASSED_ON = ["up", "down", "j", "k", "n", "u", "shift-u", "o", "x", "z", "[", "]", "{", "}"]; // keys that are about the list
 
 // What the pane of each tab shows.
 const opened = () => { try { return JSON.parse(localStorage.getItem("opened")) ?? {}; } catch { return {}; } };
@@ -41,6 +41,7 @@ export default class Reader extends Herdbook {
     place.open = this.spaces && this.wanted && this.there(this.wanted) ? this.wanted : null;
     if (place.open !== open) this.menu = null; // it was about the other one
     this.picked(cx);
+    if (place.open === HISTORY) this.historyTick(cx);
     this.fill(cx);
     this.entitle();
     this.remember(cx);
@@ -52,7 +53,7 @@ export default class Reader extends Herdbook {
   remember(cx) {
     const { open } = this.place;
     const tab = this.tab();
-    if (!open || !tab || open === this.noted) return;
+    if (!open || open === HISTORY || !tab || open === this.noted) return;
     this.noted = open;
     cx.spawn(async () => {
       await null; // drawing is under way
@@ -67,7 +68,7 @@ export default class Reader extends Herdbook {
     const at = panes().find((p) => p.mod === READER && p.tab === this.tab());
     if (!open || !at || (at.name && !NAMES.test(at.name))) return;
     const { ask } = this.get(open)?.task ?? {};
-    const name = planKey(open) ? "Plan" : ask ? `Decision #${ask.num}` : "Task";
+    const name = open === HISTORY ? "History" : planKey(open) ? "Plan" : ask ? `Decision #${ask.num}` : "Task";
     if (name === (this.named ?? at.name)) return;
     run("pane.rename", { pane: at.pane, name: (this.named = name) });
   }
@@ -84,6 +85,8 @@ export default class Reader extends Herdbook {
   toList(_cx, scope, id) { this.ask(scope, id); }
   closeText(cx) { this.leave(cx); }
   beside() { return false; }
+  closeHistory(_cx) { this.ask("history", "off"); } // the list knows what was here before
+  showFromHistory(_cx, id) { this.ask("show", id); }
 
   // Not `close`: Herdr calls that when the pane is gone.
   leave(cx) {
@@ -102,6 +105,10 @@ export default class Reader extends Herdbook {
   }
 
   commands(cx) {
+    if (this.place.open === HISTORY) {
+      const { "?": _, ...keys } = this.historyKeys(cx); // the list of keys is the list's
+      return keys;
+    }
     const id = this.asking();
     const { open } = this.place;
     const task = open && !planKey(open) ? open : null;
@@ -119,7 +126,7 @@ export default class Reader extends Herdbook {
 
   head(t) {
     const { open } = this.place;
-    const close = this.iconButton("close", "close", "Close", t, (cx) => this.leave(cx));
+    const close = this.iconButton("close", "close", "Close", t, (cx) => (open === HISTORY ? this.closeHistory(cx) : this.leave(cx)));
     return div().relative().flex_none().child(open ? this.heading(open, t, close) : h_flex().h(42).pr(8).justify_end().items_center().border_b(1).border_color(t.border).child(close))
       .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t.accent)); // as the row in the list
   }
@@ -149,6 +156,6 @@ export default class Reader extends Herdbook {
     return v_flex().id(READER).on_size_change((size, cx) => { this.sized(size); cx.notify(); }).size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.list)
       .on_key_down((e, cx) => this.key(e, cx)).on_mouse_down("left", (_e, cx) => { this.list.focus(); this.see(cx, this.place.open); })
       .child(this.head(t)).child(v_flex().id("body").flex_1().min_h(0).child(this.body(t)))
-      .when(Boolean(this.note?.bad), (el) => el.child(this.foot(t)));
+      .when(Boolean(this.note?.bad || (this.slow && this.place.open === HISTORY)), (el) => el.child(this.foot(t)));
   }
 }

@@ -8,6 +8,7 @@ mod links;
 mod movies;
 mod ops;
 mod pages;
+mod past;
 mod pictures;
 mod plan;
 mod skill;
@@ -305,23 +306,32 @@ enum Cmd {
         /// got looked at during them is new again
         #[arg(long)]
         run: bool,
-        /// Only this change, by its number in the history
-        #[arg(long, value_name = "N", conflicts_with = "run")]
-        only: Option<i64>,
+        /// Only these changes, by their numbers in the history
+        #[arg(long, value_name = "N", conflicts_with = "run", value_delimiter = ',')]
+        only: Vec<i64>,
+        /// Every change you made from this one on, the latest first
+        #[arg(long, value_name = "N", conflicts_with_all = ["run", "only"])]
+        from: Option<i64>,
     },
     /// Bring back what you undid last
     Redo {
         /// Everything you undid that was made without a pause
         #[arg(long)]
         run: bool,
-        /// Only this change, by its number in the history
-        #[arg(long, value_name = "N", conflicts_with = "run")]
-        only: Option<i64>,
+        /// Only these changes, by their numbers in the history
+        #[arg(long, value_name = "N", conflicts_with = "run", value_delimiter = ',')]
+        only: Vec<i64>,
+        /// Everything you undid, up to and including this change
+        #[arg(long, value_name = "N", conflicts_with_all = ["run", "only"])]
+        to: Option<i64>,
     },
     /// Show every change, newest first
     History {
         #[arg(long, short = 'n', default_value_t = 20)]
         limit: usize,
+        /// Only the ones before this change
+        #[arg(long, value_name = "N")]
+        before: Option<i64>,
     },
     /// Show the daily backups of the list
     ///
@@ -917,12 +927,15 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         Cmd::Wait { ids, timeout } => {
             return wait::run(store, shelf, &ids, &at.by(), timeout, cli.json);
         }
-        Cmd::History { limit } => {
-            let entries = store.history()?;
-            let shown = &entries[..limit.min(entries.len())];
+        Cmd::History { limit, before } => {
             if cli.json {
-                writeln!(out, "{}", serde_json::to_string(shown)?)?;
+                // What a program shows of it, with what can still be done.
+                let lines = past::page(store, &at.by(), limit, before)?;
+                writeln!(out, "{}", serde_json::to_string(&lines)?)?;
             } else {
+                let mut entries = store.history()?;
+                entries.retain(|e| before.is_none_or(|before| e.n < before));
+                let shown = &entries[..limit.min(entries.len())];
                 for e in shown {
                     let undone = if e.on { "" } else { "  (undone)" };
                     writeln!(
@@ -977,10 +990,12 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             }
             return Ok(out);
         }
-        Cmd::Undo { run, only } => {
-            let done = match only {
-                Some(n) => store.pluck(&at.by(), now, n, false)?,
-                None => store.undo(&at.by(), now, run)?,
+        Cmd::Undo { run, only, from } => {
+            let done = match (from, &only[..]) {
+                (Some(n), _) => store.step_to(&at.by(), now, true, n)?,
+                (None, []) => store.undo(&at.by(), now, run)?,
+                (None, &[n]) => store.pluck(&at.by(), now, n, false)?,
+                (None, ns) => store.pluck_all(&at.by(), now, ns, false)?,
             };
             return stepped(
                 store,
@@ -991,10 +1006,12 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 &done,
             );
         }
-        Cmd::Redo { run, only } => {
-            let done = match only {
-                Some(n) => store.pluck(&at.by(), now, n, true)?,
-                None => store.redo(&at.by(), now, run)?,
+        Cmd::Redo { run, only, to } => {
+            let done = match (to, &only[..]) {
+                (Some(n), _) => store.step_to(&at.by(), now, false, n)?,
+                (None, []) => store.redo(&at.by(), now, run)?,
+                (None, &[n]) => store.pluck(&at.by(), now, n, true)?,
+                (None, ns) => store.pluck_all(&at.by(), now, ns, true)?,
             };
             return stepped(
                 store,

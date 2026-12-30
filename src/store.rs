@@ -10,14 +10,14 @@ use crate::tell::{self, Fate, Heard, Message, Sent};
 pub use marks::Mark;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 
 /// Changes with no longer pause than this between them are one run.
-const GAP: i64 = 10_000;
+pub const GAP: i64 = 10_000;
 
 /// Each entry brings the database from its index to the next version.
 const MIGRATIONS: &[&str] = &[
@@ -127,6 +127,9 @@ pub struct Entry {
     pub label: String,
     /// Whether its effect is in the list now.
     pub on: bool,
+    /// Whether `redo` still gets to it, for whoever made it.
+    #[serde(skip)]
+    pub redoable: bool,
 }
 
 /// What an undo or redo came to.
@@ -373,14 +376,55 @@ impl Store {
     /// Takes back your latest change, or with `run` every one you made without
     /// a pause. Other people's and agents' changes are never touched.
     pub fn undo(&mut self, by: &str, now: i64, run: bool) -> Result<Stepped> {
-        self.step(by, now, true, run)
+        self.step(by, now, true, run, None)
     }
 
     pub fn redo(&mut self, by: &str, now: i64, run: bool) -> Result<Stepped> {
-        self.step(by, now, false, run)
+        self.step(by, now, false, run, None)
     }
 
-    fn step(&mut self, by: &str, now: i64, back: bool, run: bool) -> Result<Stepped> {
+    /// Takes back every change you made from the one numbered `n` on, or with
+    /// `back` false brings back what you undid, up to and including it. One
+    /// step after the other, as `undo` or `redo` would.
+    pub fn step_to(&mut self, by: &str, now: i64, back: bool, n: i64) -> Result<Stepped> {
+        let entry = self.entry(n)?;
+        let word = if back { "undo" } else { "redo" };
+        let why = if entry.by != by {
+            "isn't yours"
+        } else if back && !entry.on {
+            "is already undone"
+        } else if !back && entry.on {
+            "is already in effect"
+        } else if !back && !entry.redoable {
+            "is out of reach of redo"
+        } else {
+            return self.step(by, now, back, false, Some(n));
+        };
+        Err(format!("change {n} {why}. `{word} --only {n}` takes one change by itself").into())
+    }
+
+    fn entry(&self, n: i64) -> Result<Entry> {
+        let found = self.history()?.into_iter().find(|e| e.n == n);
+        found.ok_or_else(|| format!("no change {n} in the history").into())
+    }
+
+    /// What one change did.
+    pub fn diff(&self, n: i64) -> Result<Diff> {
+        let mut q = self
+            .db
+            .prepare_cached("select diff from change where n = ?")?;
+        let diff: String = q.query_row([n], |r| r.get(0))?;
+        Ok(serde_json::from_str(&diff)?)
+    }
+
+    fn step(
+        &mut self,
+        by: &str,
+        now: i64,
+        back: bool,
+        run: bool,
+        until: Option<i64>,
+    ) -> Result<Stepped> {
         let to = if back { "undone" } else { "on" };
         self.back_up(now);
         let tx = self.write()?;
@@ -393,7 +437,9 @@ impl Store {
         // Looked up anew each time: undoing a change that took back another
         // one by itself puts that one in effect again, so it comes next.
         while let Some((n, at, label, diff)) = next_step(&tx, by, back)? {
-            if last.is_some_and(|last: i64| (last - at).abs() > GAP) {
+            if last.is_some_and(|last: i64| (last - at).abs() > GAP)
+                || until.is_some_and(|until| if back { n < until } else { n > until })
+            {
                 break;
             }
             let diff: Diff = serde_json::from_str(&diff)?;
@@ -402,10 +448,10 @@ impl Store {
             done.labels.push(label);
             tx.execute("update change set state = ? where n = ?", params![to, n])?;
             span = Some(span.map_or((at, at), |(a, b)| (a.min(at), b.max(at))));
-            if !run {
+            if !run && until.is_none() {
                 break;
             }
-            last = Some(at);
+            last = run.then_some(at);
         }
         save(&tx, &before, &after)?;
         if let Some((first, latest)) = span.filter(|_| run && back && by == "you") {
@@ -421,25 +467,49 @@ impl Store {
     /// Takes back, or brings back, one change from anywhere in the history.
     /// That is a change itself, so undo works on it.
     pub fn pluck(&mut self, by: &str, now: i64, n: i64, on: bool) -> Result<Stepped> {
-        let entry = (self.history()?.into_iter().find(|e| e.n == n))
-            .ok_or_else(|| format!("no change {n} in the history"))?;
-        if entry.on == on {
-            let state = if on { "in effect" } else { "undone" };
-            return Err(format!("change {n} is already {state}").into());
+        self.pluck_all(by, now, &[n], on)
+    }
+
+    /// The same for several, as one change.
+    pub fn pluck_all(&mut self, by: &str, now: i64, ns: &[i64], on: bool) -> Result<Stepped> {
+        let mut ns = ns.to_vec();
+        // Taken back newest first, and brought back in the order they were made.
+        ns.sort_unstable();
+        ns.dedup();
+        if !on {
+            ns.reverse();
         }
-        let diff: String =
-            (self.db).query_row("select diff from change where n = ?", [n], |r| r.get(0))?;
-        let diff: Diff = serde_json::from_str(&diff)?;
-        let mut outcome = Outcome::default();
+        let history = self.history()?;
+        let mut diffs = Vec::with_capacity(ns.len());
+        let mut first = None;
+        for n in &ns {
+            let entry = (history.iter().find(|e| e.n == *n))
+                .ok_or_else(|| format!("no change {n} in the history"))?;
+            if entry.on == on {
+                let state = if on { "in effect" } else { "undone" };
+                return Err(format!("change {n} is already {state}").into());
+            }
+            first = Some(&entry.label);
+            diffs.push(self.diff(*n)?);
+        }
         let word = if on { "Redo" } else { "Undo" };
-        let label = format!("{word}: {}", entry.label);
-        let made = self.record(by, now, Some((&[n], on)), |book, _| {
-            outcome = diff.apply(book, !on);
+        let label = match (diffs.len(), first) {
+            (0, _) => return Ok(Stepped::default()),
+            (1, Some(label)) => format!("{word}: {label}"),
+            (all, _) => format!("{word} {all} changes"),
+        };
+        let mut outcome = Outcome::default();
+        let made = self.record(by, now, Some((&ns, on)), |book, _| {
+            for diff in &diffs {
+                outcome += diff.apply(book, !on);
+            }
             Ok(label.clone())
         })?;
         let book = self.book()?;
-        let mut ids = diff.touched();
-        ids.retain(|id| book.get(id).is_some());
+        let mut seen = HashSet::new();
+        let ids = (diffs.iter().flat_map(Diff::touched))
+            .filter(|id| book.get(id).is_some() && seen.insert(id.clone()))
+            .collect();
         Ok(Stepped {
             labels: made.map(|_| label).into_iter().collect(),
             ids,
@@ -455,15 +525,15 @@ impl Store {
             .prepare("select n, at, by, label, state from change order by n desc")?;
         let rows = q.query_map([], |r| {
             let n = r.get(0)?;
+            let state: String = r.get(4)?;
+            let on = settled.get(&n).copied().unwrap_or(state == "on");
             Ok(Entry {
                 n,
                 at: r.get(1)?,
                 by: r.get(2)?,
                 label: r.get(3)?,
-                on: match settled.get(&n) {
-                    Some(on) => *on,
-                    None => r.get::<_, String>(4)? == "on",
-                },
+                on,
+                redoable: state == "undone" && !on,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
