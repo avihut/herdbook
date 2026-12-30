@@ -25,6 +25,7 @@ In a Herdr terminal the command knows your space and your name. `herdbook --help
 | work that is merged but not out yet, kept but not now, or decided against | `herdbook status k3f landed`, `parked` or `dropped` |
 | something urgent, or something that can wait | `--importance high` or `--importance low` |
 | a part of a task | `herdbook add` with `--under k3f` |
+| a topic that several tasks are about | a label, not a heading: `herdbook label k3f docs`, or `add --label docs` |
 | findings, background, an overview | the text of a task, not a task of its own: `herdbook add "Rotate tokens" --text "Why it matters"`, or `herdbook body k3f < notes.md` |
 
 ## No headings
@@ -35,7 +36,7 @@ A task is something that can be finished. **Never add a task to sort others unde
 - Under a task means "a part of it". Finishing a task finishes everything under it, and closes the questions there without an answer. So a heading either stays open forever, or takes the others with it.
 - To be sure, ask: once all of these are finished, is that one thing done that has a name? "Move sign-in to tokens" is. "Waiting on you" isn't. Then leave it out, and put its tasks at the top of the space.
 
-There are no sections or labels. If you miss them, look again for a status, an importance or a parent that is real work.
+There are no sections. A label says what a task is about, to bring together tasks that aren't under each other: a topic, never a status or a priority, and not one for every task. `herdbook list --label docs` shows only those, `label k3f docs --remove api` changes them, and a task made from a plan row already has its row's.
 
 ## Ask for a decision
 

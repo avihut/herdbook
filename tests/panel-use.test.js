@@ -3067,3 +3067,262 @@ test("without a backup of the day the panel says so, once", async () => {
     rmSync(`${DIR}/herdbook/backup-failed`, { force: true });
   }
 });
+
+// ---- labels
+
+const labels = (id) => task(id).labels;
+const items = () => panel.menu.items.map((item) => item.label);
+// Enter in the field, which tells it by itself.
+const enter = async () => { panel.tags.handlers.submit({}, now()); await settle(); };
+const typing = async (text) => { panel.tags.set_value(""); panel.tags.type(text); await settle(); };
+
+test("labels are picked in a menu at the row, and saved as one change", async () => {
+  const id = added("Rotate tokens", "--label", "ci");
+  added("Other", "--label", "docs");
+  await reread();
+  panel.select(id);
+  await press("t");
+  assert.equal(panel.writing, panel.tags, "the keyboard is in its field");
+  assert.ok(drawn("menu"), "beside the row");
+  assert.deepEqual(items(), ["ci", "docs"]);
+  assert.deepEqual(ticked(), ["ci"]);
+  await choose("docs");
+  await choose("ci");
+  await typing("Needs  Review");
+  assert.deepEqual(items(), ["New label “Needs Review”"]);
+  await press("enter"); // the key is the field's
+  await enter();
+  assert.equal(panel.tags.value(), "", "for the next one");
+  assert.deepEqual(ticked(), ["docs", "Needs Review"]);
+  assert.deepEqual(labels(id), ["ci"], "nothing is saved while it is open");
+  await press("escape");
+  assert.equal(panel.menu, null);
+  assert.ok(panel.list.is_focused());
+  assert.deepEqual(labels(id), ["docs", "Needs Review"]);
+  await press("cmd-z");
+  assert.deepEqual(labels(id), ["ci"], "all of them at once");
+});
+
+test("the labels menu finds by any part, moves with the arrows and keeps what is typed to itself", async () => {
+  const id = added("Rotate tokens", "--label", "server", "--label", "security");
+  const other = added("Other", "--label", "docs");
+  await reread();
+  panel.select(id);
+  await press("t", "j", "k");
+  assert.equal(panel.place.task, id, "letters are typed, not moves");
+  await typing("se");
+  assert.deepEqual(items(), ["server", "security", "New label “se”"]);
+  await press("down");
+  await enter();
+  assert.deepEqual(ticked(), ["server"], "security, the second, is off");
+  await typing("DOCS");
+  assert.deepEqual(items(), ["docs"], "it is one whatever its case");
+  await enter();
+  panel.list.focus(); // the keyboard goes elsewhere
+  await settle();
+  assert.equal(panel.menu, null);
+  assert.deepEqual(labels(id), ["server", "docs"]);
+  assert.deepEqual(labels(other), ["docs"]);
+  await press("t", "escape");
+  assert.equal(JSON.parse(cli("history", "--limit", "1"))[0].label, "Change the labels of “Rotate tokens”", "nothing changed, nothing recorded");
+});
+
+test("what closes the labels menu saves it, and leaves others' labels alone", async () => {
+  const id = added("Rotate tokens", "--label", "ci");
+  await reread();
+  panel.select(id);
+  await press("t");
+  await typing("docs");
+  await enter();
+  cli("label", id, "agent"); // meanwhile
+  await reread();
+  drawn("menu").on.on_mouse_down_out({ position: { x: 1, y: 1 } }, now());
+  await settle();
+  panel.list.focus(); // as the press does
+  assert.equal(panel.menu, null);
+  assert.deepEqual(labels(id), ["ci", "agent", "docs"]);
+
+  await press("t");
+  await typing("ui");
+  await enter();
+  panel.go(now(), { scope: "project" }); // another view
+  await settle();
+  assert.ok(panel.list.is_focused(), "or the keys would go to a field that isn't there");
+  assert.deepEqual(labels(id), ["ci", "agent", "docs", "ui"]);
+
+  await press("t");
+  await choose("ui");
+  drawn("rows").on.on_scroll_wheel({ delta: { x: 0, y: -40 } }, now());
+  await settle();
+  assert.deepEqual(labels(id), ["ci", "agent", "docs"]);
+
+  await press("t");
+  await typing("gone");
+  await enter();
+  cli("remove", id);
+  await reread();
+  assert.equal(panel.menu, null);
+  assert.ok(panel.list.is_focused());
+  assert.ok(!panel.note?.bad, "nothing to complain about");
+});
+
+test("a task's page shows all its labels, and changes them", async () => {
+  const id = added("Rotate tokens", "--label", "ci", "--label", "docs");
+  await reread();
+  panel.select(id);
+  await press("o");
+  assert.match(words(), /ci docs Change labels/);
+  await click("labels");
+  assert.deepEqual(ticked(), ["ci", "docs"]);
+  await choose("ci");
+  await click("labels"); // the button closes it again
+  assert.equal(panel.menu, null);
+  assert.deepEqual(labels(id), ["docs"]);
+  await press("t");
+  assert.ok(panel.menu, "and so does the key");
+  await press("escape");
+  assert.equal(panel.place.open, id, "escape closes the menu alone");
+});
+
+test("a press on a label shows only what has it, and says how to end that", async () => {
+  const up = added("Sign-in");
+  const a = added("Say how to move", "--under", up, "--label", "docs");
+  added("Other", "--under", up, "--label", "api docs");
+  await reread();
+  const press_ = async () => click(`label-${a}-0`);
+  await press_();
+  assert.equal(panel.finding, true);
+  assert.equal(panel.query.value(), "#docs");
+  assert.deepEqual(panel.rows().map((r) => r.task.title), ["Sign-in", "Say how to move"]);
+  assert.ok(panel.list.is_focused(), "the keys are still the list's");
+  assert.ok(drawn("unfilter"), "with a way out");
+  await press("down");
+  assert.equal(panel.at().task.title, "Say how to move");
+  await press_();
+  assert.equal(panel.finding, false, "the same again shows all");
+  await press_();
+  await press("escape");
+  assert.equal(panel.finding, false);
+  await press_();
+  await click("unfilter");
+  assert.equal(panel.finding, false);
+
+  // From its page, back to the list.
+  panel.select(a);
+  await press("o");
+  await click("label-0");
+  assert.equal(panel.place.open, null);
+  assert.equal(panel.query.value(), "#docs");
+
+  // Typed words find labels too.
+  panel.query.set_value("docs");
+  assert.deepEqual(panel.rows().map((r) => r.task.title), ["Sign-in", "Say how to move", "Other"]);
+});
+
+test("as many labels as fit, and a count", async () => {
+  const id = added("Rotate tokens", "--label", "server", "--label", "security", "--label", "release blocker");
+  await reread();
+  panel.sized({ width: 280, height: 600 });
+  assert.match(words(), /server \+2 /);
+  panel.sized({ width: 900, height: 600 });
+  assert.match(words(), /server security release blocker /);
+  assert.equal(drawn(`labels-${id}`), null);
+});
+
+test("a task made from a row of the plan has the row's labels, which aren't copied", async () => {
+  await withPlan(async () => {
+    await press(".", ".", ".");
+    assert.match(words(), /P1 server/);
+    panel.select(key("S1.2"));
+    await press("t");
+    assert.equal(panel.menu, null, "the plan is read-only");
+    cli("--space", "s2", "add", "--plan", "S1.2", "--repo", host.spaces.find((s) => s.id === "s1").folder);
+    await reread();
+    await press(".");
+    await look();
+    const id = panel.rows().find((r) => r.task).id;
+    assert.deepEqual(labels(id), [], "they are the plan's");
+    panel.select(id);
+    assert.match(words(), /P1 server/);
+    panel.query.set_value("#server");
+    panel.finding = true;
+    assert.deepEqual(panel.rows().map((r) => r.id), [id]);
+    panel.unfilter();
+    await press("t");
+    assert.deepEqual(panel.menu.items.map((item) => [item.label, item.on, item.about]), [["P1", true, "from the plan"], ["server", true, "from the plan"]]);
+    await choose("server");
+    await press("escape");
+    assert.deepEqual(labels(id), []);
+  });
+});
+
+test("the pane changes labels too, and filters the list", async () => {
+  const id = added("Rotate tokens", "--label", "ci");
+  host.panes = [...PANES, BESIDE];
+  await reread();
+  const list = panel;
+  list.select(id);
+  await settle();
+  const pane = (panel = new Reader());
+  panel.init(null, now());
+  await settle();
+  panel.list.focus();
+  await press("t");
+  await typing("docs");
+  await enter();
+  await press("escape");
+  assert.deepEqual(labels(id), ["ci", "docs"]);
+  host.ran = [];
+  await click("label-0");
+  assert.deepEqual(host.ran, [["herdbook.only ci"]]);
+  panel = list;
+  await reread();
+  panel.command(now(), "only", "ci");
+  await settle();
+  assert.equal(panel.query.value(), "#ci");
+});
+
+// Herdr stops a drawing that takes too long. Every row asks for its labels, and
+// the plan's come from going through the tasks of its project.
+test("drawing again costs no more for labels, however long the list is", async () => {
+  await withPlan(async () => {
+    cli("--space", "s2", "add", "--plan", "S1.2", "--repo", host.spaces.find((s) => s.id === "s1").folder);
+    await reread();
+    await press(".", ".", "."); // the plan is read when it is first shown
+    await look();
+    await press(".");
+    let asked = 0;
+    const spy = (task) => {
+      const { labels, plan } = task;
+      return Object.defineProperties({ ...task, kids: task.kids.map(spy) }, {
+        labels: { enumerable: true, get: () => (asked++, labels) },
+        plan: { enumerable: true, get: () => (asked++, plan) },
+      });
+    };
+    const { spaces } = panel;
+    const one = spaces.flatMap((s) => s.tasks)[0];
+    // What two drawings ask of the tasks, with `n` more of them in the project.
+    const drawing = async (n, open) => {
+      const more = Array.from({ length: n }, (_, i) => ({ id: `more${i}`, name: `more ${i}`, herdr: null, parent: panel.members()[0].id, tasks: [spy({ ...one, id: `m${i}`, title: `One of many ${i}`, body: "x", plan: null, labels: ["docs"] })] }));
+      panel.menu = null;
+      panel.take([...spaces.map((s) => ({ ...s, tasks: s.tasks.map(spy) })), ...more]);
+      panel.go(now(), { scope: "project" });
+      await settle();
+      panel.render(now());
+      if (open) {
+        panel.select(panel.rows().find((r) => r.kind === "task").id);
+        await press("t");
+      }
+      panel.render(now());
+      assert.equal(panel.menu?.by === "labels", open);
+      asked = 0;
+      panel.render(now());
+      panel.render(now());
+      return asked;
+    };
+    for (const open of [false, true]) {
+      const [few, many] = [await drawing(150, open), await drawing(600, open)];
+      assert.ok(many <= few + 50, `${few} with 150 more tasks, ${many} with 600${open ? ", the menu open" : ""}`);
+    }
+  });
+});

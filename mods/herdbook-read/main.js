@@ -34,6 +34,7 @@ export default class Reader extends Herdbook {
     const { open } = place;
     place.open = this.spaces && this.wanted && this.there(this.wanted) ? this.wanted : null;
     if (place.open !== open) this.menu = null; // it was about the other one
+    this.tagged(cx);
     this.fill(cx);
     this.entitle();
     this.previewed(cx);
@@ -57,6 +58,7 @@ export default class Reader extends Herdbook {
   ask(what, id) { run(`${NAME}.${what} ${id}`); }
   go(_cx, { task }) { this.ask("go", task); }
   adopt(_cx, id) { this.ask("adopt", id); }
+  only(_cx, name) { this.ask("only", name); }
   toPlan(_cx, task) { this.ask("plan", task.id); }
   nextAsk() { this.ask("key", "n"); }
   enter(_cx, id) { this.ask("go", id); }
@@ -87,7 +89,7 @@ export default class Reader extends Herdbook {
     return {
       ...Object.fromEntries(PASSED_ON.map((k) => [k, () => this.ask("key", k)])),
       ...(id ? { ...Object.fromEntries([...Array(9).keys()].map((i) => [String(i + 1), () => this.choose(cx, id, i)])), "cmd-enter": () => this.send(cx, id) } : {}),
-      ...(task ? { c: () => this.look(task) } : {}),
+      ...(task ? { c: () => this.look(task), t: () => this.tag(cx, task) } : {}),
       ...(task && !id ? { space: () => this.finish(cx, task), s: () => this.startStop(cx, task), "shift-s": () => { if (!this.get(task).task.ask) this.statusMenu(task); }, e: () => this.compose(cx, task) } : {}),
       "cmd-z": () => this.step(cx, "undo"), "cmd-shift-z": () => this.step(cx, "redo"),
       escape: () => this.leave(cx),

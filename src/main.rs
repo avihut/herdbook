@@ -3,6 +3,7 @@ mod book;
 mod diff;
 mod files;
 mod herdr;
+mod labels;
 mod links;
 mod movies;
 mod ops;
@@ -63,6 +64,9 @@ enum Cmd {
         /// Show every space
         #[arg(long)]
         all: bool,
+        /// Only tasks with this label, under what they are part of
+        #[arg(long, value_name = "NAME")]
+        label: Option<String>,
     },
     /// Show one task with its text
     Show { id: Id },
@@ -104,6 +108,9 @@ enum Cmd {
         /// How important it is [default: normal]
         #[arg(long, value_name = "LEVEL")]
         importance: Option<Importance>,
+        /// A topic it is about, such as docs. Give it once for each
+        #[arg(long = "label", value_name = "NAME")]
+        labels: Vec<String>,
         /// Put it under this task, as a part of it
         #[arg(long, value_name = "ID", conflicts_with_all = ["before", "after"])]
         under: Option<Id>,
@@ -253,6 +260,18 @@ enum Cmd {
     Assign { id: Id, name: Option<String> },
     /// Set how important a task is
     Importance { id: Id, level: Importance },
+    /// Put topics on a task, such as docs, and take them off
+    ///
+    /// Labels are for topics, in any words. How far or how urgent a task is, is
+    /// its status and importance. One command is one change for undo.
+    Label {
+        id: Id,
+        #[arg(required_unless_present = "remove", value_name = "NAME")]
+        add: Vec<String>,
+        /// Take these off
+        #[arg(long, value_name = "NAME", num_args = 1..)]
+        remove: Vec<String>,
+    },
     /// Move a task, with everything under it. Without a place, to the end of --space
     Move {
         id: Id,
@@ -373,6 +392,7 @@ impl Cmd {
             | Self::Edit { id, .. }
             | Self::Assign { id, .. }
             | Self::Importance { id, .. }
+            | Self::Label { id, .. }
             | Self::Answer { id, .. } => vec![id],
             Self::Highlight { ids, .. } | Self::Wait { ids, .. } => ids.iter_mut().collect(),
             Self::Add {
@@ -666,10 +686,12 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
     // Every command below this match changes the list.
     let mut new = None;
     let entry = match cli.command {
-        Cmd::List { all } => {
+        Cmd::List { all, label } => {
             let only = if all { None } else { Some(at.space(store)?) };
+            let label = label.as_deref().map(labels::name).transpose()?;
+            let label = label.as_deref();
             if cli.json {
-                let mut read = json!({ "spaces": lists(store, only.as_ref())? });
+                let mut read = json!({ "spaces": lists(store, only.as_ref(), label)? });
                 // Also of one that an agent's change brought about.
                 if let Some(why) = store.trouble() {
                     read["warning"] = why.into();
@@ -680,8 +702,13 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 let mut gap = "";
                 for space in spaces {
                     if only.as_ref().is_none_or(|id| *id == space.id) {
-                        writeln!(out, "{gap}# {}", space.name)?;
-                        print(&mut out, &book, &Slot::Space(space.id), 0)?;
+                        let mut tasks = String::new();
+                        print(&mut tasks, &book, &Slot::Space(space.id), 0, label)?;
+                        // In all of them, a space that has none isn't news.
+                        if only.is_none() && label.is_some() && tasks.is_empty() {
+                            continue;
+                        }
+                        write!(out, "{gap}# {}\n{tasks}", space.name)?;
                         gap = "\n";
                     }
                 }
@@ -717,7 +744,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             )?;
             out += &text(task, shelf);
             let mut kids = String::new();
-            print(&mut kids, &book, &Slot::Task(id.clone()), 0)?;
+            print(&mut kids, &book, &Slot::Task(id.clone()), 0, None)?;
             if !kids.is_empty() {
                 write!(out, "\nUnder it:\n{kids}")?;
             }
@@ -814,7 +841,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             if cli.json {
                 let mut done = json!({ "ids": ids });
                 if cli.with_list {
-                    done["spaces"] = lists(store, None)?.into();
+                    done["spaces"] = lists(store, None, None)?.into();
                 }
                 writeln!(out, "{done}")?;
             } else {
@@ -1058,6 +1085,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             repo,
             text,
             importance,
+            labels,
             under,
             before,
             after,
@@ -1086,6 +1114,9 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 let task = ops::task(book, &id)?;
                 task.importance = importance.unwrap_or_default();
                 task.body = text;
+                if !labels.is_empty() {
+                    labels::change(book, &spaces, &id, &labels, &[])?;
+                }
                 let Some(row) = plan else { return Ok(label) };
                 // Two agents can reach for the same row.
                 if let Some(other) = ops::linked(book, &spaces, &id, &row) {
@@ -1144,6 +1175,12 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             let word = format!("{level:?}").to_lowercase();
             Ok(format!("Make {} {word} importance", ops::name(book, &id)))
         })?,
+        Cmd::Label { id, add, remove } => {
+            let spaces = store.spaces()?;
+            store.change(&at.by(), now, |book, _| {
+                labels::change(book, &spaces, &id, &add, &remove)
+            })?
+        }
         Cmd::Move {
             id,
             under,
@@ -1174,7 +1211,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         let (change, label) = entry.unzip();
         let mut done = json!({ "change": change, "label": label, "id": new });
         if cli.with_list {
-            done["spaces"] = lists(store, None)?.into();
+            done["spaces"] = lists(store, None, None)?.into();
         }
         if let Some(why) = &store.warning {
             done["warning"] = why.clone().into();
@@ -1533,7 +1570,7 @@ fn stepped(
     if json {
         let mut done = serde_json::to_value(done)?;
         if with_list {
-            done["spaces"] = lists(store, None)?.into();
+            done["spaces"] = lists(store, None, None)?.into();
         }
         if let Some(why) = &store.warning {
             done["warning"] = why.clone().into();
@@ -1553,7 +1590,7 @@ fn stepped(
 }
 
 /// Every space with its tasks, or only one of them.
-fn lists(store: &Store, only: Option<&Id>) -> Result<Vec<Value>> {
+fn lists(store: &Store, only: Option<&Id>, label: Option<&str>) -> Result<Vec<Value>> {
     let book = store.book()?;
     let news = store.news()?;
     let marks = store.marks()?;
@@ -1561,7 +1598,7 @@ fn lists(store: &Store, only: Option<&Id>) -> Result<Vec<Value>> {
         .filter(|s| only.is_none_or(|id| *id == s.id))
         .map(|s| {
             json!({ "id": s.id, "name": s.name, "parent": s.parent, "herdr": s.herdr,
-                    "tasks": tree(&book, &news, &marks, &Slot::Space(s.id.clone())) })
+                    "tasks": tree(&book, &news, &marks, &Slot::Space(s.id.clone()), label) })
         })
         .collect())
 }
@@ -1571,8 +1608,10 @@ fn tree(
     news: &HashMap<Id, String>,
     marks: &HashMap<Id, Mark>,
     slot: &Slot,
+    label: Option<&str>,
 ) -> Vec<Value> {
     (book.children(slot).iter())
+        .filter(|id| label.is_none_or(|l| labels::leads_to(book, id, l)))
         .filter_map(|id| {
             let found = book.get(id)?;
             let mut task = serde_json::to_value(found).ok()?;
@@ -1583,7 +1622,7 @@ fn tree(
             if let Some(mark) = marks.get(id).filter(|m| m.shows(found)) {
                 task["new"] = json!({ "by": mark.by, "at": mark.at });
             }
-            task["kids"] = tree(book, news, marks, &Slot::Task(id.clone())).into();
+            task["kids"] = tree(book, news, marks, &Slot::Task(id.clone()), label).into();
             Some(task)
         })
         .collect()
@@ -1618,17 +1657,27 @@ fn line(book: &Book, id: &str) -> String {
         Importance::Low => "  !low",
     };
     let more = if task.body.is_some() { "  …" } else { "" };
+    let tags: String = task.labels.iter().map(|l| format!("  #{l}")).collect();
     let plan = (task.plan.as_ref()).map_or(String::new(), |row| format!("  plan:{row}"));
     format!(
-        "- [{mark}] {num}{}{answer}{more}{who}{how}{plan}  ^{id}",
+        "- [{mark}] {num}{}{answer}{more}{who}{how}{tags}{plan}  ^{id}",
         task.title
     )
 }
 
-fn print(out: &mut String, book: &Book, slot: &Slot, depth: usize) -> Result<()> {
+fn print(
+    out: &mut String,
+    book: &Book,
+    slot: &Slot,
+    depth: usize,
+    label: Option<&str>,
+) -> Result<()> {
     for id in book.children(slot) {
+        if label.is_some_and(|l| !labels::leads_to(book, id, l)) {
+            continue;
+        }
         writeln!(out, "{}{}", "  ".repeat(depth), line(book, id))?;
-        print(out, book, &Slot::Task(id.clone()), depth + 1)?;
+        print(out, book, &Slot::Task(id.clone()), depth + 1, label)?;
     }
     Ok(())
 }

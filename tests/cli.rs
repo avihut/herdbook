@@ -1663,6 +1663,129 @@ fn every_status_has_a_mark() {
     assert!(fails(&dir, &["status", id, "later"]).contains("possible values: todo, doing"));
 }
 
+fn labels_of(dir: &TempDir, id: &str) -> Vec<String> {
+    let shown: Value = serde_json::from_str(&ok(dir, &["--json", "show", id])).unwrap();
+    (shown["labels"].as_array().unwrap().iter())
+        .map(|l| l.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn labels_are_the_topics_of_a_task() {
+    let dir = desk();
+    ok(&dir, &["spaces", "--add", "api", "--under", "auth"]);
+    ok(&dir, &["spaces", "--add", "other"]);
+    let a = add(&dir, "Rotate tokens", &["--label", "docs", "--label", "CI"]);
+    assert_eq!(labels_of(&dir, &a), ["docs", "CI"]);
+    assert!(ok(&dir, &["show", &a]).contains("  #docs  #CI  ^"));
+
+    // Neither case nor the spaces around a name make another label.
+    assert_eq!(
+        ok(&dir, &["label", &a, "  DOCS ", "ci"]),
+        "Nothing to change\n"
+    );
+    ok(&dir, &["label", &a, " needs   review\n"]);
+    assert_eq!(labels_of(&dir, &a), ["docs", "CI", "needs review"]);
+    assert!(list(&dir).contains("#needs review  ^"));
+    assert!(fails(&dir, &["label", &a, "  "]).contains("needs a name"));
+    assert!(
+        fails(&dir, &["add", "--space", "auth", "New", "--label", ""]).contains("needs a name")
+    );
+    fails(&dir, &["label", &a]);
+    assert!(!list(&dir).contains("New"), "nothing was added");
+
+    // The project writes a label one way, and another project has its own.
+    let at = |space: &str, args: &[&str]| ok(&dir, &[&["--space", space], args].concat());
+    let b = at(
+        "api",
+        &[
+            "--json",
+            "add",
+            "Deploy",
+            "--label",
+            "ci",
+            "--label",
+            "Needs Review",
+        ],
+    );
+    let b: Value = serde_json::from_str(&b).unwrap();
+    let b = b["id"].as_str().unwrap().to_string();
+    assert_eq!(labels_of(&dir, &b), ["CI", "needs review"]);
+    let c = at("other", &["--json", "add", "Elsewhere", "--label", "ci"]);
+    let c: Value = serde_json::from_str(&c).unwrap();
+    assert_eq!(labels_of(&dir, c["id"].as_str().unwrap()), ["ci"]);
+
+    // Its spelling can be put right where only one task has it.
+    ok(&dir, &["label", &a, "Docs", "--remove", "docs"]);
+    assert_eq!(labels_of(&dir, &a), ["CI", "needs review", "Docs"]);
+
+    // Every name after --remove is taken off, none put on.
+    let said = ok(
+        &dir,
+        &["label", &a, "--remove", "ci", "NEEDS review", "nope"],
+    );
+    assert_eq!(said, "Take CI, needs review off “Rotate tokens”\n");
+    assert_eq!(labels_of(&dir, &a), ["Docs"]);
+    assert_eq!(
+        ok(&dir, &["label", &a, "--remove", "nope"]),
+        "Nothing to change\n"
+    );
+}
+
+#[test]
+fn labels_change_as_one() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &["--label", "docs", "--label", "ci"]);
+    let said = ok(&dir, &["label", &a, "api", "ui", "--remove", "docs"]);
+    assert_eq!(said, "Change the labels of “Rotate tokens”\n");
+    assert!(ok(&dir, &["history"]).contains("Change the labels of"));
+    ok(&dir, &["undo"]);
+    assert_eq!(labels_of(&dir, &a), ["docs", "ci"]);
+    ok(&dir, &["redo"]);
+    assert_eq!(labels_of(&dir, &a), ["ci", "api", "ui"]);
+
+    // What somebody else did to them since is kept.
+    ok(&dir, &["--as", "auth/builder", "label", &a, "bug"]);
+    assert!(ok(&dir, &["undo"]).ends_with("What somebody else changed since stays as it is\n"));
+    assert_eq!(labels_of(&dir, &a), ["ci", "api", "ui", "bug"]);
+
+    // Adding a task with labels is one change too.
+    add(&dir, "Second", &["--label", "x"]);
+    ok(&dir, &["undo"]);
+    assert!(!list(&dir).contains("Second"));
+}
+
+#[test]
+fn a_list_can_be_cut_to_a_label() {
+    let dir = desk();
+    ok(&dir, &["spaces", "--add", "other"]);
+    let a = add(&dir, "Sign-in", &[]);
+    let b = add(&dir, "Write the guide", &["--under", &a, "--label", "Docs"]);
+    add(&dir, "Fix the test", &["--under", &a, "--label", "ci"]);
+    add(&dir, "Read it again", &["--under", &b]);
+    add(&dir, "Loose end", &[]);
+    let want = format!("# auth\n- [ ] Sign-in  ^{a}\n  - [ ] Write the guide  #Docs  ^{b}\n");
+    assert_eq!(
+        ok(&dir, &["--space", "auth", "list", "--label", " docs "]),
+        want
+    );
+    assert_eq!(ok(&dir, &["list", "--all", "--label", "docs"]), want);
+    assert_eq!(
+        ok(&dir, &["--space", "other", "list", "--label", "docs"]),
+        "# other\n"
+    );
+    let json: Value = serde_json::from_str(&ok(
+        &dir,
+        &["--json", "--space", "auth", "list", "--label", "docs"],
+    ))
+    .unwrap();
+    let tasks = &json["spaces"][0]["tasks"];
+    assert_eq!(tasks.as_array().unwrap().len(), 1);
+    assert_eq!(tasks[0]["kids"].as_array().unwrap().len(), 1);
+    assert_eq!(tasks[0]["kids"][0]["labels"], json!(["Docs"]));
+    assert!(tasks[0]["kids"][0]["kids"].as_array().unwrap().is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn previews_of_links() {

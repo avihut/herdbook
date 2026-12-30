@@ -92,6 +92,9 @@ const MIGRATIONS: &[&str] = &[
         seen integer
     ) strict;
 ",
+    "
+    alter table task add column labels text;
+",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -800,7 +803,8 @@ fn load(db: &Connection) -> Result<Book> {
     let mut book = Book::default();
     let mut q = db.prepare_cached(
         "select id, space, parent, title, body, status, assignee, importance,
-                created, created_by, changed, finished, finished_by, plan, ask, assumed, answer
+                created, created_by, changed, finished, finished_by, plan, ask, assumed, answer,
+                labels
          from task order by pos",
     )?;
     let mut rows = q.query([])?;
@@ -829,6 +833,9 @@ fn load(db: &Connection) -> Result<Book> {
             ask: (json(14)?.map(|s| serde_json::from_str(&s))).transpose()?,
             assumed: (r.get::<_, Option<i64>>(15)?.map(usize::try_from)).transpose()?,
             answer: (json(16)?.map(|s| serde_json::from_str(&s))).transpose()?,
+            labels: (json(17)?.map(|s| serde_json::from_str(&s)))
+                .transpose()?
+                .unwrap_or_default(),
         };
         book.insert(task, slot, usize::MAX);
     }
@@ -852,8 +859,8 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
     let mut put = tx.prepare_cached(
         "insert into task (id, space, parent, pos, title, body, status, assignee, importance,
                            created, created_by, changed, finished, finished_by, plan,
-                           ask, assumed, answer)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           ask, assumed, answer, labels)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict (id) do update set
             space = excluded.space, parent = excluded.parent, pos = excluded.pos,
             title = excluded.title, body = excluded.body, status = excluded.status,
@@ -861,7 +868,8 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
             created = excluded.created, created_by = excluded.created_by,
             changed = excluded.changed, finished = excluded.finished,
             finished_by = excluded.finished_by, plan = excluded.plan,
-            ask = excluded.ask, assumed = excluded.assumed, answer = excluded.answer",
+            ask = excluded.ask, assumed = excluded.assumed, answer = excluded.answer,
+            labels = excluded.labels",
     )?;
     for (id, (slot, pos)) in &now {
         let task = after.get(id).expect("walked");
@@ -891,6 +899,9 @@ fn save(tx: &Transaction, before: &Book, after: &Book) -> Result<()> {
             (task.ask.as_ref().map(serde_json::to_string)).transpose()?,
             task.assumed.map(i64::try_from).transpose()?,
             (task.answer.as_ref().map(serde_json::to_string)).transpose()?,
+            (!task.labels.is_empty())
+                .then(|| serde_json::to_string(&task.labels))
+                .transpose()?,
         ])?;
     }
     let mut del = tx.prepare_cached("delete from task where id = ?")?;

@@ -68,6 +68,7 @@ pub fn add(
         status: Status::Todo,
         assignee: None,
         importance: Default::default(),
+        labels: Vec::new(),
         created: now,
         created_by: by.to_string(),
         changed: now,

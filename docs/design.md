@@ -59,6 +59,7 @@ On a very busy computer, Herdr can start a command and never say what became of 
 | Question | options, a recommendation, what its asker went on with, the answer | `?` or a dashed tick in the checkbox |
 | Assignee | you, or an agent: a role in a space | a round initial in the space's color |
 | Importance | high, normal, low | an arrow, nothing for normal |
+| Labels | any words: what it is about | small pills below the title, see [Labels](#labels) |
 | Text | Markdown | a page icon and its first line |
 | Row of the plan | a link to it, if the task was made from one | the row's ID and first line |
 | Created, changed, finished, and by whom | set by Herdbook | in the pane |
@@ -68,8 +69,19 @@ On a very busy computer, Herdr can start a command and never say what became of 
 - **Landed** is merged and not out yet, **parked** is kept but not now, and **dropped** is decided against. Only done and dropped are finished.
 - Finishing a task finishes everything under it. Dropping it drops what is still open there. Reopening one reopens its parents. Finishing the last subtask does not finish the parent.
 - A question gets no status by hand, because its answer decides that. It can be dropped, and whoever asked hears that it was closed without an answer.
-- "Changed" means the title, text, status, assignee, importance or parent. Reordering doesn't count.
+- "Changed" means the title, text, status, assignee, importance, labels or parent. Reordering doesn't count.
 - A task has a short id without digits or vowels. It is never used twice.
+
+## Labels
+
+A label says what a task is about, in any words, such as "docs" or "security". `t` opens a menu at the row with what the project has, ticked where the task has it. It narrows as you type, Enter ticks, and what you typed can be made a new one.
+
+- **Upper and lower case make no second label,** nor do spaces at the ends. A new one is written as the project has it already.
+- **One change for undo,** however many were ticked: they are saved when the menu closes. Only what you ticked or unticked is changed, so what an agent added meanwhile stays.
+- In the list they are pills on the line below the title, before what else it says. It never wraps: where the room runs out there are as many as fit and a count. A task's page has all of them.
+- **A press on one shows only what has it.** The filter bar then says `#docs`, and `Esc`, its cross or the same pill again shows all. Typed words find labels too.
+- A task made from a row of the plan has the row's labels, as the file has them at the time. They aren't kept with the task, so they are changed in the plan. `herdbook plan` has them; `herdbook list` and `show` only what was put on the task.
+- Labels are for topics. How far a task is and how urgent it is are its status and importance.
 
 ## Spaces and projects
 
@@ -109,7 +121,7 @@ Many projects keep their plan as a Markdown checklist in git, and tick a row in 
 | an indented checkbox | a step under its row |
 | the bold text at the start, or else the first sentence | the title. A sentence that is too long ends at its colon, or at a word |
 | an ID at the start: capitals, a number and one more part, such as `S1.2` or `AB12-4a` | the row's name in links. Without one, its title is |
-| brackets at the start, such as `(P2, docs)` | short words are labels, and a longer remark stays in the text |
+| brackets at the start, such as `(P2, docs)` | short words are [labels](#labels), and a longer remark stays in the text |
 | `Needs S1.2 and S1.4.` | what the row waits for, as long as that is open |
 
 A row without an ID is found by its title. If that is reworded, a task made from it says that its row isn't in the plan any more.
@@ -125,7 +137,7 @@ Not there yet: plans on other machines, files in other places than `docs/plan.md
   - Your keyboard stays where it is. While you type or drag in the list, it waits.
   - Your tab never changes. If you are in another one, the task is there when you come back within the hour.
   - The agent hears what became of it, so it can name the task in words if nothing could be shown. Nothing in the list changes, and there is nothing to undo.
-- **You find what an agent speaks of.** A decision has its number in front of its title in the list, as agents say it: "#12". The filter finds a decision by its number and any task by its ID, next to words of the title and who has it.
+- **You find what an agent speaks of.** A decision has its number in front of its title in the list, as agents say it: "#12". The filter finds a decision by its number and any task by its ID, next to words of the title, its labels and who has it.
 - **An agent can highlight tasks**, such as the four it wants you to go over: `herdbook highlight ID...`. A bluish tint fades in behind their rows, without a frame: a frame is what the selected task has. None of them opens, and your selection and your keyboard stay where they are.
   - What hides one of them is opened first: a folded parent, a filter, another tab of the panel. So you see all of them, or as many as fit, and they fade in where you can see it. It waits while you type or drag.
   - They stay until somebody takes them away. The foot of the list says how many there are and who highlighted them, and brings them into view when you click it. "Clear" or `x` ends it, and so does the agent with `herdbook highlight --off`. Then they fade out. One that still waits for you, because you type or look at another tab, is taken back too.
@@ -136,7 +148,7 @@ Not there yet: plans on other machines, files in other places than `docs/plan.md
 
 ### No headings
 
-Agents tend to add tasks as headings, such as "Waiting on you" or "Can wait", and to put the real ones under them. That breaks what nesting means: finishing a task finishes everything under it. What they are after is there already, as a status, an importance or a decision, and the list groups by it. So there are no sections, and the skill says what to use instead. What is left are topics, and those are for [labels](roadmap.md).
+Agents tend to add tasks as headings, such as "Waiting on you" or "Can wait", and to put the real ones under them. That breaks what nesting means: finishing a task finishes everything under it. What they are after is there already, as a status, an importance or a decision, and the list groups by it. So there are no sections, and the skill says what to use instead. What is left are topics, and those are for [labels](#labels).
 
 ## Decisions and bodies
 
@@ -296,7 +308,7 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 
 ## Keyboard
 
-Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits, `s` says that it is in progress, `⇧S` has every status. `?` lists them all. What the keyboard does takes effect at once, without animation.
+Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits, `t` labels, `s` says that it is in progress, `⇧S` has every status. `?` lists them all. What the keyboard does takes effect at once, without animation.
 
 ## The outline, or by status
 

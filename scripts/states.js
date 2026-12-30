@@ -88,7 +88,7 @@ export function set(view, name) {
     spaces: book, error: null, synced: "", stale: false, active: "s2", busy: 0, slow: false, acting: new Set(), streak: { n: 0, at: 0 },
     edit: null, menu: null, drag: null, note: null, finding: false, hideDone: false, byStatus: false, sort: "importance", lift: true, allDone: false, folded: new Set(), trail: { past: [], future: [] },
     place: { space: "auth", scope: "space", task: first.id, open: null },
-    planDone: false, aside: null, want: "space", plans: new Map([["tide", { id: null, groups: null }]]), texts: new Map(),
+    planDone: false, aside: null, want: "space", plans: new Map([["tide", { id: null, groups: null }]]), texts: new Map(), tagging: null,
     lingering: null, dotted: new Map(), // no mark fades out from the state before
     kept: {}, read() {}, checkPlans() {}, // nothing is read while these are drawn
   });
@@ -157,7 +157,37 @@ const dragging = (view, to) => {
   view.place.scope = "project";
   view.drag = { id: long.id, on: true, moving: new Set([long.id, ...long.kids.map((k) => k.id)]), at: { x: 80, y: 120, width: 360, height: 500 }, over: null, to: to(view.rows()) };
 };
+// Some with labels: few, many, long ones, and on a finished and a deep task.
+const labelled = [
+  task("Say how to move from 1.x", [], { labels: ["docs"], assignee: "auth/builder", status: "doing" }),
+  task("Keep the old token valid for 30 seconds, so two requests that refresh at the same moment both work", [task("Pick a name for the setting", [], { labels: ["api"] })], { labels: ["server", "security", "release blocker"], importance: "high" }),
+  task("Rate-limit the sign-in route", [], { labels: ["security", "a label that is much longer than a pill can be", "ops", "server", "docs"], body: "After ten wrong passwords in a minute, ask them to wait." }),
+  task("Write the migration guide", [], { labels: ["docs"], status: "done", finished: now - 20 * MIN, finished_by: "you" }),
+  task("Log every rejected rotation", [], { labels: ["ops"], plan: "S1.2", status: "todo" }),
+];
+const withLabels = (view, more = {}) => {
+  view.spaces = book.map((s) => (s.id === "auth" ? { ...s, tasks: labelled } : s));
+  view.plans.set("tide", wholePlan);
+  Object.assign(view.place, { task: labelled[0].id }, more);
+};
+const filtered = (view, query) => { view.finding = true; view.query.set_value(query); };
+const picking = (view, id, typed) => {
+  view.tag({ notify() {} }, id);
+  if (typed === undefined) return;
+  view.tags.set_value(typed);
+  view.typedLabel({ notify() {} }, typed);
+};
+
 export const states = {
+  labels: (v) => withLabels(v),
+  "labels, in a narrow panel": (v) => { withLabels(v); v.width = 280; },
+  "filtered by a label": (v) => { withLabels(v); filtered(v, "#docs"); },
+  "the labels menu": (v) => { withLabels(v, { task: labelled[1].id }); picking(v, labelled[1].id); },
+  "the labels menu, making one": (v) => { withLabels(v, { task: labelled[2].id }); picking(v, labelled[2].id, "se"); },
+  "the labels menu in a narrow panel": (v) => { withLabels(v, { task: labelled[4].id }); v.width = 280; picking(v, labelled[4].id); },
+  "labels on a page": (v) => withLabels(v, { open: labelled[2].id, task: labelled[2].id }),
+  "the labels menu on a page": (v) => { withLabels(v, { open: labelled[1].id, task: labelled[1].id }); picking(v, labelled[1].id); },
+  "labels of the plan's rows": (v) => atPlan(v, { task: planId("tide", "S2.1") }),
   loading: (v) => { v.spaces = null; },
   "loading a new space": (v) => { v.place.space = null; },
   "no command": (v) => { v.spaces = null; v.error = Object.assign(new Error("not found"), { missing: true }); },

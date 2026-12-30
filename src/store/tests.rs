@@ -1,5 +1,5 @@
 use super::*;
-use crate::ops;
+use crate::{labels, ops};
 use tempfile::TempDir;
 
 /// Small and repeatable, so a failing session can be run again by its number.
@@ -111,6 +111,12 @@ impl Desk {
                     ops::ask(book, &spaces, next, &id, question(by, assumed))
                 }
                 10 => ops::remove(book, &id),
+                16 => {
+                    let names = ["docs", "ci", "api"].map(String::from);
+                    let on = [names[dice.roll(3)].clone()];
+                    let off = [names[dice.roll(3)].clone()];
+                    labels::change(book, &spaces, &id, &on, &off)
+                }
                 // Several things in one change, as editing the list as text will do.
                 _ => {
                     for id in &all {
@@ -180,7 +186,7 @@ fn undo_reaches_the_start_and_redo_the_end() {
                     plucked = true;
                     desk.pluck("you", &mut dice)
                 }
-                _ => desk.act("you", &mut dice, 16).is_some(),
+                _ => desk.act("you", &mut dice, 17).is_some(),
             };
             // Taking back only an old move leaves a question its number from
             // there. `numbered` then finds two.
@@ -277,7 +283,7 @@ fn askers_hear_the_last_word() {
             match dice.roll(6) {
                 0 => {
                     // It may have asked again, or answered itself.
-                    desk.act("agent", &mut dice, 16);
+                    desk.act("agent", &mut dice, 17);
                     last.clear();
                 }
                 1 => {
@@ -287,7 +293,7 @@ fn askers_hear_the_last_word() {
                     desk.pluck("you", &mut dice);
                 }
                 _ => {
-                    desk.act("you", &mut dice, 16);
+                    desk.act("you", &mut dice, 17);
                 }
             }
             desk.now += [10, 1_000, 8_000][dice.roll(3)];
@@ -325,7 +331,7 @@ fn undo_leaves_what_others_did() {
             if dice.roll(3) == 0 {
                 desk.act("agent", &mut dice, 3);
             } else {
-                desk.act("you", &mut dice, 16);
+                desk.act("you", &mut dice, 17);
             }
             if dice.roll(9) == 0 {
                 desk.store.undo("you", 1, dice.roll(2) == 0).unwrap();
@@ -1143,6 +1149,38 @@ fn numbers_belong_to_a_project_and_are_not_used_again() {
 }
 
 /// The list as the command wrote it before there were questions.
+#[test]
+fn a_list_from_before_labels_takes_them() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("v2.sql")).unwrap();
+    db.pragma_update(None, "user_version", 2).unwrap();
+    let mut store = Store::with(db).unwrap();
+    let book = store.book().unwrap();
+    let id = (book.walk().into_iter())
+        .find(|id| book.get(id).unwrap().title == "Rotate tokens on refresh")
+        .unwrap();
+    assert!(book.get(&id).unwrap().labels.is_empty());
+
+    let spaces = store.spaces().unwrap();
+    let then = 1_797_780_000_000; // after all that is in it
+    store
+        .change("you", then, |book, _| {
+            labels::change(book, &spaces, &id, &["docs".into()], &[])
+        })
+        .unwrap();
+    let of = |store: &Store| store.book().unwrap().get(&id).unwrap().clone();
+    assert_eq!(of(&store).labels, ["docs"]);
+
+    // The label is taken back, and then a change from before there were labels.
+    store.undo("you", then + 1, false).unwrap();
+    assert!(of(&store).labels.is_empty());
+    let older = store.undo("you", then + 2, false).unwrap();
+    assert_eq!((older.labels.len(), older.outcome.kept), (1, 0));
+    store.redo("you", then + 3, false).unwrap();
+    store.redo("you", then + 4, false).unwrap();
+    assert_eq!(of(&store).labels, ["docs"]);
+}
+
 #[test]
 fn a_list_from_the_second_version_still_opens() {
     let db = Connection::open_in_memory().unwrap();

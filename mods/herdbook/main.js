@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, pickFiles, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, byId, chipped, closedSpaces, cut, DONE, each, fade, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, opening, over, past, pictureOf, pieces, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, byId, byUse, chipped, closedSpaces, cut, DONE, each, fade, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -40,7 +40,7 @@ const KEYS = [
   ["Move between tasks", "↑ ↓  or  j k"], ["Fold, or go to the parent", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
   ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Add a description while you type a title", "⇧↩"],
   ["Next question for you", "n"], ["Next new task", "u"], ["Mark all new tasks as seen", "⇧U"], ["Clear the highlight", "x"], ["Choose or tick an option, send the answer", "1 2 3  ⌘↩"], ["None of them, where you can tick several", "0"],
-  ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"],
+  ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"], ["Labels", "t"],
   ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["Attach a file to its text", "drop it here"], ["See its pictures, movies and pages large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
   ["Outline, or by status", "v"], ["Grouping and sorting", "⇧V"], ["Hide finished tasks", "d"],
   ["Next tab", "."], ["Back and forward", "[  ]"], ["Filter", "/"], ["Back to the terminal", "esc"],
@@ -51,7 +51,7 @@ const PLAN_KEYS = [
   ["Next tab", "."], ["Back and forward", "[  ]"], ["Filter", "/"], ["Back to the terminal", "esc"],
 ];
 // What these do to a task, nothing does to a row of the plan.
-const EDITS = ["shift-enter", "space", "s", "shift-s", "e", "tab", "shift-tab", "alt-up", "alt-down", "a", "p", "backspace", "delete"];
+const EDITS = ["shift-enter", "space", "s", "shift-s", "e", "tab", "shift-tab", "alt-up", "alt-down", "a", "p", "t", "backspace", "delete"];
 
 // "alt-cmd-z" and "cmd-alt-z" are the same key.
 const norm = (chord) => {
@@ -122,6 +122,8 @@ export default class Herdbook extends View {
     this.streak = { n: 0, at: 0 };
     this.made = 0;
     this.edit = this.menu = this.drag = this.note = null;
+    this.tagging = null; // what is ticked in the labels menu, until it closes
+    this.tagScroll = ScrollHandle.new();
     this.finding = false;
     this.coming = null; // the files that are being copied: { id, n, at }
     this.parted = null; // where the cursor was in the text that was saved last
@@ -160,6 +162,11 @@ export default class Herdbook extends View {
     this.query.on("focus", (_e, cx) => this.inField(cx, this.query, true));
     this.query.on("blur", (_e, cx) => this.inField(cx, this.query, false));
     // A note, or an answer in one's own words.
+    this.tags = InputState.new({ placeholder: "Find or make a label" });
+    this.tags.on("change", (_e, cx) => { if (this.menu?.tagging) this.typedLabel(cx, this.tags.value()); });
+    this.tags.on("submit", (_e, cx) => this.enterLabel(cx));
+    this.tags.on("focus", (_e, cx) => this.inField(cx, this.tags, true));
+    this.tags.on("blur", (_e, cx) => { this.inField(cx, this.tags, false); if (this.menu?.by === "labels") { this.menu = null; this.tagged(cx); } });
     this.say = TextareaState.new({ rows: 1, placeholder: "Add a note, or answer in your own words" });
     this.say.set_auto_grow(1, this.most);
     this.say.on("change", (_e, cx) => this.said(cx));
@@ -183,6 +190,7 @@ export default class Herdbook extends View {
     if (what === "focus") this.list.focus();
     else if (what === "hide") this.hide(cx);
     else if (what === "key") { if (!this.menu) this.commands(cx)[id]?.(); else this.handle(id, {}, cx); }
+    else if (what === "only" && id) this.only(cx, id);
     else if (!this.spaces || !id || !this.there(id)) return;
     else if (what === "go") { this.see(cx, id); this.go(cx, { task: id }); this.target = id; }
     else if (what === "project" || what === "space") { this.list.focus(); this.toList(cx, what, id); }
@@ -256,6 +264,7 @@ export default class Herdbook extends View {
     this.pointed(cx);
     this.rest(cx);
     this.checkPlans(cx);
+    this.tagged(cx);
   }
 
   // Shows what an agent points at, see mods/herdbook-focus: it opens one task
@@ -913,6 +922,8 @@ export default class Herdbook extends View {
     this.place.task = this.real(this.place.task);
     if (this.edit?.id && !this.get(this.edit.id)) this.edit = null;
     if (this.drag && !this.get(this.drag.id)) this.drag = null;
+    // Its task is gone, and with it the menu's field.
+    if (this.tagging && !this.get(this.tagging.id)) { this.tagging = null; if (this.menu?.by === "labels") { this.menu = null; this.list.focus(); } }
     if (this.place.open && !this.there(this.place.open)) this.place.open = null;
     // Its button is gone, and the keys would go to a menu that nobody sees.
     if (this.menu?.by === "status" && this.get(this.place.open)?.task.ask !== null) this.menu = null;
@@ -1023,14 +1034,15 @@ export default class Herdbook extends View {
   rows() {
     const { scope, space } = this.place;
     const query = this.finding ? this.query.value() : "";
+    const fromRows = this.fromRows();
     if (scope === "plan") {
       const plan = this.plan();
       return this.keep("plan rows", [plan?.groups, this.folds, this.planDone, query], () => (plan?.groups ? planRows(plan, this.members()[0].id, { folded: this.folded, all: this.planDone, query }) : []));
     }
     const closed = this.closed();
     const { byStatus, sort, lift, hideDone, allDone, folded } = this;
-    return this.keep("rows", [this.spaces, scope, space, this.synced, closed, this.folds, hideDone, query, byStatus, sort, lift, allDone], () => {
-      const how = { heads: scope !== "space", folded, hideDone, query, closed };
+    return this.keep("rows", [this.spaces, scope, space, this.synced, closed, this.folds, hideDone, query, byStatus, sort, lift, allDone, fromRows], () => {
+      const how = { heads: scope !== "space", folded, hideDone, query, closed, labels: (task) => this.labelsOf(task) };
       return byStatus ? statusRows(this.shown(), { ...how, sort, allDone, space: closed.has(space) ? null : space }) : rowsOf(this.shown(), { ...how, lift });
     });
   }
@@ -1580,6 +1592,7 @@ export default class Herdbook extends View {
         { label: "New subtask", key: "⇧↩", run: (cx) => this.draft(cx, { space, parent: id, after: null }) },
         { label: "Assign", key: "a", run: () => this.assign(id) },
         { label: "Importance", key: "p", run: (cx) => this.importance(cx, id) },
+        { label: "Labels", key: "t", run: (cx) => this.tag(cx, id) },
         { label: "Move to another space", key: "m", run: () => this.moveTo(id) },
         ...(isAsked(task) ? [] : [{ label: "Read its text", ...open }]),
         { label: "Delete", key: "⌫", run: (cx) => this.remove(cx, id) },
@@ -1601,9 +1614,156 @@ export default class Herdbook extends View {
   }
 
   pick(cx, item) {
-    this.menu = null;
+    if (!item?.stay) this.menu = null;
     item?.run?.(cx);
     cx.notify();
+  }
+
+  // ---- labels
+
+  // Its own, and for a task made from a row of the plan the row's too.
+  labelsOf(task) {
+    const more = task.plan && this.fromRows().get(task.id);
+    return more ? allLabels(task.labels ?? [], more) : task.labels ?? [];
+  }
+
+  // What those have from their rows, by task. It is the plan's, so it isn't
+  // kept with them. A plan that hasn't been read gives nothing. Worked out once
+  // for a list and its plans, and only the projects that have one are gone
+  // through: every row asks.
+  fromRows() {
+    return this.keep("row labels", [this.spaces, this.plans.size, ...[...this.plans.values()].map((p) => p.groups)], () => {
+      const out = new Map();
+      for (const [top, plan] of this.plans) {
+        if (!plan.index) continue;
+        for (const space of project(this.spaces ?? [], top)) each(space.tasks, (task) => {
+          const labels = task.plan && plan.index.get(task.plan)?.item.labels;
+          if (labels?.length) out.set(task.id, labels);
+        });
+      }
+      return out;
+    });
+  }
+
+  // What there is to pick from: the labels of this task's project, in its list
+  // and in its plan.
+  known(space) {
+    const members = project(this.spaces, space);
+    const lists = [];
+    for (const s of members) each(s.tasks, (task) => lists.push(this.labelsOf(task)));
+    const rows = [...(this.plans.get(members[0].id)?.index?.values() ?? [])].flatMap((at) => at.item.labels ?? []);
+    return byUse(lists, rows);
+  }
+
+  // The menu of `t`, at the row or on the page. What is ticked is saved when it
+  // closes, as one change.
+  tag(cx, id) {
+    this.menu = null;
+    this.tagged(cx); // one that was open
+    const { task, space } = this.get(id);
+    const at = this.place.open ? "page" : "row";
+    const own = task.labels ?? [];
+    const fixed = this.fromRows().get(task.id) ?? [];
+    this.tagging = { id: this.real(id), at, had: own, now: [...own], fixed, known: allLabels(own, fixed, this.known(space)), typed: "" };
+    this.menu = { by: "labels", tagging: this.tagging, at: 0, items: this.labelItems() };
+    if (at === "row") this.target = this.tagging.id;
+    this.tags.set_value("");
+    this.tags.focus();
+  }
+
+  labelItems() {
+    const { known, now, fixed, typed } = this.tagging;
+    const { found, make } = labelChoices(known, typed);
+    return [
+      ...found.map((name) => (hasLabel(fixed, name)
+        ? { name, label: name, on: true, about: "from the plan", stay: true }
+        : { name, label: name, on: hasLabel(now, name), stay: true, run: () => this.toggleLabel(name) })),
+      ...(make ? [{ name: make, label: `New label “${make}”`, gap: found.length > 0, stay: true, run: () => this.newLabel(make) }] : []),
+    ];
+  }
+
+  toggleLabel(name) {
+    const tagging = this.tagging;
+    tagging.now = hasLabel(tagging.now, name) ? tagging.now.filter((x) => !sameLabel(x, name)) : [...tagging.now, name];
+    this.menu.items = this.labelItems();
+  }
+
+  newLabel(name) {
+    this.tagging.known.push(name);
+    this.tagging.now.push(name);
+    this.clearTyped(name);
+  }
+
+  typedLabel(cx, text) {
+    if (text === this.tagging.typed) return; // or what is highlighted would jump back
+    this.tagging.typed = text;
+    this.menu.items = this.labelItems();
+    this.menu.at = 0;
+    cx.notify();
+  }
+
+  // The field is emptied for the next one, and `name` stays highlighted.
+  clearTyped(name) {
+    this.tagging.typed = "";
+    this.tags.set_value("");
+    this.menu.items = this.labelItems();
+    this.menu.at = Math.max(0, this.menu.items.findIndex((item) => sameLabel(item.name, name)));
+  }
+
+  enterLabel(cx) {
+    const item = this.menu?.tagging && this.menu.items[this.menu.at];
+    if (!item?.run) return;
+    item.run(cx);
+    if (this.tagging.typed) this.clearTyped(item.name);
+    this.tagScroll.scroll_to_item(this.menu.at);
+    cx.notify();
+  }
+
+  // The keys of the labels menu. All others are typed into its field, and Enter
+  // is told by the field itself.
+  labelKey(k, cx) {
+    const { items } = this.menu;
+    const move = { down: 1, up: -1 }[k];
+    if (move) {
+      this.menu.at = (this.menu.at + move + items.length) % Math.max(1, items.length);
+      this.tagScroll.scroll_to_item(this.menu.at + items.slice(0, this.menu.at + 1).filter((item) => item.gap).length);
+      return true;
+    }
+    if (k !== "escape") return false;
+    this.closeLabels(cx);
+    return true;
+  }
+
+  closeLabels(cx) {
+    this.menu = null;
+    this.list.focus();
+    this.tagged(cx);
+  }
+
+  // Saves what was ticked in a menu that has closed. All sorts of things close
+  // one, so every draw asks.
+  tagged(cx) {
+    const tagging = this.tagging;
+    if (!tagging || this.menu?.tagging === tagging) return;
+    this.tagging = null;
+    if (this.writing === this.tags) this.list.focus(); // its field is gone with it
+    const off = tagging.had.filter((name) => !hasLabel(tagging.now, name));
+    const on = tagging.now.filter((name) => !hasLabel(tagging.had, name));
+    if (off.length || on.length) this.act(cx, () => ["label", tagging.id, ...off.map((name) => `--remove=${name}`), "--", ...on], { id: tagging.id });
+  }
+
+  // A press on a label shows only what has it. The same again shows all.
+  only(cx, name) {
+    const shown = this.finding && sameLabel(this.query.value().trim(), `#${name}`);
+    this.menu = null;
+    this.commit(cx, false);
+    const before = this.rows();
+    this.place.open = null;
+    this.finding = !shown;
+    this.query.set_value(shown ? "" : `#${name}`);
+    this.keepSelection(before);
+    this.target = this.place.task;
+    this.list.focus();
   }
 
   // ---- the keyboard
@@ -1630,6 +1790,7 @@ export default class Herdbook extends View {
       if (k === "shift-tab") { this.shift(cx, "unnest"); return true; }
       return false;
     }
+    if (this.menu?.by === "labels") return this.labelKey(k, cx);
     if (this.menu) {
       const { items } = this.menu;
       const move = { down: 1, j: 1, up: -1, k: -1 }[k];
@@ -1713,7 +1874,7 @@ export default class Herdbook extends View {
       space: onTask((id) => this.finish(cx, id)), s: onTask((id) => this.startStop(cx, id)), "shift-s": onTask((id) => this.statusMenu(id)), e: onTask((id) => (open ? this.compose(cx, id) : this.rename(cx, id))),
       tab: onTask((id) => this.move(cx, id, "nest")), "shift-tab": onTask((id) => this.move(cx, id, "unnest")),
       "alt-up": onTask((id) => this.move(cx, id, "up")), "alt-down": onTask((id) => this.move(cx, id, "down")),
-      m: onTask((id) => this.moveTo(id)), a: onTask((id) => this.assign(id)), p: onTask((id) => this.importance(cx, id)),
+      m: onTask((id) => this.moveTo(id)), a: onTask((id) => this.assign(id)), p: onTask((id) => this.importance(cx, id)), t: onTask((id) => this.tag(cx, id)),
       o: () => (id ? read() : more ? this.moreDone() : group ? this.fold(group) : row && this.go(cx, { scope: "space", space: row.space })),
       v: () => { if (!open) this.arrange(cx, { byStatus: !this.byStatus }); }, "shift-v": () => { if (!open) this.viewMenu(); },
       c: onTask((id) => this.look(id)), x: () => this.unmark(cx),
@@ -2100,6 +2261,7 @@ export default class Herdbook extends View {
     }
     const hint = (key, label) => h_flex().flex_none().gap(4).child(div().text_color(t.foreground).child(key)).child(label);
     if (this.edit) return strip(hint("↩", this.edit.id ? "save" : "next"), ...(this.flat() ? [] : [hint("⇥", "nest")]), hint("esc", "cancel"));
+    if (this.menu?.by === "labels") return strip(hint("↩", "tick"), hint("↑↓", "move"), hint("esc", "save and close"));
     const marked = this.place.open ? [] : this.marked();
     if (marked.length) return strip(...this.highlighted(marked, t));
     if (this.list.is_focused() && this.place.scope === "plan") return strip(hint("m", "make it a task"), hint("o", "read"), hint("d", this.planDone ? "hide finished" : "finished too"), hint("?", "keys"));
@@ -2192,8 +2354,9 @@ export default class Herdbook extends View {
     const done = isDone(task);
     const busy = this.slow && this.acting.has(id);
     const text = [row.where, gist(task) || this.fromPlan(row)].filter(Boolean).join("  ·  ");
-    const line = !text ? [] : [h_flex().id(`text-${id}`).min_w(0).gap(5).items_center().cursor_pointer().text_size(11.5).line_height("17px").text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
-      .on_click((_e, cx) => { this.list.focus(); this.show(cx, id); }).when(Boolean(task.body), (el) => el.child(icon("text", 11, t.muted))).child(div().flex_1().min_w(0).truncate().child(text))];
+    const labels = this.labelsOf(task);
+    const line = !text && !labels.length ? [] : [h_flex().id(`text-${id}`).min_w(0).gap(5).items_center().overflow_hidden().cursor_pointer().text_size(11.5).line_height("17px").text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
+      .on_click((_e, cx) => { this.list.focus(); this.show(cx, id); }).when(Boolean(task.body), (el) => el.child(icon("text", 11, t.muted))).children(this.rowLabels(row, labels, text ? 50 : 0, t)).child(div().flex_1().min_w(0).truncate().child(text))];
     return h_flex().id(`task-${id}`).relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).on_size_change((size) => this.measured(id, size))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
       .on_mouse_down("left", (e, cx) => { if (!editing) this.press(e, cx, row); })
@@ -2219,6 +2382,7 @@ export default class Herdbook extends View {
             row.gone ? div().size(20).flex_none() : this.tool(`sub-${id}`, "plus", "New subtask", t, (cx) => this.draft(cx, { space: row.space, parent: id, after: null }))))))
       .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
       .children(this.newMark(row, t))
+      .when(this.tagging?.at === "row" && this.menu?.tagging === this.tagging && this.tagging.id === this.real(id), (el) => el.child(this.labelPopup(row, t)))
       .when(to?.mode === "line" && to.after >= 0 && this.drawn[to.after]?.id === id, (el) => el.child(this.mark(to, t)))
       .when(to?.mode === "line" && to.after < 0 && this.drawn[0]?.id === id, (el) => el.child(this.mark(to, t, true)));
   }
@@ -2261,7 +2425,7 @@ export default class Herdbook extends View {
     const { open, finished } = planCount(item.kids);
     const facts = [
       ...(item.id ? [div().flex_none().text_color(item.done ? t.muted : t.foreground).child(item.id)] : []),
-      ...(item.labels.length ? [div().flex_none().max_w(150).truncate().child(item.labels.join(", "))] : []),
+      ...this.rowLabels(row, item.labels, (item.id ? 40 : 0) + (waits.length ? 90 : 0), t),
       ...(waits.length ? [div().flex_none().max_w(170).truncate().text_color(t.working).child(`waits for ${waits.join(", ")}`)] : []),
       ...(item.gist ? [div().flex_1().min_w(0).truncate().child(item.gist)] : []),
     ];
@@ -2733,6 +2897,7 @@ export default class Herdbook extends View {
     const parts = [
       this.small(t, facts.join(" · ")),
       this.small(t, `${ask ? "Asked" : "Added"} ${ago(task.created, now)} by ${local(ask?.by ?? task.created_by, name)}${!ask && task.finished ? ` · ${task.status === "dropped" ? "dropped" : "finished"} ${ago(task.finished, now)}` : task.changed > task.created ? ` · changed ${ago(task.changed, now)}` : ""}`),
+      this.labelLine(task, t),
       writing ? field : task.body ? v_flex().pt(8).gap(6).children(this.text(task, t)) : task.plan || ask ? null : v_flex().pt(8).child(this.link("add-text", "Add a description", t, (cx) => this.compose(cx, task.id))),
       !field && this.coming?.slow && this.coming.id === task.id && h_flex().gap(8).items_center().child(icon("spinner", 12, t.muted).spin(900)).child(this.small(t, attaching(this.coming))),
       task.plan && this.planBox(task, t),
@@ -2792,8 +2957,7 @@ export default class Herdbook extends View {
   // of a page. A press outside the menu closes it, and the button is outside
   // too: then the same press, which is at the same place, must not open it
   // again. The keyboard stays with the list.
-  popover(by, button, t, make) {
-    const up = by === "status";
+  popover(by, button, t, make, anchor = by === "status" ? "bottom_left" : "top_right", inside = () => this.items(t)) {
     button.on_mouse_down("left", ({ position: p }) => { this.closing = this.menu?.by === by || (this.pressed?.x === p.x && this.pressed?.y === p.y); this.pressed = null; })
       .on_click((_e, cx) => {
         const shut = this.closing || this.menu?.by === by;
@@ -2801,13 +2965,67 @@ export default class Herdbook extends View {
         this.pressed = null; // the next press can be at the same place
         this.menu = null;
         this.list.focus();
-        if (!shut) make();
+        if (!shut) make(cx);
         cx.notify();
       });
-    return Popup.new(`${by}-menu`, button).min_w(0).anchor(up ? "bottom_left" : "top_right").when(this.menu?.by === by, (el) => el.content(
-      v_flex().id("menu").w(268).when(up, (el) => el.mb(4)).when(!up, (el) => el.mt(4)).p(4).rounded(9).border_1().border_color(t.input).bg(t.popover).shadow_md().text_color(t.foreground).on_mouse_down("left", stop)
-        .on_mouse_down_out((e, cx) => { if (this.menu?.by !== by) return; this.pressed = e.position; this.menu = null; cx.notify(); })
-        .children(this.items(t))));
+    return Popup.new(`${by}-menu`, button).min_w(0).anchor(anchor).when(this.menu?.by === by, (el) => el.content(this.menuBox(by, anchor.startsWith("bottom"), t, inside())));
+  }
+
+  menuBox(by, up, t, children) {
+    return v_flex().id("menu").w(by === "labels" ? 236 : 268).when(up, (el) => el.mb(4)).when(!up, (el) => el.mt(4)).p(4).rounded(9).border_1().border_color(t.input).bg(t.popover).shadow_md().text_color(t.foreground).on_mouse_down("left", stop)
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation()) // or the list behind it moves
+      .on_mouse_down_out((e, cx) => { if (this.menu?.by !== by) return; this.pressed = e.position; this.menu = null; cx.notify(); })
+      .children(children);
+  }
+
+  // The menu of `t`: a field to find or make a label, and what there is.
+  labelBox(t) {
+    const none = div().px(9).py(5).text_size(11.5).text_color(t.muted).child("Type a name to make a label");
+    return [
+      h_flex().flex_none().px(9).pb(4).items_center().border_b(1).border_color(t.border).child(Input.new(this.tags).flex_1().text_size(12.5)),
+      v_flex().id("items").max_h(Math.min(240, Math.max(96, (this.height || 600) * 0.4))).min_h(0).overflow_y_scrollbar().track_scroll(this.tagScroll).pt(2).children(this.menu.items.length ? this.items(t) : [none]),
+    ];
+  }
+
+  // At its row: below it, or above it near the bottom.
+  labelPopup(row, t) {
+    let before = this.range.above; // it is in view, so only those in view are added up
+    for (let i = this.range.from; i < this.range.to && this.drawn[i] !== row; i++) before += this.range.heights[i];
+    const up = before - this.scroll.offset().y > (this.height || 600) / 2;
+    return Popup.new("labels-menu", div().w(1).h(0)).absolute().left(gutter(row.depth) + 16).when(up, (el) => el.top(2)).when(!up, (el) => el.bottom(2)).anchor(up ? "bottom_left" : "top_left")
+      .content(this.menuBox("labels", up, t, this.labelBox(t)));
+  }
+
+  // A label. A press shows only what has it.
+  labelPill(id, name, t) {
+    const on = this.finding && sameLabel(this.query.value().trim(), `#${name}`);
+    return div().id(id).max_w(PILL).min_w(0).px(6).rounded(8).border_1().border_color(on ? t.accent : t.border).text_size(11).line_height("14px").text_color(on ? t.foreground : t.muted).cursor_pointer()
+      .tooltip(on ? "Show all again" : `Show only ${name}`).hover((s) => s.text_color(t.foreground).bg(t.hover))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.only(cx, name); cx.notify(); })
+      .child(div().truncate().child(name));
+  }
+
+  // As many of a row's labels as its second line has room for, and a count.
+  // `used`: what else is on it.
+  rowLabels(row, labels, used, t) {
+    if (!labels.length) return [];
+    const { shown, rest } = fitLabels(labels, this.width / this.zoom() - gutter(row.depth) - 150 - used);
+    return [
+      ...shown.map((name, i) => this.labelPill(`label-${row.id}-${i}`, name, t)),
+      ...(rest.length ? [div().id(`labels-${row.id}`).flex_none().text_color(t.muted).tooltip(rest.join(", ")).child(`+${rest.length}`)] : []),
+    ];
+  }
+
+  // All of a task's labels, on its page, and the button that changes them.
+  labelLine(task, t) {
+    const open = this.menu?.by === "labels" && this.tagging?.at === "page";
+    const labels = this.labelsOf(task);
+    const button = h_flex().id("labels").h(18).flex_none().px(6).items_center().rounded(8).cursor_pointer().text_size(11.5).text_color(t.muted)
+      .when(!open, (el) => el.tooltip("Labels  t")).when(open, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .child(labels.length ? "Change labels" : "Add labels");
+    return h_flex().flex_wrap().gap(5).items_center().pt(3)
+      .children(labels.map((name, i) => this.labelPill(`label-${i}`, name, t)))
+      .child(this.popover("labels", button, t, (cx) => this.tag(cx, task.id), "top_left", () => this.labelBox(t)).flex_none());
   }
 
   ghost(t) {
@@ -2845,7 +3063,7 @@ export default class Herdbook extends View {
     }
     this.range = range;
     return v_flex().id("rows").flex_1().min_h(0).on_drop((e, cx) => this.dropped(e, cx)).pt(4).overflow_y_scrollbar().track_scroll(this.scroll)
-      .on_scroll_wheel((e, cx) => this.scrolled(cx, e.delta.y))
+      .on_scroll_wheel((e, cx) => { if (this.menu?.by === "labels") this.closeLabels(cx); this.scrolled(cx, e.delta.y); })
       .child(div().h(range.above).flex_none()).children(rows.slice(range.from, range.to).map(draw)).child(div().h(range.below).flex_none())
       .child(v_flex().id("rest").flex_1().min_h(70).when(Boolean(this.drag?.on), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, null)))
         .on_mouse_down("left", (e, cx) => {
@@ -2896,7 +3114,7 @@ export default class Herdbook extends View {
       .on_mouse_down("back", (_e, cx) => this.travel(cx, "back")).on_mouse_down("forward", (_e, cx) => this.travel(cx, "forward"))
       .child(this.header(t))
       .when(!this.place.open, (el) => el.child(this.tabs(t))) // they are the list's
-      .when(this.finding, (el) => el.child(h_flex().h(34).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).child(icon("search", 13, t.muted)).child(Input.new(this.query).flex_1().text_size(13))))
+      .when(this.finding, (el) => el.child(h_flex().h(34).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).child(icon("search", 13, t.muted)).child(Input.new(this.query).flex_1().text_size(13)).child(this.iconButton("unfilter", "close", "Show all  esc", t, () => this.unfilter()))))
       .when(Boolean(this.place.scope === "plan" && !this.place.open && this.spaces && this.plan()?.groups), (el) => el.child(this.file(t)))
       .child(div().id("body").relative().flex().flex_col().flex_1().min_h(0)
         // Dragging the scrollbar sends no event of its own.

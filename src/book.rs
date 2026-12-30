@@ -145,6 +145,9 @@ pub struct Task {
     pub status: Status,
     pub assignee: Option<String>,
     pub importance: Importance,
+    /// Its topics, in any words.
+    #[serde(default)]
+    pub labels: Vec<String>,
     pub created: i64,
     pub created_by: String,
     pub changed: i64,

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, chipped, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, chipped, closedSpaces, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -203,6 +203,9 @@ test("words", () => {
   assert.equal(firstLine("\n## **Why** it fails\n\nmore"), "Why it fails");
   assert.equal(firstLine(null), "");
   assert.equal(past("Finish “Make it”"), "Finished “Make it”");
+  assert.equal(past("Label “Make it” with docs"), "Labeled “Make it” with docs");
+  assert.equal(past("Take docs off “Make it”"), "Took docs off “Make it”");
+  assert.equal(past("Change the labels of “Make it”"), "Changed the labels of “Make it”");
 });
 
 test("a text loads no images", () => {
@@ -668,4 +671,47 @@ test("the index says of each task what looking for it says", () => {
   assert.equal(all.size, 7);
   for (const id of ["1", "2", "3", "4", "5", "6", "7"]) assert.deepEqual(all.get(id), find(spaces, id));
   assert.equal(all.get("8"), undefined);
+});
+
+test("labels are one whatever their case, the most used first", () => {
+  assert.ok(hasLabel(["Docs"], "docs") && !hasLabel(["docs"], "doc"));
+  assert.deepEqual(allLabels(["docs", "CI"], ["ci", "api"]), ["docs", "CI", "api"]);
+  assert.deepEqual(byUse([["docs", "ci"], ["Docs"], ["ci"], ["docs"]], ["rows only", "CI"]), ["docs", "ci", "rows only"]);
+});
+
+test("the labels menu finds, and offers to make only what isn't there", () => {
+  const known = ["Docs", "needs review"];
+  assert.deepEqual(labelChoices(known, ""), { found: known, make: null });
+  assert.deepEqual(labelChoices(known, " DOCS "), { found: ["Docs"], make: null });
+  assert.deepEqual(labelChoices(known, "doc"), { found: ["Docs"], make: "doc" });
+  assert.deepEqual(labelChoices(known, " needs   review\n"), { found: ["needs review"], make: null });
+  assert.deepEqual(labelChoices(known, "ui"), { found: [], make: "ui" });
+});
+
+test("as many labels as there is room for, and a count", () => {
+  const shown = (room) => fitLabels(["docs", "server", "ui"], room).shown.join(" ");
+  assert.equal(shown(500), "docs server ui");
+  assert.equal(shown(120), "docs server");
+  assert.equal(shown(90), "docs");
+  assert.equal(shown(0), "docs", "one is always there");
+  assert.deepEqual(fitLabels(["a long label that is cut at its end"], 100).rest, []);
+  assert.deepEqual(fitLabels(["docs", "server", "ui"], 90).rest, ["server", "ui"]);
+});
+
+test("the filter finds labels, and # is a label by its whole name", () => {
+  const spaces = [{ id: "auth", name: "auth", parent: null, tasks: [
+    task("a", [], { labels: ["docs", "needs review"] }),
+    task("b", [], { labels: ["api docs"] }),
+    task("c"),
+    task("d", [], { plan: "S1.2" }),
+  ] }];
+  const found = (query, how = {}) => ids(rowsOf(spaces, { query, lift: false, ...how }));
+  assert.equal(found("docs"), "a b", "any part of one");
+  assert.equal(found("#docs"), "a", "the one of that name");
+  assert.equal(found("#Needs   Review"), "a");
+  assert.equal(found("#needs"), "", "not a part of one");
+  assert.equal(found("task review"), "a", "with words of the title");
+  const labels = (t) => (t.id === "d" ? ["docs"] : t.labels ?? []);
+  assert.equal(found("#docs", { labels }), "a d", "what its plan row has");
+  assert.equal(ids(statusRows(spaces, { query: "#docs", labels })), "by:todo a d");
 });

@@ -255,12 +255,12 @@ const WAITING = "Waiting on you";
 // What waits on you is in a group of its own at the top, with what is under it,
 // and not where it is kept. Its rows say so: `asks`. Without `lift` there is no
 // such group.
-export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = false, query = "", closed = new Set(), lift = true } = {}) {
+export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = false, query = "", closed = new Set(), lift = true, labels = ownLabels } = {}) {
   const rows = [];
   const words = wordsOf(query);
   const asks = lift ? asksIn(shown.filter((s) => !closed.has(s.id))) : [];
   const up = new Set(asks.map((a) => a.task));
-  const hit = (t) => matches(t, words);
+  const hit = (t) => matches(t, words, labels(t));
   // While filtering, a task stays if it matches or leads to one that does.
   const keep = (t) => (words.length ? hit(t) || inside(t.kids).length > 0 : !(hideDone && isDone(t)));
   const inside = (tasks) => tasks.filter((t) => !up.has(t) && keep(t));
@@ -295,7 +295,11 @@ export function rowsOf(shown, { heads = false, folded = new Set(), hideDone = fa
 
 const wordsOf = (query) => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 // An agent speaks of "#17" or "k3f", so those lead to it too.
-const matches = (t, words) => words.every((w) => t.title.toLowerCase().includes(w) || (t.assignee ?? "").toLowerCase().includes(w) || [t.id, t.ask && String(t.ask.num)].includes(w.replace(/^[#^]/, "")));
+const matches = (t, words, labels) => byLabel(words, labels) || words.every((w) => t.title.toLowerCase().includes(w) || (t.assignee ?? "").toLowerCase().includes(w) || labels.some((l) => l.toLowerCase().includes(w)) || [t.id, t.ask && String(t.ask.num)].includes(w.replace(/^[#^]/, "")));
+// "#docs" is the label of that name, which may be several words. A press on a
+// label types it.
+const byLabel = (words, labels) => Boolean(words[0]?.startsWith("#")) && labels.some((l) => l.toLowerCase() === words.join(" ").slice(1));
+const ownLabels = (task) => task.labels ?? [];
 const placeOf = (space, parent) => [space && space.name, parent?.title].filter(Boolean).join(" / ");
 
 // A heading: of a space, of what waits on you or has some other status, or of a
@@ -350,7 +354,7 @@ const FEW = 5; // finished ones, until all are asked for
 // under something parked. A filter looks at all.
 // Importance carries down, a little weaker: `got` is what a task has from above.
 // `space`: where new ones go, if they can.
-export function statusRows(shown, { sort = "importance", heads = false, folded = new Set(), hideDone = false, allDone = false, query = "", closed = new Set(), space = null } = {}) {
+export function statusRows(shown, { sort = "importance", heads = false, folded = new Set(), hideDone = false, allDone = false, query = "", closed = new Set(), space = null, labels = ownLabels } = {}) {
   const words = wordsOf(query);
   const finding = words.length > 0;
   const pools = new Map(GROUPS.map(([id]) => [id, []]));
@@ -363,7 +367,7 @@ export function statusRows(shown, { sort = "importance", heads = false, folded =
       const asks = group === ASKS || group === WENT;
       const own = task.importance;
       const has = own === "normal" ? above : own;
-      if (finding ? matches(task, words) : !(later && group === TODO) && (listed[group]?.(task, parent) ?? true)) {
+      if (finding ? matches(task, words, labels(task)) : !(later && group === TODO) && (listed[group]?.(task, parent) ?? true)) {
         const when = group === DONE ? task.finished ?? task.changed : sort === "created" || (asks && sort === "importance") ? task.created : task.changed;
         pools.get(group).push({
           kind: "task", id: task.id, task, space: s.id, gone, group, depth: 0, kids: 0, open: false, hit: finding, when, where: placeOf(heads && s, parent),
@@ -483,7 +487,7 @@ export function planCount(rows) {
 // filter looks through all of them.
 export function planRows({ groups }, top, { folded = new Set(), all = false, query = "" } = {}) {
   const words = wordsOf(query);
-  const hit = (r) => words.every((w) => [r.title, r.id ?? "", ...r.labels].some((x) => x.toLowerCase().includes(w)));
+  const hit = (r) => byLabel(words, r.labels) || words.every((w) => [r.title, r.id ?? "", ...r.labels].some((x) => x.toLowerCase().includes(w)));
   const keep = (r) => (words.length ? hit(r) || r.kids.some(keep) : all || !over(r));
   const rows = [];
   for (const group of groups) {
@@ -704,9 +708,54 @@ export const guess = (row, room) => {
   const it = row.task ?? row.item;
   if (!it || isHead(row)) return 38;
   const lines = Math.max(1, Math.ceil((it.title.length * 6.7) / Math.max(60, room - (row.task?.ask ? 30 : 0))));
-  const second = row.task ? row.where || it.body || it.plan || it.ask : it.id || it.gist || it.labels.length || it.needs.length;
+  const second = row.task ? row.where || it.body || it.plan || it.ask || it.labels?.length : it.id || it.gist || it.labels.length || it.needs.length;
   return 14 + lines * 18 + (second ? 17 : 0);
 };
+
+// ---- labels
+
+export const sameLabel = (a, b) => a.toLowerCase() === b.toLowerCase();
+export const hasLabel = (labels, name) => labels.some((l) => sameLabel(l, name));
+
+// One of each, as it is written the first time: a task has its own, and one
+// made from a row of the plan has the row's too.
+export const allLabels = (...lists) => lists.flat().reduce((out, name) => (hasLabel(out, name) ? out : [...out, name]), []);
+
+// What a project's labels are, the most used first. `more` are used by nothing
+// in the list, such as those of the plan's rows.
+export function byUse(lists, more = []) {
+  const all = new Map(); // by the name without its case: [the name, how often]
+  const put = (name, n) => {
+    const at = all.get(name.toLowerCase());
+    if (at) at[1] += n;
+    else all.set(name.toLowerCase(), [name, n]);
+  };
+  for (const list of lists) for (const name of list) put(name, 1);
+  for (const name of more) put(name, 0);
+  return [...all.values()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
+}
+
+// What the menu shows for what is typed: the labels that hold it, and the typed
+// one as a new label if none has that name.
+export function labelChoices(known, typed) {
+  const text = typed.replace(/\s+/g, " ").trim();
+  return { found: known.filter((l) => l.toLowerCase().includes(text.toLowerCase())), make: text && !hasLabel(known, text) ? text : null };
+}
+
+// As many labels as fit into `room` px, and how many don't. A letter is about
+// 6 px wide at this size. One is always there, however narrow it gets.
+export const PILL = 90; // none is wider: a long one is cut
+export function fitLabels(labels, room) {
+  const wide = (name) => Math.min(PILL, [...name].length * 6 + 14);
+  let used = 0;
+  let n = 0;
+  for (; n < labels.length; n++) {
+    const count = n + 1 < labels.length ? 26 : 0; // it needs room too
+    if (n && used + wide(labels[n]) + count > room) break;
+    used += wide(labels[n]) + 4;
+  }
+  return { shown: labels.slice(0, n), rest: labels.slice(n) };
+}
 
 // ---- back and forward
 
@@ -759,7 +808,7 @@ export function age(at, now) {
 }
 
 // "Finish “X”" happened: "Finished “X”".
-const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Park: "Parked", Drop: "Dropped", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept" };
+const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Park: "Parked", Drop: "Dropped", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept", Label: "Labeled", Take: "Took" };
 export const past = (label) => label.replace(/^Change the/, "Changed the").replace(/^\w+/, (w) => PAST[w] ?? w);
 
 // "auth/builder" is the builder in the space auth.
