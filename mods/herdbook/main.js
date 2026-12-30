@@ -2277,9 +2277,9 @@ export default class Herdbook extends View {
 
   // Above options that you can tick as you like.
   tickRow({ id, ask }, t) {
-    const all = [["All", () => true], ...(ask.many.length ? [["Recommended", (i) => ask.many.includes(i)]] : []), ["None", () => false]];
+    const all = { All: () => true, ...(ask.many.length ? { Recommended: (i) => ask.many.includes(i) } : {}), None: () => false };
     return h_flex().w_full().gap(12).items_center().text_size(12).child(div().flex_1().min_w(0).text_color(t.muted).child("Pick any number"))
-      .children(all.map(([label, which]) => this.link(`tick-${label.toLowerCase()}`, label, t, (cx) => this.tickOnly(cx, id, which))));
+      .children(Object.entries(all).map(([label, which]) => this.link(`tick-${label.toLowerCase()}`, label, t, (cx) => this.tickOnly(cx, id, which))));
   }
 
   // For a note, or for an answer that isn't among the options.
