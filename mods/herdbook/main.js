@@ -392,8 +392,10 @@ export default class Herdbook extends View {
     this.queue(cx, async (cx) => {
       try {
         if (sync) await this.call(cx, ["spaces", "--sync", sync]);
-        this.take((await this.call(cx, ["list", "--all"])).spaces);
+        const list = await this.call(cx, ["list", "--all"]);
+        this.take(list.spaces);
         this.error = null;
+        this.warn(cx, list.warning);
         this.watch(cx);
       } catch (e) {
         this.error = e;
@@ -823,6 +825,7 @@ export default class Herdbook extends View {
           if (!quiet) this.tell(cx, past(r.label), { undo: true });
         }
         done?.(r, cx);
+        this.warn(cx, r.warning);
       } catch (e) {
         fail?.();
         if (e.lost) this.stale = true; // it may have been done
@@ -841,6 +844,12 @@ export default class Herdbook extends View {
       this.note = null;
       cx.notify();
     });
+  }
+
+  // Says why the day has no backup: once, and again if it is another reason.
+  warn(cx, why) {
+    if (why && why !== this.warned) this.tell(cx, why[0].toUpperCase() + why.slice(1), { bad: true });
+    this.warned = why;
   }
 
   step(cx, how, run = false) {

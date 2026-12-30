@@ -1,3 +1,4 @@
+mod backup;
 mod book;
 mod diff;
 mod files;
@@ -277,6 +278,22 @@ enum Cmd {
     History {
         #[arg(long, short = 'n', default_value_t = 20)]
         limit: usize,
+    },
+    /// Show the daily backups of the list
+    ///
+    /// The first change of a day keeps a copy of the whole list as it was before
+    /// it. The last 14 are kept.
+    Backups,
+    /// Go back to the list as it was in a backup
+    ///
+    /// Says what that would change, and with --yes does it, as one change that
+    /// `herdbook undo` takes back. What agents were told stays as it is.
+    Restore {
+        /// The day of the backup, as `herdbook backups` names it
+        day: String,
+        /// Do it
+        #[arg(long)]
+        yes: bool,
     },
     /// Show the project's plan: the checklist in docs/plan.md, as it is on the main branch
     Plan {
@@ -585,6 +602,7 @@ fn run(cli: Cli) -> Result<String> {
             files::reveal(&shelf.folder().join(&file))?;
             return Ok(format!("{}\n", json!({ "file": file })));
         }
+        Cmd::Backups => return backup::shown(&backup::all(&dir), cli.json),
         _ => {}
     }
     if let Cmd::Attach { files, pasted } = &cli.command {
@@ -603,7 +621,12 @@ fn run(cli: Cli) -> Result<String> {
         return Ok(String::new());
     }
     let now = tell::now()?;
+    let json = cli.json;
     let done = act(cli, &mut store, &shelf, now);
+    // With --json it is part of what is printed.
+    if let Some(why) = store.warning.as_ref().filter(|_| !json) {
+        eprintln!("herdbook: {}", safe(why, false));
+    }
     // Long due: whoever was to send it didn't get to it.
     let late = |store: &Store| {
         Ok::<_, Box<dyn std::error::Error>>(store.due()?.is_some_and(|due| due < now - 10_000))
@@ -634,8 +657,12 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         Cmd::List { all } => {
             let only = if all { None } else { Some(at.space(store)?) };
             if cli.json {
-                let lists = lists(store, only.as_ref())?;
-                writeln!(out, "{}", json!({ "spaces": lists }))?;
+                let mut read = json!({ "spaces": lists(store, only.as_ref())? });
+                // Also of one that an agent's change brought about.
+                if let Some(why) = store.trouble() {
+                    read["warning"] = why.into();
+                }
+                writeln!(out, "{read}")?;
             } else {
                 let (book, spaces) = (store.book()?, store.spaces()?);
                 let mut gap = "";
@@ -821,6 +848,18 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             }
             return Ok(out);
         }
+        Cmd::Restore { day, yes } => {
+            let then = store.backup(&day)?;
+            if !yes {
+                let is = store.book()?;
+                let preview = backup::preview(&is, &backup::back(&is, &then));
+                return preview.shown(&day, cli.json);
+            }
+            store.change(&at.by(), now, |book, _| {
+                *book = backup::back(book, &then);
+                Ok(format!("Go back to the backup of {day}"))
+            })?
+        }
         Cmd::Spaces { add, under, sync } => {
             if let Some(name) = add {
                 let spaces = store.spaces()?;
@@ -884,7 +923,8 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         | Cmd::Reveal { .. }
         | Cmd::Links { .. }
         | Cmd::Fetch { .. }
-        | Cmd::Deliver => unreachable!("handled above"),
+        | Cmd::Deliver
+        | Cmd::Backups => unreachable!("handled above"),
         Cmd::Ask {
             title,
             options,
@@ -1101,6 +1141,9 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         let mut done = json!({ "change": change, "label": label, "id": new });
         if cli.with_list {
             done["spaces"] = lists(store, None)?.into();
+        }
+        if let Some(why) = &store.warning {
+            done["warning"] = why.clone().into();
         }
         writeln!(out, "{done}")?;
     } else if let Some(id) = new {
@@ -1457,6 +1500,9 @@ fn stepped(
         let mut done = serde_json::to_value(done)?;
         if with_list {
             done["spaces"] = lists(store, None)?.into();
+        }
+        if let Some(why) = &store.warning {
+            done["warning"] = why.clone().into();
         }
         return Ok(format!("{done}\n"));
     }

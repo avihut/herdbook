@@ -767,6 +767,7 @@ fn an_agent_can_wait_for_the_answer() {
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert_eq!(herdr.sent(), "", "it has it already");
     let left = std::fs::read_dir(&ear).unwrap().flatten();
+    let left = left.filter(|f| f.file_name() != "backups");
     assert_eq!(left.count(), 0, "nothing stays behind");
 }
 
@@ -2147,4 +2148,272 @@ fn other_pictures_are_converted() {
     let mark = b"\x01\x12\0\x03\0\0\0\x01\0";
     let found = copy.windows(mark.len()).position(|w| w == mark).unwrap();
     assert_eq!(copy[found + mark.len()], 1, "nobody turns it once more");
+}
+
+// ---- daily backups
+
+fn backups(dir: &TempDir) -> std::path::PathBuf {
+    dir.path().join("herdbook/backups")
+}
+
+/// The days there is a copy of, newest first, with how many tasks each has.
+fn copies(dir: &TempDir) -> Vec<(String, u64)> {
+    let all: Value = serde_json::from_str(&ok(dir, &["--json", "backups"])).unwrap();
+    (all["backups"].as_array().unwrap().iter())
+        .map(|b| {
+            let day = b["day"].as_str().unwrap().to_string();
+            (day, b["tasks"].as_u64().unwrap())
+        })
+        .collect()
+}
+
+/// As if none had been made yet.
+fn forget(dir: &TempDir) {
+    std::fs::remove_dir_all(backups(dir)).unwrap();
+}
+
+fn files(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<_> = (std::fs::read_dir(folder).unwrap())
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != ".lock")
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn the_first_change_of_a_day_keeps_the_list_as_it_was_before() {
+    let dir = desk();
+    assert_eq!(
+        ok(&dir, &["backups"]),
+        "No backups yet. The first change of a day makes one.\n"
+    );
+    let a = add(&dir, "Rotate tokens", &[]);
+    let made = copies(&dir);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].1, 0, "from before the change");
+    add(&dir, "Write it down", &[]);
+    assert_eq!(copies(&dir), made, "one a day");
+
+    // Whatever changes the list first: undoing does too, one change or many.
+    for args in [&["undo"][..], &["redo"], &["rm", &a]] {
+        let before = list(&dir).matches("- [").count() as u64;
+        forget(&dir);
+        ok(&dir, args);
+        assert_eq!(copies(&dir)[0].1, before, "{args:?}");
+    }
+    forget(&dir);
+    let last: Value = serde_json::from_str(&ok(&dir, &["--json", "history"])).unwrap();
+    ok(&dir, &["undo", "--only", &last[0]["n"].to_string()]);
+    assert_eq!(copies(&dir).len(), 1);
+
+    // Looking at the list changes nothing.
+    forget(&dir);
+    list(&dir);
+    ok(&dir, &["history"]);
+    assert!(!backups(&dir).exists());
+}
+
+#[test]
+fn two_weeks_of_copies_are_kept() {
+    let dir = desk();
+    std::fs::create_dir_all(backups(&dir)).unwrap();
+    for day in 1..=20 {
+        std::fs::write(backups(&dir).join(format!("2020-01-{day:02}.db")), "").unwrap();
+    }
+    // What somebody else put there stays.
+    std::fs::write(backups(&dir).join("mine.db"), "").unwrap();
+    add(&dir, "Rotate tokens", &[]);
+    let names = files(&backups(&dir));
+    assert_eq!(names.len(), 14 + 1, "{names:?}");
+    assert_eq!(names[0], "2020-01-08.db", "the oldest ones went");
+    assert!(names.contains(&"mine.db".to_string()));
+}
+
+#[cfg(unix)]
+#[test]
+fn copies_are_for_the_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = desk();
+    add(&dir, "Rotate tokens", &[]);
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&backups(&dir)), 0o700);
+    let names = files(&backups(&dir));
+    assert_eq!(names.len(), 1);
+    assert_eq!(mode(&backups(&dir).join(&names[0])), 0o600);
+}
+
+#[test]
+fn without_a_copy_the_change_still_goes_through() {
+    let dir = desk();
+    std::fs::create_dir_all(dir.path().join("herdbook")).unwrap();
+    std::fs::write(backups(&dir), "in the way").unwrap();
+    let out = raw(&dir, &["--space", "auth", "add", "Rotate tokens"]);
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("no backup of the list"), "{said}");
+    assert!(list(&dir).contains("Rotate tokens"));
+
+    // The panel hears it with the list, whoever made the change.
+    let read = |dir: &TempDir| -> Value {
+        serde_json::from_str(&ok(dir, &["--json", "list", "--all"])).unwrap()
+    };
+    let warns = |of: &Value| {
+        of["warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("no backup"))
+    };
+    assert!(warns(&read(&dir)));
+    let made = ok(&dir, &["--json", "--space", "auth", "add", "Another"]);
+    assert!(warns(&serde_json::from_str(&made).unwrap()), "{made}");
+    let undone = ok(&dir, &["--json", "undo"]);
+    assert!(warns(&serde_json::from_str(&undone).unwrap()), "{undone}");
+
+    // It is tried again, and once there is one nothing is said any more.
+    std::fs::remove_file(backups(&dir)).unwrap();
+    add(&dir, "Third", &[]);
+    assert_eq!(read(&dir)["warning"], Value::Null);
+    assert_eq!(copies(&dir).len(), 1);
+}
+
+#[test]
+fn of_several_changes_at_once_one_makes_the_copy() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]);
+    // Big enough that copying takes a while.
+    let mut child = (command(&dir, &["body", &a]).stdin(Stdio::piped()))
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let text = "All there is to know about tokens.\n".repeat(150_000);
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    forget(&dir);
+
+    let all: Vec<_> = (0..8)
+        .map(|i| {
+            let title = format!("Task {i}");
+            (command(&dir, &["--space", "auth", "add", &title]))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in all {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "",
+            "nothing to warn of"
+        );
+    }
+    assert_eq!(files(&backups(&dir)).len(), 1, "no half made one left");
+    assert_eq!(copies(&dir)[0].1, 1, "from before any of them");
+}
+
+#[test]
+fn going_back_says_what_it_would_change_and_is_a_change_like_any_other() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]);
+    let b = add(&dir, "Write it down", &["--under", &a]);
+    forget(&dir);
+    ok(&dir, &["start", &a]); // the copy has both, and A still to do
+    ok(&dir, &["rm", &b]);
+    ok(&dir, &["edit", &a, "Rotate all tokens"]);
+    let c = add(&dir, "New idea", &[]);
+    let now = list(&dir);
+    let then = format!("# auth\n- [ ] Rotate tokens  ^{a}\n  - [ ] Write it down  ^{b}\n");
+    let day = copies(&dir)[0].0.clone();
+
+    let said = ok(&dir, &["restore", &day]);
+    for line in [
+        "1 brought back, 1 removed, 1 changed",
+        "brought back  “Write it down”",
+        "removed       “New idea”",
+        "changed       “Rotate all tokens”: called “Rotate tokens”, to do",
+        "Nothing is changed yet",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+    assert_eq!(list(&dir), now);
+    let would: Value = serde_json::from_str(&ok(&dir, &["--json", "restore", &day])).unwrap();
+    assert_eq!(would["changes"].as_array().unwrap().len(), 3);
+    assert_eq!(list(&dir), now);
+
+    assert_eq!(
+        ok(&dir, &["restore", &day, "--yes"]),
+        format!("Go back to the backup of {day}\n")
+    );
+    assert_eq!(list(&dir), then);
+    assert!(ok(&dir, &["history"]).contains("Go back to the backup of"));
+    assert_eq!(
+        ok(&dir, &["restore", &day]),
+        "The list reads as it did then: nothing to change\n"
+    );
+    // Ids aren't given out again, also not after going back.
+    let d = add(&dir, "Another idea", &[]);
+    assert_ne!(c, d);
+    ok(&dir, &["undo"]);
+    ok(&dir, &["undo"]);
+    assert_eq!(list(&dir), now);
+
+    for day in ["2001-01-01", "../../herdbook", "yesterday"] {
+        let no = fails(&dir, &["restore", day]);
+        assert!(no.contains("no backup of"), "{no}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn going_back_leaves_what_agents_were_told() {
+    let herdr = Herdr::new();
+    herdr.run(Some("t2"), &ASK);
+    herdr.you(&["answer", "1", "-o", "1"]);
+    herdr.until("the answer is typed", |h| h.told() == "told");
+    let sent = herdr.sent();
+    forget(&herdr.dir);
+    herdr.you(&["add", "Something else"]); // the copy has the answered question
+    let day = copies(&herdr.dir)[0].0.clone();
+    // As if the copy had been made just before the agent heard of it.
+    let copy = backups(&herdr.dir).join(format!("{day}.db"));
+    let copy = rusqlite::Connection::open(copy).unwrap();
+    let changed = copy
+        .execute(
+            r#"update told set fate = '{"state":"waiting"}', due = 0"#,
+            [],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    drop(copy);
+
+    herdr.you(&["restore", &day, "--yes"]);
+    assert!(!herdr.you(&["list"]).contains("Something else"));
+    herdr.run(None, &["deliver"]);
+    assert_eq!(herdr.sent(), sent, "nothing is said again");
+
+    // What going back takes away, its asker does hear of.
+    forget(&herdr.dir);
+    herdr.you(&["add", "A new day"]);
+    let db = backups(&herdr.dir).join(format!("{day}.db"));
+    let db = rusqlite::Connection::open(db).unwrap();
+    db.execute(
+        "update task set answer = null, status = 'todo', finished = null, finished_by = null",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let said = herdr.you(&["restore", &day]);
+    assert!(said.contains("the answer of #1"), "{said}");
+    herdr.you(&["restore", &day, "--yes"]);
+    herdr.until("its asker hears that", |h| {
+        h.sent().lines().count() > sent.lines().count()
+    });
 }

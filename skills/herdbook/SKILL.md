@@ -86,7 +86,7 @@ herdbook answer k3f -o 2 "But show it in the settings"   # with --many: -o 1,3 o
 - A title says what will be true, in a few words: "Keep the old token valid for 30 seconds". No status, date, name or number in it. The list has those.
 - Don't reword, move, tick off or delete what the person or another agent added, unless they ask. Don't add your private to-dos.
 - `waiting` is for what holds somebody up right now. If it can wait, only assign it: a group at the top that is full of those hides the ones that count. You don't hear when the person has done it. If you have to, ask a question instead. Then set it to `doing` or `done`.
-- `herdbook undo` takes back your own latest change, and never somebody else's.
+- `herdbook undo` takes back your own latest change, and never somebody else's. `herdbook restore` takes the whole list back to an earlier day, with what everybody did since: only if the person asks for it.
 - If the project has a plan in git, `herdbook plan` shows it, and `herdbook add --plan S1.2` makes a task of a row.
 
 ## Which task is meant

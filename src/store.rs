@@ -1,13 +1,14 @@
 //! The database: one file for every project. All changes go through
 //! [`Store::change`], which is what makes each of them undoable.
 
+use crate::backup;
 use crate::book::{Book, Id, Importance, Slot, Status, Task};
 use crate::diff::{Diff, Outcome};
 use crate::tell::{self, Fate, Heard, Message, Sent};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
@@ -124,6 +125,11 @@ pub struct Store {
     db: Connection,
     /// Whether what was done here has to be told to somebody.
     pub owes: bool,
+    /// The folder the list is in, where its daily backups go. None for one
+    /// that is only in memory.
+    folder: Option<PathBuf>,
+    /// Why there is no backup from before the change, if making one failed.
+    pub warning: Option<String>,
 }
 
 /// What a change may ask for that is never given out twice, also not after an
@@ -159,7 +165,9 @@ impl Store {
         // No write-ahead log: every program here runs for milliseconds, and
         // SQLite doesn't wait for others while it switches that on.
         db.busy_timeout(Duration::from_secs(10))?;
-        Self::with(db)
+        let mut store = Self::with(db)?;
+        store.folder = path.parent().map(Path::to_path_buf);
+        Ok(store)
     }
 
     #[cfg(test)]
@@ -167,7 +175,7 @@ impl Store {
         Self::with(Connection::open_in_memory()?)
     }
 
-    fn with(mut db: Connection) -> Result<Self> {
+    pub fn with(mut db: Connection) -> Result<Self> {
         db.pragma_update(None, "foreign_keys", true)?;
         let version = |db: &Connection| -> Result<usize> {
             let have: i64 = db.query_row("pragma user_version", [], |r| r.get(0))?;
@@ -189,11 +197,35 @@ impl Store {
             tx.pragma_update(None, "user_version", i64::try_from(MIGRATIONS.len())?)?;
             tx.commit()?;
         }
-        Ok(Self { db, owes: false })
+        Ok(Self {
+            db,
+            owes: false,
+            folder: None,
+            warning: None,
+        })
+    }
+
+    /// Copies the database before the first change of a day, see [`backup`].
+    /// Called before a transaction: there can be no copy from inside one.
+    fn back_up(&mut self, now: i64) {
+        if let Some(folder) = &self.folder {
+            self.warning = backup::keep(&self.db, folder, now);
+        }
     }
 
     pub fn book(&self) -> Result<Book> {
         load(&self.db)
+    }
+
+    /// The list as it was in the backup of this day.
+    pub fn backup(&self, day: &str) -> Result<Book> {
+        let folder = self.folder.as_deref().ok_or("this list has no backups")?;
+        backup::read(folder, day)
+    }
+
+    /// Why the last try to make a backup failed, until one works.
+    pub fn trouble(&self) -> Option<String> {
+        backup::trouble(self.folder.as_deref()?)
     }
 
     pub fn spaces(&self) -> Result<Vec<Space>> {
@@ -273,6 +305,7 @@ impl Store {
         hits: Option<(&[i64], bool)>,
         edit: impl FnOnce(&mut Book, &Fresh) -> Result<String>,
     ) -> Result<Option<(i64, String)>> {
+        self.back_up(now);
         let tx = self.write()?;
         let before = load(&tx)?;
         let mut after = before.clone();
@@ -319,6 +352,7 @@ impl Store {
 
     fn step(&mut self, by: &str, now: i64, back: bool, run: bool) -> Result<Stepped> {
         let to = if back { "undone" } else { "on" };
+        self.back_up(now);
         let tx = self.write()?;
         let before = load(&tx)?;
         let mut after = before.clone();

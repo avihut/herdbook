@@ -87,6 +87,7 @@ Undid 3 changes
 | `move ID --under\|--before\|--after ID`, `remove ID` | arrange |
 | `plan [ROW]`, `add --plan ROW` | the [plan](docs/design.md#the-plan) in git, and tasks made from it |
 | `undo`, `redo`, each with `--run` or `--only N` | take back, bring back |
+| `backups`, `restore DAY [--yes]` | the [daily backups](docs/design.md#backups), and going back to one |
 | `spaces [--add NAME [--under SPACE]]` | spaces and projects |
 | `skill install`, `skill show`, `skill uninstall` | teach your agents |
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops;
+use tempfile::TempDir;
 
 /// Small and repeatable, so a failing session can be run again by its number.
 struct Dice(u64);
@@ -1016,6 +1017,36 @@ fn a_list_from_the_second_version_still_opens() {
     let space = Slot::Space(store.spaces().unwrap()[0].id.clone());
     let id = ask(&mut store, &space, "auth/builder", 2, None);
     assert_eq!(num(&store, &id), 1);
+}
+
+/// A backup made by an older Herdbook is read as well, and stays as it is.
+#[test]
+fn a_backup_from_an_older_version_can_be_read() {
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().join("herdbook/backups");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("2020-01-01.db");
+    let db = Connection::open(&file).unwrap();
+    db.execute_batch(include_str!("v2.sql")).unwrap();
+    db.pragma_update(None, "user_version", 2).unwrap();
+    drop(db);
+
+    let store = Store::open(&dir.path().join("herdbook.db")).unwrap();
+    let book = store.backup("2020-01-01").unwrap();
+    assert_eq!(book.len(), 2);
+    let version = |file: &Path| -> i64 {
+        let db = Connection::open(file).unwrap();
+        db.query_row("pragma user_version", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(version(&file), 2);
+
+    // One from a newer Herdbook can't be read, and says why.
+    let db = Connection::open(&file).unwrap();
+    db.pragma_update(None, "user_version", 99).unwrap();
+    drop(db);
+    let no = store.backup("2020-01-01").unwrap_err().to_string();
+    assert!(no.contains("newer"), "{no}");
 }
 
 #[test]

@@ -2817,3 +2817,29 @@ test("a click on a file shows it in its folder", async () => {
   text.on.on_link_click("file:///etc/hosts", { ...now(), open_url: (url) => opened.push(url) });
   assert.deepEqual(opened, []);
 });
+
+test("without a backup of the day the panel says so, once", async () => {
+  const folder = `${DIR}/herdbook/backups`;
+  mkdirSync(`${DIR}/herdbook`, { recursive: true });
+  rmSync(folder, { recursive: true, force: true });
+  writeFileSync(folder, "in the way");
+  try {
+    await press("enter");
+    await type("One\n");
+    await press("escape");
+    assert.equal(picture(), "One*", "the change is made");
+    assert.match(words(), /No backup of the list: /);
+    panel.note = null;
+    await press("space");
+    assert.doesNotMatch(words(), /No backup/, "not with every change");
+
+    // An agent's change could not make one either: a panel that opens says it.
+    panel = new Panel();
+    panel.init(null, now());
+    await settle();
+    assert.match(words(), /No backup of the list: /);
+  } finally {
+    rmSync(folder, { force: true });
+    rmSync(`${DIR}/herdbook/backup-failed`, { force: true });
+  }
+});

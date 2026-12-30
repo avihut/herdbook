@@ -204,6 +204,16 @@ impl Diff {
             .collect()
     }
 
+    /// The tasks it added, removed, moved and edited.
+    pub fn parts(&self) -> [Vec<&Id>; 4] {
+        [
+            self.added.iter().map(|p| &p.task.id).collect(),
+            self.removed.iter().map(|p| &p.task.id).collect(),
+            self.moved.iter().map(|m| &m.id).collect(),
+            self.edited.iter().map(|e| &e.id).collect(),
+        ]
+    }
+
     /// Replays the change, or with `back` takes it back. Whatever somebody
     /// changed since is left as it is, and counted in `kept`.
     pub fn apply(&self, book: &mut Book, back: bool) -> Outcome {

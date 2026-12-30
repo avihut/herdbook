@@ -24,9 +24,18 @@ Planned, so the list can still be read and edited as text:
 
 - After each change, a copy per project: `memory/<project>/tasks.md`, with bodies in `notes/`. Edits to the copy are not picked up, and its first line says so.
 - `herdbook edit` without an id opens the list in your editor and applies the difference when you save, as one change.
-- A daily backup of the database, kept for two weeks.
 
 The database must not sit in a synced folder such as iCloud.
+
+### Backups
+
+The first change of a day, whoever makes it, first copies the whole database to `memory/herdbook/backups`, one file per day. The last 14 are kept, in a folder that only you can read. Nothing has to run by itself for it. The copy is made with `VACUUM INTO`, so it is whole while others write, and of two commands at once one makes it while the other waits. If it can't be made, say on a full disk, the change still goes through, and the command and the panel say why. Once a day it makes one change slower: by 30 ms with 5,000 tasks and 20,000 changes in the history, and by 70 ms with four times that, measured on a busy computer.
+
+`herdbook backups` lists them with how many tasks each has. `herdbook restore 2026-12-29` says what going back would change, and with `--yes` does it, as one change that undo takes back.
+
+- **What goes back:** the tasks, with their titles, texts, statuses, places, plan rows, questions and answers.
+- **What stays:** the history, the spaces, the IDs and question numbers already given out, and what agents were told. So no agent hears an old answer again. One whose answer is taken back hears that, as after an undo.
+- **Not in them:** the copies of pictures and files that texts name. Those are beside the list, and none is ever deleted.
 
 **How far it goes.** One action, from starting the program to its answer, on an M-series Mac with every task in one space:
 
