@@ -406,6 +406,15 @@ fn detail(is: &Task, then: &Task) -> Vec<String> {
     if is.importance != then.importance {
         out.push(format!("{:?} importance", then.importance).to_lowercase());
     }
+    if is.labels != then.labels {
+        out.push(match then.labels.as_slice() {
+            [] => "without labels".into(),
+            labels => format!("labeled {}", labels.join(", ")),
+        });
+    }
+    if is.waits_for != then.waits_for {
+        out.push("what it waits for".into());
+    }
     if is.body != then.body {
         out.push("its text".into());
     }

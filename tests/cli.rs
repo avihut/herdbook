@@ -2652,6 +2652,8 @@ fn going_back_says_what_it_would_change_and_is_a_change_like_any_other() {
     ok(&dir, &["rm", &b]);
     ok(&dir, &["edit", &a, "Rotate all tokens"]);
     let c = add(&dir, "New idea", &[]);
+    ok(&dir, &["label", &a, "docs"]);
+    ok(&dir, &["wait-for", &a, &c]);
     let now = list(&dir);
     let then = format!("# auth\n- [ ] Rotate tokens  ^{a}\n  - [ ] Write it down  ^{b}\n");
     let day = copies(&dir)[0].0.clone();
@@ -2661,7 +2663,7 @@ fn going_back_says_what_it_would_change_and_is_a_change_like_any_other() {
         "1 brought back, 1 removed, 1 changed",
         "brought back  “Write it down”",
         "removed       “New idea”",
-        "changed       “Rotate all tokens”: called “Rotate tokens”, to do",
+        "changed       “Rotate all tokens”: called “Rotate tokens”, to do, without labels, what it waits for",
         "Nothing is changed yet",
     ] {
         assert!(said.contains(line), "{line}: {said}");
