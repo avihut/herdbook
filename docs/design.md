@@ -269,11 +269,13 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 
 ## What is new
 
-- What an agent adds is new until you have looked at it. Nothing has to guess when you are away.
-- A new task has a blue dot. If it is inside something folded, the nearest row above has a ring.
-- "3 new" lists them, from every project. `u` goes to the next one, `⇧U` marks all as seen.
-- Looked at means clicked, opened, changed, or rested on for about a second. Passing by with an arrow key doesn't count.
-- Undoing a run brings back the dots that went out during it.
+- **What an agent adds is new until you have looked at it,** a question too, also one on a task that was there. What you add never is, and nothing that was there when this came: nobody wants 300 dots. Nothing has to guess when you are away.
+- A new task has a blue dot. If it isn't listed, because it is folded away, filtered out or in a folded space, the nearest row above it has a ring. By status that is the heading of its group. The dot takes no room, so no line moves when it comes or goes, and it fades out.
+- "3 new" at the head of the list counts them, in every project. A click says which, who added each, where and when. `u` goes to the next one, across folds, spaces and tabs.
+- **Looked at** means clicked, opened, changed, or rested on for about a second with the keyboard in the list. Passing by with an arrow key doesn't count, and neither does being on screen. The dot goes when you move on. A question an agent shows you with `herdbook focus` counts too.
+- **It is yours, not history.** `⌘Z` doesn't step through it. `⇧U` marks all as seen, and its message has an Undo of its own.
+- **Undoing a run brings back the dots that went out during it,** and within 10 seconds before and after: the keys that made the run may have put them out by accident. The command does this, so it holds however a run is undone.
+- The command keeps it beside the list, so it is there after a restart and the same in every tab. Only you can say what you have seen. `herdbook list --json` shows it as `new`, with who and when.
 
 ## Dragging
 

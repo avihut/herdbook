@@ -502,6 +502,160 @@ fn a_run_ends_at_a_pause() {
     assert_eq!(store.book().unwrap().len(), 4);
 }
 
+/// What is new, by title.
+fn new_ones(store: &Store) -> Vec<String> {
+    let book = store.book().unwrap();
+    let mut out: Vec<String> = (store.marks().unwrap().keys())
+        .filter_map(|id| Some(book.get(id)?.title.clone()))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn only_what_an_agent_adds_is_new() {
+    let (mut store, slot) = one();
+    let mine = add(&mut store, "you", 1, slot.clone(), "Mine");
+    let theirs = add(&mut store, "auth/builder", 2, slot.clone(), "Theirs");
+    assert_eq!(new_ones(&store), ["Theirs"]);
+    retitle(&mut store, "auth/builder", 3, &mine, "Renamed");
+    assert_eq!(new_ones(&store), ["Theirs"], "a change adds nothing");
+    let asking = |store: &mut Store, now, id: &str, assumed| {
+        let spaces = store.spaces().unwrap();
+        let new = question("auth/builder", assumed);
+        (store.change("auth/builder", now, |book, fresh| {
+            ops::ask(book, &spaces, fresh, id, new)
+        }))
+        .unwrap();
+    };
+    asking(&mut store, 4, &mine, None);
+    assert_eq!(new_ones(&store), ["Renamed", "Theirs"]);
+    let mark = &store.marks().unwrap()[&mine];
+    assert!(mark.ask && mark.at == 4 && mark.by == "auth/builder");
+    // Asked again and unchanged, it is as old as it was.
+    store.see(None, 5).unwrap();
+    asking(&mut store, 6, &mine, None);
+    assert!(new_ones(&store).is_empty());
+    // A question with another choice made meanwhile is the same question.
+    asking(&mut store, 7, &mine, Some(1));
+    assert!(new_ones(&store).is_empty());
+    // A task that is still new stays as it was added.
+    let other = add(&mut store, "auth/builder", 8, slot, "Other");
+    asking(&mut store, 9, &other, None);
+    let mark = &store.marks().unwrap()[&other];
+    assert!(!mark.ask && mark.at == 8);
+    assert!(!store.marks().unwrap().contains_key(&theirs));
+}
+
+#[test]
+fn what_you_change_you_have_seen() {
+    let (mut store, slot) = one();
+    let a = add(&mut store, "auth/builder", 1, slot.clone(), "A");
+    add(&mut store, "auth/builder", 2, slot.clone(), "B");
+    let c = add(&mut store, "auth/builder", 3, slot.clone(), "C");
+    retitle(&mut store, "you", 4, &a, "A2");
+    assert_eq!(new_ones(&store), ["B", "C"]);
+    store
+        .change("you", 5, |book, _| ops::set_status(book, &c, Status::Done))
+        .unwrap();
+    assert_eq!(new_ones(&store), ["B"]);
+    // Moving one past another says nothing about which of the two you saw.
+    let d = add(&mut store, "auth/builder", 6, slot.clone(), "D");
+    store
+        .change("you", 7, |book, _| {
+            ops::place(book, &d, slot.clone(), 0)?;
+            Ok("Move".into())
+        })
+        .unwrap();
+    assert_eq!(new_ones(&store), ["B", "D"]);
+    // Taking your change back doesn't make you forget what you saw.
+    store.undo("you", 6, false).unwrap();
+    store.undo("you", 7, false).unwrap();
+    store.redo("you", 8, false).unwrap();
+    assert_eq!(new_ones(&store), ["B", "D"]);
+}
+
+#[test]
+fn undoing_a_run_brings_back_what_went_out_in_it() {
+    let (mut store, slot) = one();
+    let marked = |store: &mut Store, title| add(store, "auth/builder", 1, slot.clone(), title);
+    let ids: Vec<Id> = [
+        "Long before",
+        "Just before",
+        "During",
+        "Just after",
+        "Later",
+    ]
+    .iter()
+    .map(|t| marked(&mut store, t))
+    .collect();
+    let see = |store: &mut Store, i: usize, now| {
+        let seen = store.see(Some(&ids[i..=i]), now).unwrap();
+        assert_eq!(seen.len(), 1);
+    };
+    see(&mut store, 0, 100_000 - GAP - 1);
+    see(&mut store, 1, 100_000 - GAP);
+    add(&mut store, "you", 100_000, slot.clone(), "One");
+    see(&mut store, 2, 104_000);
+    add(&mut store, "you", 108_000, slot.clone(), "Two");
+    see(&mut store, 3, 108_000 + GAP);
+    see(&mut store, 4, 108_000 + GAP + 1);
+
+    // One change taken back is meant, and so is whoever else's run.
+    store.undo("you", 200_000, false).unwrap();
+    assert!(new_ones(&store).is_empty());
+    store.redo("you", 200_001, false).unwrap();
+    store.undo("auth/builder", 200_002, true).unwrap();
+    store.redo("auth/builder", 200_003, true).unwrap();
+    assert!(new_ones(&store).is_empty());
+
+    store.undo("you", 200_004, true).unwrap();
+    assert_eq!(new_ones(&store), ["During", "Just after", "Just before"]);
+    // Bringing the run back leaves them.
+    store.redo("you", 200_005, true).unwrap();
+    assert_eq!(new_ones(&store).len(), 3);
+}
+
+#[test]
+fn all_marks_go_at_once_and_can_come_back() {
+    let (mut store, slot) = one();
+    let a = add(&mut store, "auth/builder", 1, slot.clone(), "A");
+    add(&mut store, "auth/builder", 2, slot.clone(), "B");
+    store.see(Some(std::slice::from_ref(&a)), 3).unwrap();
+    assert!(
+        store
+            .see(Some(std::slice::from_ref(&a)), 4)
+            .unwrap()
+            .is_empty()
+    );
+    let all = store.see(None, 5).unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(new_ones(&store).is_empty());
+    // Only what went out with that one command.
+    assert_eq!(store.unsee(&all).unwrap(), all);
+    assert_eq!(new_ones(&store), ["B"]);
+}
+
+/// Nobody wants a dot on everything that was there already.
+#[test]
+fn nothing_is_new_in_a_list_from_before() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("v2.sql")).unwrap();
+    db.pragma_update(None, "user_version", 2).unwrap();
+    let mut store = Store::with(db).unwrap();
+    assert!(store.book().unwrap().len() > 1);
+    assert!(store.marks().unwrap().is_empty());
+    // Also not what is taken away and comes back.
+    let was = store.book().unwrap().len();
+    store.undo("you", 1, true).unwrap();
+    assert!(store.book().unwrap().len() < was);
+    store.redo("you", 1, true).unwrap();
+    assert!(store.marks().unwrap().is_empty());
+    let space = store.spaces().unwrap()[0].id.clone();
+    add(&mut store, "auth/builder", 2, Slot::Space(space), "After");
+    assert_eq!(new_ones(&store), ["After"]);
+}
+
 #[test]
 fn ids_are_short_and_never_repeat() {
     let ids: std::collections::HashSet<_> = (0..20_000).map(encode).collect();

@@ -262,6 +262,230 @@ test("a watch that ends or is refused loses nothing", async () => {
   assert.ok(await until(/While there was no room/, 4000), "and every few seconds while there is no room");
 });
 
+// ---- what is new
+
+// As the agent does it, in the space on screen.
+const theirs = (title, ...more) => JSON.parse(cli("--space", "s2", "add", title, ...more)).id;
+const yours = (...args) => JSON.parse(execFileSync(BIN, ["--dir", DIR, "--json", "--as", "you", ...args], { encoding: "utf8" })).id;
+const isNew = (id) => Boolean(task(id).new);
+// Long enough to have looked at what is selected.
+const rested = async () => { await new Promise((go) => setTimeout(go, 900)); await settle(); };
+// What a row shows at its left.
+const mark = (id) => { const el = drawn(`new-${id}`); return !el ? "" : el.$opacity === 0 ? "faded" : "$border" in el ? "ring" : "dot"; };
+const clickRow = async (id) => {
+  drawn(`task-${id}`).on["on_mouse_down:left"]({ click_count: 1, position: { x: 150, y: 60 }, local_position: { x: 50, y: 10 }, modifiers: {} }, now());
+  panel.drag = null; // let go
+  await settle();
+};
+
+test("what an agent adds has a dot, what you type hasn't", async () => {
+  const a = theirs("Theirs");
+  await reread();
+  await press("enter");
+  await type("Mine\n");
+  await press("escape");
+  assert.equal(mark(a), "dot");
+  assert.equal(mark(id("Mine")), "");
+  assert.match(words(), /1 new/);
+  assert.equal(drawn(`new-${a}`).$absolute, true, "it takes no room, so no line moves");
+});
+
+test("passing a task with an arrow key isn't looking at it, resting on it is", async () => {
+  const [a, b, c] = ["A", "B", "C"].map((t) => theirs(t));
+  await reread();
+  await press("down", "down", "up", "down", "up");
+  assert.deepEqual([a, b, c].map(isNew), [true, true, true]);
+  assert.equal(panel.place.task, b);
+  await rested();
+  assert.deepEqual([a, b, c].map(isNew), [true, false, true]);
+  // The dot goes when you move on.
+  assert.equal(mark(b), "dot");
+  assert.match(words(), /3 new/);
+  await press("down");
+  assert.equal(mark(b), "faded");
+  assert.match(words(), /2 new/);
+});
+
+test("being selected while you type elsewhere isn't being looked at", async () => {
+  const a = theirs("A");
+  await reread();
+  focus.now = null; // the keyboard is in the terminal
+  await settle();
+  await rested();
+  assert.equal(panel.place.task, a);
+  assert.ok(isNew(a));
+  panel.list.focus();
+  await settle();
+  await rested();
+  assert.ok(!isNew(a));
+});
+
+test("a task you click, open or change has been looked at", async () => {
+  const [a, b, c, d] = ["A", "B", "C", "D"].map((t) => theirs(t));
+  await reread();
+  focus.now = null;
+  await clickRow(b);
+  assert.ok(!isNew(b));
+  panel.select(c);
+  await press("o");
+  assert.equal(panel.place.open, c);
+  assert.ok(!isNew(c));
+  await press("escape");
+  panel.select(d);
+  await press("space");
+  assert.ok(!isNew(d));
+  assert.ok(isNew(a), "the others are as they were");
+});
+
+test("marking one as seen writes once, and nothing reads in circles", async () => {
+  const a = theirs("A");
+  await reread();
+  focus.now = null;
+  host.calls = [];
+  await clickRow(a);
+  await clickRow(a);
+  await reread();
+  await reread();
+  assert.equal(host.calls.filter((args) => args.includes("seen")).length, 1);
+  assert.ok(host.calls.length <= 4, `${host.calls.length} commands`);
+});
+
+test("u goes to what is new, into folded places and other projects", async () => {
+  const top = yours("--space", "s2", "add", "Uploads");
+  const inside = theirs("Deep", "--under", top);
+  const far = JSON.parse(cli("--space", "s4", "add", "Far")).id;
+  await reread();
+  panel.fold(top, true);
+  panel.select(top);
+  await settle();
+  assert.equal(mark(top), "ring");
+  assert.equal(mark(inside), "", "it isn't listed");
+  assert.match(words(), /2 new/);
+  await press("u");
+  assert.equal(panel.place.task, inside, "this project's come first");
+  assert.equal(mark(inside), "dot");
+  assert.equal(mark(top), "faded");
+  await press("u");
+  assert.equal(panel.place.task, far);
+  assert.equal(panel.place.scope, "all");
+  assert.ok(!isNew(inside) && !isNew(far));
+  await press("up", "u");
+  assert.match(words(), /Nothing new/);
+});
+
+test("⇧U marks all as seen, and only its own Undo brings them back", async () => {
+  const [a, b] = ["A", "B"].map((t) => theirs(t));
+  await reread();
+  await press("shift-u");
+  assert.ok(!isNew(a) && !isNew(b));
+  assert.match(words(), /Marked 2 as seen/);
+  assert.doesNotMatch(words(), /\d new/);
+  await press("cmd-z");
+  assert.ok(!isNew(a) && !isNew(b), "what you saw isn't history");
+  await press("shift-u");
+  assert.match(words(), /Nothing new/);
+  cli("--space", "s2", "add", "C");
+  await reread();
+  await press("shift-u");
+  await click("unsee");
+  assert.match(words(), /1 new/);
+});
+
+test("undoing a run brings back the dots that went out during it", async () => {
+  const a = theirs("A");
+  await reread();
+  await press("enter");
+  await type("Stray\n");
+  await press("escape");
+  await clickRow(a);
+  assert.ok(!isNew(a));
+  await press("alt-cmd-z");
+  assert.ok(isNew(a));
+});
+
+test("the count says who added what, where and when, and goes there", async () => {
+  const a = theirs("A");
+  ask("How long?", "-o", "A day", "-o", "A week");
+  await reread();
+  await click("new");
+  assert.match(words(), /How long\? builder asks · auth · just now .*A builder · auth · just now .*Mark all as seen ⇧U/);
+  await click("item-1");
+  assert.equal(panel.place.task, a);
+  assert.equal(panel.menu, null);
+  assert.ok(!isNew(a));
+});
+
+test("a question an agent shows you has been looked at, another task hasn't", async () => {
+  const q = ask("How long?", "-o", "A day", "-o", "A week");
+  const a = theirs("A");
+  await reread();
+  host.panes = PANES;
+  focus.now = null;
+  assert.equal(await point(a), "shown");
+  assert.ok(isNew(a));
+  assert.equal(await point(q), "shown");
+  assert.ok(!isNew(q));
+});
+
+test("in the pane beside, a click or staying there is looking at it, following the list isn't", async () => {
+  const list = panel;
+  host.panes = [...PANES, BESIDE];
+  const a = theirs("A");
+  const b = theirs("B");
+  await reread();
+  focus.now = null; // the keyboard is with the agent
+  list.select(a);
+  await settle();
+  const pane = (panel = new Reader());
+  panel.init(null, now());
+  await settle();
+  assert.match(words(), /^tide \/ auth A Added/);
+  await rested();
+  assert.ok(isNew(a), "it only followed the list there");
+  panel.list.focus();
+  await settle();
+  await rested();
+  assert.ok(!isNew(a), "the keyboard stayed on it");
+  focus.now = null;
+  panel = list;
+  list.select(b);
+  await settle();
+  panel = pane;
+  await settle();
+  assert.ok(isNew(b));
+  drawn("herdbook-read").on["on_mouse_down:left"]({}, now());
+  await settle();
+  assert.ok(!isNew(b), "clicked");
+});
+
+// Herdr stops a drawing that takes too long. There can be hundreds of tasks,
+// and any change anywhere draws the panel again.
+test("drawing again doesn't go through the tasks again for what is new", async () => {
+  const a = theirs("A");
+  yours("--space", "s2", "add", "Mine");
+  await reread();
+  let asked = 0;
+  const old = (i) => Object.defineProperty({ id: `old${i}`, title: `Old ${i}`, status: "todo", importance: "normal", ask: null, ...(i % 2 ? { new: { by: "tide/builder", at: i } } : {}) }, "kids", { enumerable: true, get() { asked++; return []; } });
+  // In a space of its own, ahead of the others: it isn't on screen, and looking
+  // any task up would go through it.
+  panel.take([{ id: "elsewhere", name: "elsewhere", herdr: null, parent: null, tasks: Array.from({ length: 300 }, (_, i) => old(i)) }, ...panel.spaces]);
+  focus.now = null;
+  const twice = () => { asked = 0; panel.render(now()); panel.render(now()); return asked; };
+  for (const selected of [a, id("Mine")]) {
+    panel.list.focus();
+    panel.select(selected);
+    panel.render(now());
+    assert.match(words(), /151 new/);
+    const all = twice();
+    // Other parts of a drawing look tasks up too. What is new must add nothing
+    // to them, so this is the same drawing without it.
+    Object.assign(panel, { rest() {}, newPill: () => [], markNew() {}, newMark: () => [] });
+    const without = twice();
+    for (const part of ["rest", "newPill", "markNew", "newMark"]) delete panel[part];
+    assert.equal(all, without, "what is new went through the tasks again");
+  }
+});
+
 test("a list that can't be read any more says so, and is tried again", async () => {
   cli("--space", "s2", "add", "Before");
   heard();
@@ -352,13 +576,13 @@ test("scopes, following the space, and back and forward", async () => {
   cli("--space", "s2", "add", "Here");
   cli("--space", "s4", "add", "Elsewhere");
   await reread();
-  assert.match(words(), /^tide \/ auth This space 1 Project 2 All 3/);
+  assert.match(words(), /^tide \/ auth (?:\d+ new )?This space 1 Project 2 All 3/);
   await press(".");
   assert.deepEqual(panel.rows().map((r) => r.name ?? r.task.title), ["tide", "Top", "auth", "Here", "docs"]);
   await press(".");
   assert.deepEqual(panel.rows().map((r) => r.name ?? r.task.title), ["tide", "Top", "auth", "Here", "other", "Elsewhere"], "without the empty ones");
   await click(`go-${id("other")}`);
-  assert.match(words(), /^other This space 1 All 3/);
+  assert.match(words(), /^other (?:\d+ new )?This space 1 All 3/);
   await click("back");
   assert.equal(panel.place.scope, "all");
   await press("[", "[");
@@ -615,7 +839,7 @@ test("a project keeps the tasks of its closed top space", async () => {
   const all = host.spaces;
   host.spaces = all.filter((s) => s.id !== "s1");
   await reread();
-  assert.match(words(), /^tide \/ auth This space 1 Project 2/);
+  assert.match(words(), /^tide \/ auth (?:\d+ new )?This space 1 Project 2/);
   await press(".");
   assert.ok(id("From the top"));
   host.spaces = all;
@@ -758,7 +982,7 @@ test("the plan is a tab of its own, and read-only", async () => {
   await withPlan(async () => {
     cli("--space", "s2", "add", "Mine");
     await reread();
-    assert.match(words(), /^tide \/ auth This space 1 Project 1 All 1 Plan 3 /);
+    assert.match(words(), /^tide \/ auth (?:\d+ new )?This space 1 Project 1 All 1 Plan 3 /);
     await press(".", ".", ".");
     assert.deepEqual(titles(), ["Sign-in", "Rotate tokens*", "  Log the refused ones", "Drop the cookies"]);
     assert.match(words(), /docs\/plan.md on main read-only/);

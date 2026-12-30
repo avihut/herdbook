@@ -399,6 +399,40 @@ export function statusRows(shown, { sort = "importance", heads = false, folded =
   return lines(rows);
 }
 
+// ---- what is new: added by an agent and not looked at yet. The command says which tasks those are.
+
+// All of it, this project's first and the latest first. `seen` is one that was
+// looked at just now and keeps its mark until you move on: { id, by, at }.
+export function newTasks(spaces, here, seen = null) {
+  const mine = new Set(project(spaces, here).map((s) => s.id));
+  const out = [];
+  for (const space of spaces) {
+    each(space.tasks, (task) => {
+      const mark = task.new ?? (task.id === seen?.id ? seen : null);
+      if (mark) out.push({ id: task.id, task, space, by: mark.by, at: mark.at });
+    });
+  }
+  return out.sort((a, b) => mine.has(b.space.id) - mine.has(a.space.id) || b.at - a.at);
+}
+
+// The rows that get a ring: for each new task that isn't listed, the nearest row
+// above it that is. By status that is the heading of its group.
+export function ringed(rows, spaces, ids, { flat = false } = {}) {
+  const listed = new Set(rows.map((r) => r.id));
+  const shut = rows.some((r) => r.id === ASKS && !r.open);
+  const out = new Set();
+  const walk = (tasks, above) => {
+    for (const task of tasks) {
+      // What waits on you is listed under a heading of its own.
+      const up = flat ? groupOf(task) : shut && waits(task) ? ASKS : above;
+      if (ids.has(task.id) && !listed.has(task.id) && listed.has(up)) out.add(up);
+      walk(task.kids, listed.has(task.id) ? task.id : up);
+    }
+  };
+  for (const space of spaces) walk(space.tasks, listed.has(space.id) ? space.id : null);
+  return out;
+}
+
 // ---- the plan
 
 // Rows of a plan and tasks share one list, so a row's id says what it is, and

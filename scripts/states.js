@@ -89,6 +89,7 @@ export function set(view, name) {
     edit: null, menu: null, drag: null, note: null, finding: false, hideDone: false, byStatus: false, sort: "importance", lift: true, allDone: false, folded: new Set(), trail: { past: [], future: [] },
     place: { space: "auth", scope: "space", task: first.id, open: null },
     planDone: false, aside: null, want: "space", plans: new Map([["tide", { id: null, groups: null }]]), texts: new Map(),
+    lingering: null, dotted: new Map(), // no mark fades out from the state before
     kept: {}, read() {}, checkPlans() {}, // nothing is read while these are drawn
   });
   view.query.set_value("");
@@ -136,6 +137,21 @@ const highlighted = (view, more = {}) => {
   live.shared["herdbook.marks"] = { t2: { by: "auth-rewrite/builder", ids: four } };
 };
 const changed = (view, old, more) => { view.spaces = view.spaces.map((s) => ({ ...s, tasks: s.tasks.map((t) => (t === old ? { ...t, ...more } : t)) })); };
+
+// An agent added some: one in sight, one inside what is folded, one in another
+// project, and a question.
+const withNew = (view) => {
+  withNested(view);
+  const added = (title, more = {}) => task(title, [], { created_by: "auth/builder", new: { by: "auth/builder", at: now - 3 * MIN }, ...more });
+  const hidden = added("Refuse a token that was already retired");
+  const holder = task("Rotate tokens on refresh, and tell the other sessions", [hidden]);
+  const done = added("Note why a rotation was refused", { status: "done", finished: now - MIN, finished_by: "auth/builder" });
+  const seen = added("Log who was signed out");
+  view.spaces = view.spaces.map((s) => (s.id === "auth" ? { ...s, tasks: [seen, holder, done, ...s.tasks.map((t) => (t.ask && t.id === question.id ? { ...t, new: { by: "auth/builder", at: now - MIN } } : t))] }
+    : s.id === "img" ? { ...s, tasks: [...s.tasks, added("Keep the colour profile of very large pictures when they are resized", { new: { by: "image-pipeline/builder", at: now - 40 * MIN } })] } : s));
+  view.folded = new Set([holder.id]);
+  view.place.task = decision.id;
+};
 
 const dragging = (view, to) => {
   view.place.scope = "project";
@@ -228,6 +244,11 @@ export const states = {
   "a long title, far down": (v) => { v.spaces = book.map((s) => (s.id === "auth" ? { ...s, tasks: [nested] } : s)); Object.assign(v.place, { open: deep.id, task: deep.id }); },
   "the same in all spaces": (v) => { states["a long title, far down"](v); v.place.scope = "all"; },
   "a question's menu": (v) => { withAsks(v); v.actions(question.id); },
+  "what is new": (v) => withNew(v),
+  "what is new, in a narrow panel": (v) => { withNew(v); v.width = 280; },
+  "what is new, by status": (v) => { withNew(v); v.byStatus = true; v.folded = new Set(["by:done"]); },
+  "the menu of what is new": (v) => { withNew(v); v.newMenu(); },
+  "marked as seen": (v) => { withNew(v); v.spaces = book; v.note = { text: "Marked 4 as seen", unsee: ["t1"] }; },
 };
 
 // The same for the pane beside an agent.

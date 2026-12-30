@@ -321,6 +321,80 @@ fn a_change_can_return_the_list() {
     assert_eq!(undone["spaces"][0]["tasks"][0]["status"], "todo");
 }
 
+/// The titles of what is marked as new.
+fn new_ones(dir: &TempDir) -> Vec<String> {
+    fn walk(tasks: &Value, out: &mut Vec<String>) {
+        for task in tasks.as_array().unwrap() {
+            if !task["new"].is_null() {
+                out.push(task["title"].as_str().unwrap().to_string());
+            }
+            walk(&task["kids"], out);
+        }
+    }
+    let all: Value = serde_json::from_str(&ok(dir, &["--json", "list", "--all"])).unwrap();
+    let mut out = Vec::new();
+    for space in all["spaces"].as_array().unwrap() {
+        walk(&space["tasks"], &mut out);
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn what_agents_add_is_new_until_you_have_seen_it() {
+    let dir = desk();
+    let mine = add(&dir, "Mine", &[]);
+    let theirs = add(&dir, "Theirs", &["--as", "auth/builder"]);
+    let other = add(&dir, "Also theirs", &["--as", "auth/builder"]);
+    assert_eq!(new_ones(&dir), ["Also theirs", "Theirs"]);
+    let all: Value = serde_json::from_str(&ok(&dir, &["--json", "list", "--all"])).unwrap();
+    let mark = &all["spaces"][0]["tasks"][1]["new"];
+    assert_eq!(mark["by"], "auth/builder");
+    assert!(mark["at"].is_i64());
+
+    // A question on a task that was there already is new too.
+    let asking = ["--as", "auth/builder", "ask", "--task", &mine];
+    ok(&dir, &[&asking[..], &["--option", "A day"]].concat());
+    assert_eq!(new_ones(&dir), ["Also theirs", "Mine", "Theirs"]);
+    // Taken back, it isn't there to be new.
+    ok(&dir, &["--as", "auth/builder", "undo"]);
+    assert_eq!(new_ones(&dir), ["Also theirs", "Theirs"]);
+
+    // Only you say what you have seen.
+    let refused = fails(&dir, &["--as", "auth/builder", "seen", &theirs]);
+    assert!(refused.contains("only the person"), "{refused}");
+    let seen = |args: &[&str]| -> Vec<Value> {
+        let out = ok(&dir, &[&["--json", "seen"], args].concat());
+        let out: Value = serde_json::from_str(&out).unwrap();
+        out["ids"].as_array().unwrap().clone()
+    };
+    assert_eq!(seen(&[&theirs, "zzz"]), [theirs.as_str()]);
+    assert!(seen(&[&theirs]).is_empty());
+    assert_eq!(new_ones(&dir), ["Also theirs"]);
+    assert_eq!(seen(&["--all"]), [other.as_str()]);
+    assert!(new_ones(&dir).is_empty());
+    assert_eq!(seen(&["--back", &other]), [other.as_str()]);
+    assert_eq!(new_ones(&dir), ["Also theirs"]);
+    // What you change you have seen.
+    ok(&dir, &["start", &other]);
+    assert!(new_ones(&dir).is_empty());
+}
+
+#[test]
+fn undoing_a_run_brings_the_marks_back() {
+    let dir = desk();
+    let a = add(&dir, "A", &["--as", "auth/builder"]);
+    let b = add(&dir, "B", &["--as", "auth/builder"]);
+    ok(&dir, &["seen", &a]);
+    ok(&dir, &["done", &b]);
+    // One change taken back is meant: what you saw stays seen.
+    ok(&dir, &["undo"]);
+    assert!(new_ones(&dir).is_empty());
+    ok(&dir, &["redo"]);
+    ok(&dir, &["--json", "--with-list", "undo", "--run"]);
+    assert_eq!(new_ones(&dir), ["A", "B"]);
+}
+
 #[test]
 fn a_task_can_be_added_between_others() {
     let dir = desk();

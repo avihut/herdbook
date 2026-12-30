@@ -10,7 +10,7 @@ import { planKey } from "./lib.js";
 
 const WIDTH = 440;
 const NAMES = /^(Task|Plan|Decision #\d+)$/; // what it calls itself. Any other name is yours.
-const PASSED_ON = ["up", "down", "j", "k", "n", "o", "x", "[", "]"]; // keys that are about the list
+const PASSED_ON = ["up", "down", "j", "k", "n", "u", "shift-u", "o", "x", "[", "]"]; // keys that are about the list
 
 export default class Reader extends Herdbook {
   init(props, cx) {
@@ -37,6 +37,7 @@ export default class Reader extends Herdbook {
     this.fill(cx);
     this.entitle();
     this.previewed(cx);
+    this.rest(cx, this.list.is_focused() ? place.open : null);
     this.share(cx, "writing", Boolean(this.writing)); // nothing may take its place then
   }
 
@@ -125,7 +126,7 @@ export default class Reader extends Herdbook {
     this.tick(cx);
     const t = theme();
     return v_flex().id(READER).on_size_change((size, cx) => { this.sized(size); cx.notify(); }).size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.list)
-      .on_key_down((e, cx) => this.key(e, cx)).on_mouse_down("left", () => this.list.focus())
+      .on_key_down((e, cx) => this.key(e, cx)).on_mouse_down("left", (_e, cx) => { this.list.focus(); this.see(cx, this.place.open); })
       .child(this.head(t)).child(v_flex().id("body").flex_1().min_h(0).child(this.body(t)))
       .when(Boolean(this.note?.bad), (el) => el.child(this.foot(t)));
   }

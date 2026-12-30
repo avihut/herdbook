@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, pickFiles, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, byId, chipped, closedSpaces, cut, DONE, each, fade, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, opening, over, past, pictureOf, pieces, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, byId, chipped, closedSpaces, cut, DONE, each, fade, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, opening, over, past, pictureOf, pieces, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -39,7 +39,7 @@ const COLORS = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#
 const KEYS = [
   ["Move between tasks", "↑ ↓  or  j k"], ["Fold, or go to the parent", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
   ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Add a description while you type a title", "⇧↩"],
-  ["Next question for you", "n"], ["Clear the highlight", "x"], ["Choose or tick an option, send the answer", "1 2 3  ⌘↩"], ["None of them, where you can tick several", "0"],
+  ["Next question for you", "n"], ["Next new task", "u"], ["Mark all new tasks as seen", "⇧U"], ["Clear the highlight", "x"], ["Choose or tick an option, send the answer", "1 2 3  ⌘↩"], ["None of them, where you can tick several", "0"],
   ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"],
   ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["Attach a file to its text", "drop it here"], ["See its pictures, movies and pages large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
   ["Outline, or by status", "v"], ["Grouping and sorting", "⇧V"], ["Hide finished tasks", "d"],
@@ -67,6 +67,8 @@ const shelf = () => (DIR ? (DIR.startsWith(`${appHome()}/`) ? `${DIR.slice(appHo
 const folder = () => DIR ?? `${appHome()}/memory`; // where the list is
 const amber = (t) => (t.is_dark ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
 const marker = (t) => (t.is_dark ? "#4da3ff" : "#1f7ae0"); // what an agent highlights
+const blue = (t) => (t.is_dark ? "#5d9ff2" : "#2463b8"); // what is new
+const REST = 800; // ms: a task that was selected this long has been looked at
 const stop = (_e, cx) => cx.stop_propagation();
 // Over the still of a movie or a page: a click plays or opens it.
 const playBadge = (w, h, busy, sign) => {
@@ -125,6 +127,10 @@ export default class Herdbook extends View {
     this.parted = null; // where the cursor was in the text that was saved last
     this.browsing = false;
     this.lit = new Set(); // the highlighted tasks
+    this.fresh = new Set(); // the new ones, and `rings` the rows that hide some
+    this.rings = new Set();
+    this.dotted = new Map(); // what a row had, so that its mark can fade out
+    this.looking = this.lingering = null; // the selected task that is new, and the one that was just seen
     this.painted = null; // to call once the list is drawn
 
     this.query = InputState.new({ placeholder: "Filter" });
@@ -178,7 +184,7 @@ export default class Herdbook extends View {
     else if (what === "hide") this.hide(cx);
     else if (what === "key") { if (!this.menu) this.commands(cx)[id]?.(); else this.handle(id, {}, cx); }
     else if (!this.spaces || !id || !this.there(id)) return;
-    else if (what === "go") { this.go(cx, { task: id }); this.target = id; }
+    else if (what === "go") { this.see(cx, id); this.go(cx, { task: id }); this.target = id; }
     else if (what === "project" || what === "space") { this.list.focus(); this.toList(cx, what, id); }
     else if (what === "adopt") { this.list.focus(); this.adopt(cx, id); }
     else if (what === "task") this.toTask(cx, this.get(id).task);
@@ -248,6 +254,7 @@ export default class Herdbook extends View {
     else if (this.stale && !this.error) this.read(cx);
     this.follow(live.find((s) => s.active)?.id);
     this.pointed(cx);
+    this.rest(cx);
     this.checkPlans(cx);
   }
 
@@ -294,6 +301,7 @@ export default class Herdbook extends View {
   point(cx, { id, by, terminal, alone }) {
     this.show(cx, id, { where: this.bring([id]), from: terminal, alone });
     this.target = id;
+    if (this.get(id)?.task.ask) this.see(cx, id); // a question you are shown has been looked at
     this.tell(cx, `${by} shows you this task`);
   }
 
@@ -312,6 +320,116 @@ export default class Herdbook extends View {
     const have = (list) => ids.every((id) => list.some((s) => s.id === this.get(id).space));
     if (this.place.scope !== "plan" && have(this.shown())) return {};
     return { scope: have(this.members().filter((s) => s.id === this.place.space)) ? "space" : have(this.members()) ? "project" : "all" };
+  }
+
+  // ---- what is new
+
+  // What agents added and you haven't looked at, in every project: `all` in the
+  // order of `u`, their `ids`, and which are still `unseen`. The one you just
+  // looked at is still among them until you move on. It goes through all tasks,
+  // so it is worked out once per list and not per redraw.
+  news() {
+    return this.keep("news", [this.spaces, this.place.space, this.lingering], () => {
+      const all = newTasks(this.spaces ?? [], this.place.space, this.lingering);
+      return { all, ids: new Set(all.map((n) => n.id)), unseen: new Set(all.filter((n) => n.task.new).map((n) => n.id)) };
+    });
+  }
+
+  // You have seen it: clicked, opened or rested on. Its mark stays while it is selected.
+  see(cx, id) {
+    const mark = this.get(id)?.task.new;
+    if (!mark || this.lingering?.id === this.real(id)) return;
+    this.lingering = { id: this.real(id), ...mark };
+    this.act(cx, () => ["seen", id], { quiet: true });
+  }
+
+  // Resting on a task with the keyboard here is looking at it. Passing it with
+  // an arrow key isn't, and neither is its being on screen.
+  rest(cx, id = this.list.is_focused() ? this.real(this.place.task) : null) {
+    const kept = this.lingering?.id;
+    if (kept && kept !== this.real(this.place.task) && kept !== this.place.open) this.lingering = null; // you moved on
+    if (id === this.looking?.id) return;
+    this.looking?.timer.cancel();
+    this.looking = this.news().unseen.has(id) ? { id, timer: cx.timer.after(REST, (cx) => { this.see(cx, id); cx.notify(); }) } : null;
+  }
+
+  // `u`: on to the next new one, wherever it is.
+  nextNew(cx) {
+    const news = this.news().all;
+    const next = news[(news.findIndex((n) => n.id === this.real(this.place.task)) + 1) % news.length];
+    if (!next) return this.tell(cx, "Nothing new");
+    this.goNew(cx, next.id);
+  }
+
+  goNew(cx, id) {
+    if (!this.get(id)) return;
+    const open = this.place.open ? id : null;
+    const where = this.bring([id]);
+    if (where.scope || open) this.go(cx, { ...where, open, task: id });
+    this.reveal(id, true);
+    this.target = id;
+    this.see(cx, id);
+    cx.notify();
+  }
+
+  // `⇧U`. It can be undone from the message, which ⌘Z can't.
+  allSeen(cx) {
+    if (!this.news().all.length) return this.tell(cx, "Nothing new");
+    this.lingering = null;
+    this.act(cx, () => ["seen", "--all"], { quiet: true, done: (r, cx) => this.tell(cx, r.ids.length ? `Marked ${r.ids.length} as seen` : "Nothing new", { unsee: r.ids.length ? r.ids : null }) });
+  }
+
+  unsee(cx, ids) {
+    this.act(cx, () => ["seen", "--back", ...ids], { quiet: true, done: (_r, cx) => this.tell(cx, "They are new again") });
+  }
+
+  // "3 new" at the head of the list. A click says what they are.
+  newPill(t) {
+    const n = this.news().all.length;
+    if (!n) {
+      if (this.menu?.by === "new") this.menu = null; // or the keys would go to a menu that nobody sees
+      return [];
+    }
+    const open = this.menu?.by === "new";
+    const button = div().id("new").h(21).px(7).gap(5).flex().flex_none().items_center().rounded(11).cursor_pointer().text_size(11.5).accessibility_label(`${n} new`)
+      .when(!open, (el) => el.tooltip("What agents added since you last looked")).bg(fade(blue(t), open ? "40" : "22")).hover((s) => s.bg(fade(blue(t), "40")))
+      .child(div().size(7).flex_none().rounded(3.5).bg(blue(t))).child(this.width / this.zoom() < NARROW ? String(n) : `${n} new`);
+    return [this.popover("new", button, t, () => this.newMenu()).flex_none()];
+  }
+
+  newMenu() {
+    const news = this.news().all;
+    const now = Date.now();
+    const shown = news.slice(0, Math.max(3, Math.min(12, Math.floor(((this.height || 600) - 170) / 40)))); // a menu doesn't scroll
+    const more = news.length - shown.length;
+    this.menu = {
+      by: "new", quick: true, title: "New", at: 0,
+      items: [
+        ...shown.map(({ id, task, space, by, at }) => ({ label: task.title, sub: [`${local(by, space.name)}${task.ask ? " asks" : ""}`, space.name, ago(at, now)].join(" · "), run: (cx) => this.goNew(cx, id) })),
+        ...(more > 0 ? [{ label: `${more} more`, key: "u", run: (cx) => this.nextNew(cx) }] : []),
+        { label: "Mark all as seen", key: "⇧U", chord: "shift-u", gap: true, run: (cx) => this.allSeen(cx) },
+      ],
+    };
+  }
+
+  // Which rows have a dot, and which a ring.
+  markNew(rows) {
+    const { ids } = this.news();
+    const flat = this.flat();
+    this.fresh = ids;
+    this.rings = this.keep("rings", [rows, ids, flat], () => (ids.size ? ringed(rows, this.spaces, ids, { flat }) : new Set()));
+  }
+
+  // The dot of something new, or the ring of what hides some. It takes no room,
+  // so no line moves, and it fades out.
+  newMark(row, t) {
+    const kind = this.fresh.has(row.id) ? "dot" : this.rings.has(row.id) ? "ring" : null;
+    if (kind) this.dotted.set(row.id, kind);
+    const had = this.dotted.get(row.id);
+    if (!had) return [];
+    const mark = div().id(`new-${row.id}`).absolute().left(gutter(row.depth) - 5).top(12).size(7).rounded(3.5)
+      .opacity(kind ? 1 : 0).transition("opacity", FADE);
+    return [had === "dot" ? mark.bg(blue(t)) : mark.border(1.5).border_color(blue(t)).bg(t.background)];
   }
 
   // ---- what agents highlight
@@ -609,6 +727,7 @@ export default class Herdbook extends View {
   // An agent that shows it, and not you, is `from` a terminal. It opens no second
   // pane next to a list that came for this `alone`.
   show(cx, id, { where, from, alone } = {}) {
+    if (!from) this.see(cx, id); // you opened it
     const go = (open) => this.go(cx, { ...where, open, task: id }, !from);
     if (this.beside()) return go(null);
     const here = panes().filter((p) => p.tab === this.tab() && p.terminal);
@@ -1080,6 +1199,7 @@ export default class Herdbook extends View {
   move(cx, id, how) {
     if (how === "nest" || how === "unnest" ? false : this.filtered(cx)) return;
     if (this.flat() || this.up(id)) return this.sorted(cx);
+    this.see(cx, id); // the command can't tell which of two that changed places you moved
     this.act(cx, () => {
       const args = keyMove(this.spaces, this.place.scope === "space" ? [] : this.members(), this.closed(), this.real(id), how, this.away());
       if (how === "nest" && args) this.unfold(args.at(-1));
@@ -1515,7 +1635,7 @@ export default class Herdbook extends View {
       const move = { down: 1, j: 1, up: -1, k: -1 }[k];
       if (move) this.menu.at = (this.menu.at + move + items.length) % items.length;
       else if (k === "enter" || k === "space") this.pick(cx, items[this.menu.at]);
-      else if (this.menu.quick && items.some((item) => item.key === k)) this.pick(cx, items.find((item) => item.key === k));
+      else if (this.menu.quick && items.some((item) => (item.chord ?? item.key) === k)) this.pick(cx, items.find((item) => (item.chord ?? item.key) === k));
       else if (k === "escape" || k === "left" || k === "?" || k === "shift-/") this.menu = null;
       return true;
     }
@@ -1586,7 +1706,7 @@ export default class Herdbook extends View {
     const keys = {
       ...Object.fromEntries([...Array(9).keys()].map((i) => [String(i + 1), onAsk((id) => this.choose(cx, id, i))])),
       0: onAsk((id) => this.tickOnly(cx, id, () => false)),
-      "cmd-enter": onAsk((id) => this.send(cx, id)), n: () => this.nextAsk(cx),
+      "cmd-enter": onAsk((id) => this.send(cx, id)), n: () => this.nextAsk(cx), u: () => this.nextNew(cx), "shift-u": () => this.allSeen(cx),
       down, j: down, up, k: up, left: out, h: out, right: into, l: into,
       home: () => to(0), end: () => go(rows.length - 1, -1),
       enter: add(false), "shift-enter": add(true),
@@ -1639,6 +1759,7 @@ export default class Herdbook extends View {
   press(e, cx, row) {
     this.list.focus();
     this.menu = null;
+    this.see(cx, row.id);
     if (e.click_count === 2) return this.rename(cx, row.id);
     this.place.task = row.id;
     const x = (e.local_position?.x ?? 0) / this.zoom();
@@ -1832,7 +1953,7 @@ export default class Herdbook extends View {
         .child(div().flex_none().child(here ? "⌘↩" : "⇧↩"))]);
   }
 
-  checkbox(task, t, { busy } = {}) {
+  checkbox(task, t, { busy, fresh } = {}) {
     if (busy) return icon("spinner", 14, t.muted).spin(900);
     if (isAsked(task)) {
       const box = div().size(14).flex_none().flex().items_center().justify_center().rounded(4).border_1().border_color(amber(t));
@@ -1845,7 +1966,7 @@ export default class Herdbook extends View {
     if (status === "landed") return box(t.ansi2).child(icon("check", 10, t.ansi2));
     if (status === "parked") return box(t.dim).child(icon("pause", 8, t.muted));
     if (isDone(task)) return box(t.border).bg(t.selected).child(icon(status === "dropped" ? "close" : "check", 10, t.muted));
-    return box(t.dim);
+    return box(fresh ? blue(t) : t.dim);
   }
 
   // ---- header, tabs and the strip at the bottom
@@ -1874,7 +1995,7 @@ export default class Herdbook extends View {
       tasks: above.map((task) => ({ label: task.title, go: (cx) => this.enter(cx, task.id) })),
     };
   }
-  enter(cx, id) { this.go(cx, { open: id, task: id }); }
+  enter(cx, id) { this.see(cx, id); this.go(cx, { open: id, task: id }); }
   closeText(cx) { this.go(cx, {}); }
 
   // The list of a task's project or space, with that task selected.
@@ -1943,6 +2064,7 @@ export default class Herdbook extends View {
           div().min_w(0).pl(up ? 4 : 0).truncate().font_semibold().child(name ?? "Tasks"),
           ...(scope === "space" && this.closed().has(space) ? [div().flex_none().pl(7).text_size(11.5).text_color(t.muted).child("closed")] : []),
         ]))
+      .children(this.newPill(t))
       .children(buttons);
   }
 
@@ -1973,6 +2095,7 @@ export default class Herdbook extends View {
         ...(note.undo && n >= 4 ? [this.link("undo-all", `Undo all ${n}`, t, (cx) => this.step(cx, "undo", true))] : []),
         ...(note.undo ? [this.link("undo", "Undo", t, (cx) => this.step(cx, "undo"))] : []),
         ...(note.redo ? [this.link("redo", "Redo", t, (cx) => this.step(cx, "redo"))] : []),
+        ...(note.unsee ? [this.link("unsee", "Undo", t, (cx) => this.unsee(cx, note.unsee))] : []),
       );
     }
     const hint = (key, label) => h_flex().flex_none().gap(4).child(div().text_color(t.foreground).child(key)).child(label);
@@ -2081,7 +2204,7 @@ export default class Herdbook extends View {
         .child(this.glow(row, t))
         .child(div().id(`tick-${id}`).h(28).flex_none().flex().items_center().cursor_pointer().accessibility_label(isAsked(task) ? "Answer" : done ? "Reopen" : "Finish").on_mouse_down("left", stop)
           .when(!isAsked(task) && Boolean(STATUSES[task.status][1]), (el) => el.tooltip(STATUSES[task.status].slice(0, 2).join(": ")))
-          .on_click((_e, cx) => { this.place.task = id; this.list.focus(); this.finish(cx, id); cx.notify(); }).child(this.checkbox(task, t, { busy })))
+          .on_click((_e, cx) => { this.place.task = id; this.list.focus(); this.finish(cx, id); cx.notify(); }).child(this.checkbox(task, t, { busy, fresh: this.fresh.has(id) })))
         .child(editing ? this.fields(t, line) : v_flex().flex_1().min_w(0).py(5)
           .child(h_flex().w_full().min_w(0).items_start().gap(6).line_height("18px").children(task.ask ? [div().flex_none().text_color(done ? t.dim : t.muted).child(`#${task.ask.num}`)] : []) // what agents call it
             .child(div().flex_1().min_w(0).text_color(done ? t.dim : task.status === "parked" ? t.muted : t.foreground).when(done, (el) => el.line_through()).child(task.title))).children(line))
@@ -2095,6 +2218,7 @@ export default class Herdbook extends View {
           .child(this.tools(row, this.tool(`edit-${id}`, "edit", "Edit", t, (cx) => this.rename(cx, id)),
             row.gone ? div().size(20).flex_none() : this.tool(`sub-${id}`, "plus", "New subtask", t, (cx) => this.draft(cx, { space: row.space, parent: id, after: null }))))))
       .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
+      .children(this.newMark(row, t))
       .when(to?.mode === "line" && to.after >= 0 && this.drawn[to.after]?.id === id, (el) => el.child(this.mark(to, t)))
       .when(to?.mode === "line" && to.after < 0 && this.drawn[0]?.id === id, (el) => el.child(this.mark(to, t, true)));
   }
@@ -2193,7 +2317,8 @@ export default class Herdbook extends View {
         .child(div().flex_1().min_w(0).truncate().when(id !== ASKS, (el) => el.pl(5)).font_semibold().child(row.name))
         .child(this.pill(row.count, t))
         .when(id === TODO && !this.closed().has(space), (el) => el.child(this.tool("add-todo", "plus", "New task", t, (cx) => this.draft(cx, { space, parent: null, after: null })))))
-      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)));
+      .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
+      .children(this.newMark(row, t));
   }
 
   // When it was last changed, created or finished, whichever it is sorted by.
@@ -2228,6 +2353,7 @@ export default class Herdbook extends View {
         .child(this.pill(row.count, t))
         .when(!row.gone, (el) => el.child(this.tool(`add-${row.id}`, "plus", "New task", t, (cx) => this.draft(cx, { space: row.id, parent: null, after: null })))))
       .when(!row.only, (el) => el.child(this.arrow(row, t)))
+      .children(this.newMark(row, t))
       .when(to?.mode === "line" && this.drawn[to.after]?.id === row.id, (el) => el.child(this.mark(to, t)));
   }
 
@@ -2645,9 +2771,10 @@ export default class Herdbook extends View {
     const { items, at, keys: list } = this.menu;
     return items.flatMap((item, i) => [...(item.gap ? [div().h(1).mx(9).my(4).flex_none().bg(t.border)] : []), h_flex().id(`item-${i}`).min_h(list ? 24 : 28).flex_none().px(9).gap(8).items_center().rounded(6).text_size(12.5)
       .when(!list, (el) => el.cursor_pointer().when(i === at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(cx, item)))
-      .child(h_flex().flex_1().min_w(0).gap(8).items_center()
-        .child(div().min_w(0).truncate().when(Boolean(item.about), (el) => el.flex_none()).text_color(list ? t.muted : t.foreground).child(item.label))
-        .when(Boolean(item.about), (el) => el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(item.about))))
+      .child(item.sub ? v_flex().flex_1().min_w(0).py(3).child(div().min_w(0).truncate().child(item.label)).child(div().min_w(0).truncate().text_size(11.5).line_height("16px").text_color(t.muted).child(item.sub))
+        : h_flex().flex_1().min_w(0).gap(8).items_center()
+          .child(div().min_w(0).truncate().when(Boolean(item.about), (el) => el.flex_none()).text_color(list ? t.muted : t.foreground).child(item.label))
+          .when(Boolean(item.about), (el) => el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(item.about))))
       .when(Boolean(item.on), (el) => el.child(icon("check", 12, t.muted)))
       .when(Boolean(item.key), (el) => el.child(div().flex_none().text_size(11.5).text_color(list ? t.foreground : t.muted).child(item.key)))]);
   }
@@ -2703,6 +2830,7 @@ export default class Herdbook extends View {
     const kinds = { [ASKS]: (row) => this.group(row, t, row === rows[0]), group: (row) => this.group(row, t, row === rows[0]), more: (row) => this.more(row, t), add: (row) => this.newLine(row.space, this.place.scope === "space" ? "New task" : `New task in ${this.spaces.find((s) => s.id === row.space)?.name}`, t), space: (row) => this.space(row, t, row === rows[0]), head: (row) => this.head(row, t, row === rows[0]), draft: (row) => this.draftRow(row, t), plan: (row) => this.planRow(row, t), task: (row) => this.task(row, t) };
     const draw = (row) => kinds[row.kind](row);
     this.lit = new Set(this.marked());
+    this.markNew(this.rows()); // kept, unlike the ones with a draft
     let range = this.view(rows, 300);
     const target = this.target ? rows.findIndex((r) => r.id === this.target) : -1;
     this.target = null;

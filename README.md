@@ -2,7 +2,7 @@
 
 A nested task list for the [Herdr](https://herdr.dev) desktop app, shared by you and your agents.
 
-> **Early days.** The `herdbook` command works and is tested. A first version of the panel runs in Herdr, with the plan and decisions. The history and what is new are still to come. See the [roadmap](docs/roadmap.md).
+> **Early days.** The `herdbook` command works and is tested. A first version of the panel runs in Herdr, with the plan and decisions. The history is still to come. See the [roadmap](docs/roadmap.md).
 
 A herd book is the register of a breed: every animal, and who it descends from. This one keeps tasks and what they descend from, one book for all your projects.
 

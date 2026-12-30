@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, chipped, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, chipped, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -514,6 +514,46 @@ test("by status: what waits, landed, is parked or was dropped", () => {
   // Every status has a group, and a group gives the status back.
   for (const status of Object.keys(STATUSES)) assert.equal(INTO[groupOf(at(1, status))], status === "dropped" ? "done" : status);
   assert.deepEqual(["Park “A”", "Drop “A”", "Landed: “A”", "Waiting on you: “A”"].map(past), ["Parked “A”", "Dropped “A”", "Landed: “A”", "Waiting on you: “A”"]);
+});
+
+test("what is new, this project's first and the latest first", () => {
+  const spaces = book();
+  const mark = (id, at) => { find(spaces, id).task.new = { by: "auth/builder", at }; };
+  mark("f", 1);
+  mark("d", 2);
+  mark("e", 3);
+  find(spaces, "g").task.new = null;
+  const far = spaces.find((s) => s.id === "other");
+  far.tasks.push(task("far", [], { new: { by: "other/builder", at: 9 } }));
+  assert.deepEqual(newTasks(spaces, "auth").map((n) => n.id), ["e", "d", "f", "far"]);
+  assert.deepEqual(newTasks(spaces, "other").map((n) => n.id), ["far", "e", "d", "f"]);
+  // One that was just looked at is still among them.
+  const seen = { id: "g", by: "auth/builder", at: 5 };
+  assert.deepEqual(newTasks(spaces, "auth", seen).map((n) => n.id), ["g", "e", "d", "f", "far"]);
+});
+
+test("what isn't listed puts a ring on the nearest row above it", () => {
+  const [auth, tide, docs] = book();
+  const spaces = [tide, auth, docs];
+  const rings = (rows, ids, how) => [...ringed(rows, spaces, new Set(ids), how)].join(" ");
+  const rows = (how) => rowsOf(spaces, { heads: true, ...how });
+  // All on screen, so nothing but dots.
+  assert.equal(rings(rows(), ["a", "d", "f"]), "");
+  assert.equal(rings(rows({ folded: new Set(["a"]) }), ["d"]), "a");
+  assert.equal(rings(rows({ folded: new Set(["c"]) }), ["d", "c"]), "c");
+  assert.equal(rings(rows({ folded: new Set(["tide"]) }), ["d", "e"]), "tide");
+  // Under a filter too. What leads to a match is listed.
+  assert.equal(rings(rows({ query: "task b" }), ["d", "e"]), "a tide");
+  // In a space that isn't on screen there is nothing to put it on.
+  assert.equal(rings(rowsOf([tide]), ["f"]), "");
+  // By status, the heading of its group, folded or not.
+  find(spaces, "d").task.status = "done";
+  const flat = (how) => statusRows(spaces, how);
+  assert.equal(rings(flat({ folded: new Set(["by:todo"]) }), ["b", "d"], { flat: true }), "by:todo");
+  assert.equal(rings(flat({ folded: new Set(["by:done"]) }), ["b", "d"], { flat: true }), "by:done");
+  // A question is listed with what waits on you, wherever it is kept.
+  Object.assign(find(spaces, "d").task, { status: "todo", ask: { options: [] }, assumed: null, answer: null });
+  assert.equal(rings(rows({ folded: new Set(["asks"]) }), ["d"]), "asks");
 });
 
 test("a time in a few letters", () => {

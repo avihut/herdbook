@@ -2,9 +2,12 @@
 //! [`Store::change`], which is what makes each of them undoable.
 
 use crate::backup;
+mod marks;
+
 use crate::book::{Book, Id, Importance, Slot, Status, Task};
 use crate::diff::{Diff, Outcome};
 use crate::tell::{self, Fate, Heard, Message, Sent};
+pub use marks::Mark;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -79,6 +82,15 @@ const MIGRATIONS: &[&str] = &[
         trouble text
     ) strict;
     create index told_due on told (due) where due is not null;
+",
+    "
+    create table mark (
+        task text primary key,
+        at integer not null,
+        by text not null,
+        ask integer not null,
+        seen integer
+    ) strict;
 ",
 ];
 
@@ -316,6 +328,10 @@ impl Store {
             return Ok(None);
         }
         save(&tx, &before, &after)?;
+        // Bringing something back from the history adds nothing new.
+        if by == "you" || hits.is_none() {
+            marks::note(&tx, &before, &after, by, now)?;
+        }
         let owes = owe(&tx, &before, &after, by, now)?;
         // What was undone before this can't be redone any more. It stays in
         // the history, where it can still be brought back by itself.
@@ -358,6 +374,8 @@ impl Store {
         let mut after = before.clone();
         let mut done = Stepped::default();
         let mut last = None;
+        // When the first and the latest of the changes were made.
+        let mut span: Option<(i64, i64)> = None;
         // Looked up anew each time: undoing a change that took back another
         // one by itself puts that one in effect again, so it comes next.
         while let Some((n, at, label, diff)) = next_step(&tx, by, back)? {
@@ -369,12 +387,16 @@ impl Store {
             done.ids.extend(diff.touched());
             done.labels.push(label);
             tx.execute("update change set state = ? where n = ?", params![to, n])?;
+            span = Some(span.map_or((at, at), |(a, b)| (a.min(at), b.max(at))));
             if !run {
                 break;
             }
             last = Some(at);
         }
         save(&tx, &before, &after)?;
+        if let Some((first, latest)) = span.filter(|_| run && back && by == "you") {
+            marks::restore(&tx, first - GAP, latest + GAP)?;
+        }
         let owes = owe(&tx, &before, &after, by, now)?;
         tx.commit()?;
         self.owes |= owes;

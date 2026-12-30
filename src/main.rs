@@ -25,7 +25,7 @@ use std::fmt::Write as _;
 use std::io::{IsTerminal, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use store::{HerdrSpace, Result, Space, Stepped, Store};
+use store::{HerdrSpace, Mark, Result, Space, Stepped, Store};
 
 /// A nested task list for the Herdr desktop app, shared by you and your agents.
 #[derive(Parser)]
@@ -217,6 +217,17 @@ enum Cmd {
     /// Show a movie or a page of a task in the browser. The panel runs this
     #[command(hide = true)]
     Play { id: Id, movie: String },
+    /// Note that you have looked at what is new. The panel runs this
+    #[command(hide = true)]
+    Seen {
+        ids: Vec<Id>,
+        /// Everything that is new
+        #[arg(long, conflicts_with_all = ["ids", "back"])]
+        all: bool,
+        /// Make these new again
+        #[arg(long)]
+        back: bool,
+    },
     /// Mark a task as in progress
     Start { id: Id },
     /// Finish a task, and everything under it
@@ -258,7 +269,8 @@ enum Cmd {
     Remove { id: Id },
     /// Take back your latest change. Never touches anybody else's
     Undo {
-        /// Every change you made without a pause of 10 seconds
+        /// Every change you made without a pause of 10 seconds. What was new and
+        /// got looked at during them is new again
         #[arg(long)]
         run: bool,
         /// Only this change, by its number in the history
@@ -785,6 +797,28 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 writeln!(out, "{}", json!({ "ids": ids, "became": became }))?;
             } else {
                 writeln!(out, "{text}")?;
+            }
+            return Ok(out);
+        }
+        Cmd::Seen { ids, all, back } => {
+            if at.by() != "you" {
+                return Err("only the person says what they have seen".into());
+            }
+            let mut ids = if back {
+                store.unsee(&ids)?
+            } else {
+                store.see((!all).then_some(&ids[..]), now)?
+            };
+            let book = store.book()?;
+            ids.retain(|id| book.get(id).is_some());
+            if cli.json {
+                let mut done = json!({ "ids": ids });
+                if cli.with_list {
+                    done["spaces"] = lists(store, None)?.into();
+                }
+                writeln!(out, "{done}")?;
+            } else {
+                writeln!(out, "{}", ids.len())?;
             }
             return Ok(out);
         }
@@ -1522,16 +1556,22 @@ fn stepped(
 fn lists(store: &Store, only: Option<&Id>) -> Result<Vec<Value>> {
     let book = store.book()?;
     let news = store.news()?;
+    let marks = store.marks()?;
     Ok((store.spaces()?.iter())
         .filter(|s| only.is_none_or(|id| *id == s.id))
         .map(|s| {
             json!({ "id": s.id, "name": s.name, "parent": s.parent, "herdr": s.herdr,
-                    "tasks": tree(&book, &news, &Slot::Space(s.id.clone())) })
+                    "tasks": tree(&book, &news, &marks, &Slot::Space(s.id.clone())) })
         })
         .collect())
 }
 
-fn tree(book: &Book, news: &HashMap<Id, String>, slot: &Slot) -> Vec<Value> {
+fn tree(
+    book: &Book,
+    news: &HashMap<Id, String>,
+    marks: &HashMap<Id, Mark>,
+    slot: &Slot,
+) -> Vec<Value> {
     (book.children(slot).iter())
         .filter_map(|id| {
             let found = book.get(id)?;
@@ -1540,7 +1580,10 @@ fn tree(book: &Book, news: &HashMap<Id, String>, slot: &Slot) -> Vec<Value> {
             if let Some(word) = news.get(id) {
                 task["told"] = word.clone().into();
             }
-            task["kids"] = tree(book, news, &Slot::Task(id.clone())).into();
+            if let Some(mark) = marks.get(id).filter(|m| m.shows(found)) {
+                task["new"] = json!({ "by": mark.by, "at": mark.at });
+            }
+            task["kids"] = tree(book, news, marks, &Slot::Task(id.clone())).into();
             Some(task)
         })
         .collect()
