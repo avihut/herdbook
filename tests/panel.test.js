@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, taskChoices, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, taskChoices, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -560,6 +560,43 @@ test("what isn't listed puts a ring on the nearest row above it", () => {
   // A question is listed with what waits on you, wherever it is kept.
   Object.assign(find(spaces, "d").task, { status: "todo", ask: { options: [] }, assumed: null, answer: null });
   assert.equal(rings(rows({ folded: new Set(["asks"]) }), ["d"]), "asks");
+});
+
+// Where `{` or `}` goes from each of these rows.
+const jumps = (rows, by, from) => from.map((id) => nextGroup(rows, id, by)?.id ?? null);
+
+test("{ and } go from group to group, and back to the top of this one first", () => {
+  const rows = rowsOf(project(book(), "tide"), { heads: true });
+  assert.equal(ids(rows), "tide a b c d e auth f g docs");
+  assert.deepEqual(jumps(rows, 1, ["tide", "a", "d", "e", "auth", "g", "docs"]), ["f", "f", "f", "f", "docs", "docs", null], "an empty one is reached at its heading, and at the end it stays");
+  assert.deepEqual(jumps(rows, -1, ["d", "a", "tide", "auth", "f", "g", "docs"]), ["a", null, null, "a", "a", "f", "f"]);
+  assert.deepEqual([nextGroup(rows, "g", -1).head, nextGroup(rows, "d", -1).head], ["auth", "tide"], "the heading to keep in sight");
+  assert.deepEqual([...jumps(rows, 1, [null]), ...jumps(rows, -1, ["gone"])], ["a", "a"], "with nothing selected, to the first");
+  const folded = rowsOf(project(book(), "tide"), { heads: true, folded: new Set(["auth"]) });
+  assert.deepEqual([...jumps(folded, 1, ["b"]), ...jumps(folded, -1, ["docs", "auth"])], ["auth", "auth", "a"]);
+});
+
+test("{ and } without headings, or with one that only says so", () => {
+  const space = (...tasks) => [{ id: "tide", name: "tide", parent: null, tasks }];
+  const flat = rowsOf(space(task("a"), task("b"), task("c")), {});
+  assert.deepEqual([...jumps(flat, -1, ["c", "a"]), ...jumps(flat, 1, ["a"])], ["a", null, null], "all of it is above the first heading");
+  const waiting = () => task("w", [], { status: "waiting" });
+  const asked = rowsOf(space(task("a"), task("b"), waiting()), {});
+  assert.deepEqual([...jumps(asked, 1, ["w"]), ...jumps(asked, -1, ["b", "a"])], ["a", "a", "w"]);
+  assert.deepEqual(jumps(rowsOf(space(waiting()), {}), 1, ["w"]), [null], "a heading that can't be selected, with nothing under it");
+});
+
+test("{ and } in the list by status and in the plan", () => {
+  const tasks = [task("x", [], { status: "doing" }), task("y"), task("y2"), task("z", [], { status: "done" })];
+  const by = (more) => statusRows([{ id: "tide", name: "tide", parent: null, tasks }], { sort: "created", space: "tide", ...more });
+  const rows = by({});
+  assert.equal(ids(rows), "by:doing x by:todo y y2 add by:done z");
+  assert.deepEqual([...jumps(rows, 1, ["x", "y2"]), ...jumps(rows, -1, ["z", "y2", "y"])], ["y", "z", "y", "y", "x"]);
+  const shut = by({ folded: new Set(["by:todo"]) });
+  assert.deepEqual([...jumps(shut, 1, ["x"]), ...jumps(shut, -1, ["z"])], ["by:todo", "by:todo"]);
+  const listed = planRows(plan(), "t", { all: true });
+  const row = (key) => planId("t", key);
+  assert.deepEqual([...jumps(listed, 1, [row("S1.2")]), ...jumps(listed, -1, [row("old"), row("S1.3")])], [row("old"), row("S1.1"), row("S1.1")]);
 });
 
 test("a time in a few letters", () => {

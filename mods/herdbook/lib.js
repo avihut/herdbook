@@ -322,6 +322,27 @@ function lines(rows) {
   return rows;
 }
 
+// ---- from group to group
+
+// Where `{` (`by` is -1) and `}` (1) go from the row `from`: { id, head }, or
+// null when there is no group that way. A group is what is under a heading, and
+// what is above the first one. Its top is its first row that can be selected,
+// else the heading: a folded or empty group. Back from inside a group is to the
+// top of that one first. `head` is the row to keep in sight.
+export function nextGroup(rows, from, by) {
+  const groups = [];
+  rows.forEach((row, i) => {
+    if (isHead(row) || !groups.length) groups.push({ at: i, top: null });
+    if (!isHead(row) && !row.only) groups.at(-1).top ??= i;
+  });
+  // A heading that only says so (`only`) can't be selected.
+  for (const g of groups) if (!rows[g.at].only) g.top ??= g.at;
+  const tops = groups.filter((g) => g.top !== null);
+  const i = rows.findIndex((r) => r.id === from);
+  const to = i < 0 ? tops[0] : by < 0 ? tops.findLast((g) => g.top < i) : tops.find((g) => g.at > i);
+  return to ? { id: rows[to.top].id, head: rows[to.at].id } : null;
+}
+
 // ---- the list by status
 
 export const TODO = "by:todo";

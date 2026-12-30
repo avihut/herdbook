@@ -62,7 +62,7 @@ async function settle() {
   }
   if (failed) { const e = failed; failed = null; throw e; }
 }
-const KEYS = { "?": "shift-/" };
+const KEYS = { "?": "shift-/", "{": "shift-[", "}": "shift-]" };
 async function press(...chords) {
   for (const k of chords) {
     panel.key({ key: k, keystroke: KEYS[k] ?? k, key_char: KEYS[k] ? k : undefined, modifiers: {} }, now());
@@ -456,6 +456,64 @@ test("in the pane beside, a click or staying there is looking at it, following t
   drawn("herdbook-read").on["on_mouse_down:left"]({}, now());
   await settle();
   assert.ok(!isNew(b), "clicked");
+});
+
+// ---- from group to group
+
+const selected = () => panel.at()?.task.title ?? panel.rows().find((r) => r.id === panel.place.task)?.name;
+
+test("{ and } go from group to group, and the heading stays in sight on the way up", async () => {
+  for (const [space, title] of [["s1", "Top"], ["s2", "One"], ["s2", "Two"], ["s4", "Else"]]) cli("--space", space, "add", title);
+  await reread();
+  await press(".", ".");
+  panel.select(id("Two"));
+  await press("{");
+  assert.equal(selected(), "One", "to the top of this group first");
+  await press("{");
+  assert.equal(selected(), "Top");
+  assert.equal(panel.scroll.asked.at(-1), 1, "the list scrolls to its heading, which is the first row");
+  await press("{");
+  assert.equal(selected(), "Top", "there is none before");
+  await press("}", "}", "}");
+  assert.equal(selected(), "Else");
+  panel.fold(id("auth"), true);
+  await press("{");
+  assert.equal(selected(), "auth", "folded, so its heading");
+  cli("start", id("Else"));
+  await reread();
+  await press("v"); // by status: what is in progress, then what is to do
+  panel.select(panel.rows().findLast((r) => r.kind === "task").id);
+  const todo = panel.rows().filter((r) => r.group === "by:todo" && r.kind === "task").map((r) => r.task.title);
+  await press("{");
+  assert.equal(selected(), todo[0]);
+  await press("{");
+  assert.equal(selected(), "Else");
+  await press("}");
+  assert.equal(selected(), todo[0]);
+  await press("?");
+  assert.match(words(), /Previous and next group\s+\{\s+\}/);
+});
+
+test("{ and } go from heading to heading in the plan, also from the pane", async () => {
+  const list = panel;
+  await withPlan(async () => {
+    await press(".", ".", ".", "d", "}");
+    assert.equal(titles().at(-1), "Rename the menu*");
+    await press("{");
+    assert.equal(panel.place.task, key("S1.1"));
+    await press("?");
+    assert.match(words(), /Previous and next heading\s+\{\s+\}/);
+    await press("escape", "d"); // hiding them again: it is remembered
+  });
+  host.panes = [...PANES, BESIDE];
+  panel = new Reader();
+  panel.init(null, now());
+  await settle();
+  panel.list.focus();
+  host.ran = [];
+  await press("{", "}");
+  assert.deepEqual(host.ran, [["herdbook.key {"], ["herdbook.key }"]]);
+  panel = list;
 });
 
 // Herdr stops a drawing that takes too long. There can be hundreds of tasks,

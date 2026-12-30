@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, pickFiles, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, STATUSES, statusRows, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, STATUSES, statusRows, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -38,7 +38,7 @@ const SCOPES = { space: "This space", project: "Project", all: "All", plan: "Pla
 const COLORS = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
 const KEYS = [
-  ["Move between tasks", "↑ ↓  or  j k"], ["Fold, or go to the parent", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
+  ["Move between tasks", "↑ ↓  or  j k"], ["Previous and next group", "{  }"], ["Fold, or go to the parent", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
   ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Add a description while you type a title", "⇧↩"],
   ["Next question for you", "n"], ["Next new task", "u"], ["Mark all new tasks as seen", "⇧U"], ["Clear the highlight", "x"], ["Choose or tick an option, send the answer", "1 2 3  ⌘↩"], ["None of them, where you can tick several", "0"],
   ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"], ["Labels", "t"], ["Waits for another task", "w"],
@@ -47,7 +47,7 @@ const KEYS = [
   ["Next tab", "."], ["Back and forward", "[  ]"], ["Filter", "/"], ["Back to the terminal", "esc"],
 ];
 const PLAN_KEYS = [
-  ["Move between rows", "↑ ↓  or  j k"], ["Fold, or go to the heading", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
+  ["Move between rows", "↑ ↓  or  j k"], ["Previous and next heading", "{  }"], ["Fold, or go to the heading", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
   ["Make it a task, or go to its task", "m"], ["Read all of it", "o  or  ↩"], ["Show finished rows", "d"], ["Undo and redo", "⌘Z  ⇧⌘Z"],
   ["Next tab", "."], ["Back and forward", "[  ]"], ["Filter", "/"], ["Back to the terminal", "esc"],
 ];
@@ -413,7 +413,7 @@ export default class Herdbook extends View {
   newMenu() {
     const news = this.news().all;
     const now = Date.now();
-    const shown = news.slice(0, Math.max(3, Math.min(12, Math.floor(((this.height || 600) - 170) / 40)))); // a menu doesn't scroll
+    const shown = news.slice(0, Math.max(3, Math.min(12, Math.floor(((this.height || 600) - 170) / 40)))); // the keyboard doesn't scroll a menu
     const more = news.length - shown.length;
     this.menu = {
       by: "new", quick: true, title: "New", at: 0,
@@ -1895,6 +1895,12 @@ export default class Herdbook extends View {
     const go = (j, by) => to(rows[j]?.only ? j + by : j);
     const down = () => go(i < 0 ? 0 : Math.min(rows.length - 1, i + 1), 1);
     const up = () => go(Math.max(0, i - 1), -1);
+    const jump = (by) => () => {
+      const at = nextGroup(rows, this.place.task, by);
+      if (!at) return;
+      this.select(at.id);
+      if (by < 0) this.target = at.head; // on the way up, or its heading would be left above
+    };
     const out = () => {
       if (this.place.open) return this.travel(cx, "back");
       if (row?.open && row.kids && !this.finding) return this.fold(row.id, true);
@@ -1939,6 +1945,7 @@ export default class Herdbook extends View {
       0: onAsk((id) => this.tickOnly(cx, id, () => false)),
       "cmd-enter": onAsk((id) => this.send(cx, id)), n: () => this.nextAsk(cx), u: () => this.nextNew(cx), "shift-u": () => this.allSeen(cx),
       down, j: down, up, k: up, left: out, h: out, right: into, l: into,
+      "{": jump(-1), "}": jump(1),
       home: () => to(0), end: () => go(rows.length - 1, -1),
       enter: add(false), "shift-enter": add(true),
       space: onTask((id) => this.finish(cx, id)), s: onTask((id) => this.startStop(cx, id)), "shift-s": onTask((id) => this.statusMenu(id)), e: onTask((id) => (open ? this.compose(cx, id) : this.rename(cx, id))),

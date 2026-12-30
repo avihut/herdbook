@@ -321,7 +321,7 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 
 ## Keyboard
 
-Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits, `t` labels, `w` waits for another, `s` says that it is in progress, `⇧S` has every status. `?` lists them all. What the keyboard does takes effect at once, without animation.
+Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). `{` and `}` go to the previous and next group: a space, what waits on you, a status in the list by status, a heading of the plan. They land on its first task, or on its heading when it is folded or empty. From inside a group, `{` goes to the top of that one first, and at either end of the list they stay. Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits, `t` labels, `w` waits for another, `s` says that it is in progress, `⇧S` has every status. `?` lists them all. What the keyboard does takes effect at once, without animation.
 
 ## The outline, or by status
 
