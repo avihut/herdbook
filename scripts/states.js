@@ -235,6 +235,7 @@ export const pane = {
   "pane: an error": reads(question.id, (v) => { v.note = { text: "“How long…” has an answer already", bad: true }; }),
   "pane: options with pictures": reads(drawnOptions.id),
   "pane: a note with Markdown": also(noted),
+  "pane: an answer that is held up": reads(question.id, (v) => changed(v, question, { status: "done", finished: now - 9000, told: "soon", answer: { option: 0, choice: question.ask.options[0].title, text: null, by: "you" } })),
   "pane: a text with links": (v) => { linked(v); v.wanted = reading.id; },
   "pane: inside other tasks": (v) => { states["a long title, far down"](v); v.place.open = null; v.wanted = deep.id; },
   "pane: long names, and no color": (v) => {

@@ -6,7 +6,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
 import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
 import { BIN, DIR } from "./config.js";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, brief, closedSpaces, cut, DONE, each, fade, find, fitted, gist, groupOf, guess, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isHead, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, over, past, pictureOf, pieces, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, putTask, readable, rowsOf, short, SORTS, STATUSES, statusRows, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -466,6 +466,17 @@ export default class Herdbook extends View {
       // Herdr draws only what is on screen, so this ends when the panel is hidden.
       cx.timer.after(FRESH, (cx) => { if (this.place.scope === "plan") cx.notify(); });
     });
+  }
+
+  // Says why an answer isn't there yet, once it should be.
+  awaited(cx) {
+    const { task } = this.get(this.place.open) ?? {};
+    if (task?.told !== "soon") return;
+    const at = (task.finished ?? task.changed) + HELD;
+    const left = at - Date.now();
+    if (left <= 0 || this.expected === at) return;
+    this.expected = at;
+    cx.timer.after(left + 50, (cx) => cx.notify());
   }
 
   // Which row of which plan this is, or was made from.
@@ -2254,8 +2265,8 @@ export default class Herdbook extends View {
     const running = agents().some((a) => a.address === task.ask.from?.id);
     const { waiting } = nextAsk(this.members().filter((s) => !this.closed().has(s.id)), id);
     const busy = this.acting.has(id);
-    const text = [...(!open && !task.answer ? ["Closed without an answer"] : []), whereabouts(task, running)].filter(Boolean).join(" · ");
-    return h_flex().min_h(46).flex_none().pl(16).pr(10).gap(10).items_center().border_t(1).border_color(t.border)
+    const text = [...(!open && !task.answer ? ["Closed without an answer"] : []), whereabouts(task, running, Date.now())].filter(Boolean).join(" · ");
+    return h_flex().min_h(46).flex_none().pl(16).pr(10).py(7).gap(10).items_center().border_t(1).border_color(t.border)
       .child(div().flex_1().min_w(0).text_size(12).line_height("16px").text_color(t.muted).child(text))
       .when(!open, (el) => el.child(this.link("take-back", task.answer ? "Take it back" : "Reopen", t, (cx) => this.act(cx, () => ["reopen", id], { id }))))
       .when(!open && waiting > 0, (el) => el.child(this.button("next", `Next, ${waiting} left`, "n", t, (cx) => this.nextAsk(cx))))
@@ -2511,6 +2522,7 @@ export default class Herdbook extends View {
 
   render(cx) {
     this.tick(cx);
+    this.awaited(cx);
     const { painted } = this;
     if (painted) cx.timer.after(PAINT, () => painted());
     this.painted = null;

@@ -164,8 +164,12 @@ export function gist(task) {
   return went ? `${short(ask.by)} went with “${went.title}”` : `${short(ask.by)} ${ask.by === "you" ? "ask" : "asks"}${n ? `, ${n} option${n > 1 ? "s" : ""}` : ""}`;
 }
 
+// ms: an answer that is on its way for longer than this is held up. Herdr types
+// nothing into a chat that has unsent text in it.
+export const HELD = 5000;
+
 // Where an answer is now. `running`: whether the asker still is.
-export function whereabouts(task, running) {
+export function whereabouts(task, running, now = 0) {
   const { by, from } = task.ask;
   const who = short(by);
   if (by === "you") return "";
@@ -175,7 +179,7 @@ export function whereabouts(task, running) {
     return running ? `Goes back to ${who}` : `${who} isn't running any more`;
   }
   return {
-    soon: `Going to ${who} in a moment`, later: `Waiting until ${who} can hear it`,
+    soon: now - (task.finished ?? task.changed) > HELD ? `Held up, maybe by unsent text in ${who}’s chat` : `Going to ${who} in a moment`, later: `Waiting until ${who} can hear it`,
     missed: `${who} isn't there any more, and wasn't told`, told: `${who} knows`,
   }[task.told] ?? "";
 }

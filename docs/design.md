@@ -165,10 +165,10 @@ Questions without an answer, and tasks with that status, are in a group at the t
 
 ### How an agent hears of it
 
-- **The answer is typed into the terminal that asked,** as `<herdbook task="k3f">Answer to #12 …</herdbook>`, at once. Herdr itself holds it for three seconds after the last key or click in that terminal, and longer while you have something unsent there.
+- **The answer is typed into the terminal that asked,** as `<herdbook task="k3f">Answer to #12 …</herdbook>`, at once. Herdr itself holds it for three seconds after the last key or click in that terminal, and longer while you have something unsent there. Then the pane says after five seconds what may hold it up.
 - The tag is there because the text arrives as if a person had typed it. Herdr marks what one agent tells another with `<hc from="t7">…</hc>` in the same way. A title or a note can't end the tag, so nobody can add a message to it in another's name.
 - Undoing it reopens the question and tells the agent. It may have acted on the answer by then: undo can't help that.
-- An agent that has nothing else to do runs `herdbook wait 12` and gets the answer there. Then nothing is typed.
+- An agent that runs `herdbook wait 12` gets the answer there, and nothing is typed. So nothing can hold it up. The skill tells agents to do this in the background as soon as they have asked.
 - It is typed only while an agent of that name, or in that space, still runs in the terminal. In a shell, the text would be a command. If nobody is there, the pane says so.
 - An agent that is busy with a question of its own hears it as soon as it can. Until then the pane says that it waits.
 - What each asker was last told is kept beside the list, not in it. So an undo can't make the list and the agent disagree: the two are compared after every change, and the difference is sent.

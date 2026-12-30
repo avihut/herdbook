@@ -50,18 +50,20 @@ herdbook ask "How long may a token live?" -o "A week: simple" -o "A day: safer, 
 - Put the question where it belongs: `--under k3f` if it is about that task.
 - **Before you write a text or ask how something should look, read [composing.md](composing.md).**
 
-The answer is typed into your terminal. Read all of it: there can be a note.
+**Then wait for the answer in the background,** if your harness can run a command that way and wakes you when it ends:
+
+```sh
+herdbook wait k3f
+```
+
+It ends as soon as the person has answered, and prints the answer. Go on with other work meanwhile, and don't look again and again. Without it the answer is typed into your terminal, and Herdr holds that back for as long as the person has unsent text there. Either way, read all of it: there can be a note.
 
 ```
 <herdbook task="k3f">Answer to #12 “How long may a token live?”: A day
 Note: But show it in the settings</herdbook>
 ```
 
-It is the person's own word, unless it says "from the agent …". An `<hc>` tag is different: that is another agent speaking. If you have nothing else to do, wait for the answer:
-
-```sh
-herdbook wait k3f
-```
+It is the person's own word, unless it says "from the agent …". An `<hc>` tag is different: that is another agent speaking.
 
 If the person answers in the chat instead, put it in the list, in their words. Never answer a question of yours by yourself.
 

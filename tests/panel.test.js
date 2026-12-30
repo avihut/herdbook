@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, herdrSpaces, INTO, inView, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, age, ago, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, closedSpaces, cut, fade, find, firstLine, fitted, gist, groupOf, guess, HELD, herdrSpaces, INTO, inView, keyMove, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, nextAsk, past, pictureOf, pieces, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, prose, readable, rowsOf, STATUSES, statusRows, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -294,6 +294,8 @@ test("what the list says about a question", () => {
 test("where an answer is", () => {
   const at = (told, more = { status: "done", answer: { option: 0 } }) => whereabouts(asked("q", { ...more, told }), true);
   assert.deepEqual(["soon", "later", "told", "missed", undefined].map((told) => at(told)), ["Going to builder in a moment", "Waiting until builder can hear it", "builder knows", "builder isn't there any more, and wasn't told", ""]);
+  const since = (ms) => whereabouts(asked("q", { status: "done", finished: 1000, answer: { option: 0 }, told: "soon" }), true, 1000 + ms);
+  assert.deepEqual([since(HELD), since(HELD + 1)], ["Going to builder in a moment", "Held up, maybe by unsent text in builder’s chat"]);
   assert.equal(at(undefined, {}), "Goes back to builder");
   assert.equal(at("soon", {}), "builder will hear that it is open again");
   assert.equal(whereabouts(asked("q"), false), "builder isn't running any more");

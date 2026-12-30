@@ -1235,7 +1235,10 @@ fn hint(task: &book::Task) -> String {
             on.title
         ),
         (None, Some(_)) => {
-            format!("The answer will be typed into this terminal. {wait} waits for it.\n")
+            format!(
+                "Run {wait} in the background to get the answer at once. Otherwise it is typed \
+                 into this terminal, as soon as nobody is typing there.\n"
+            )
         }
         (None, None) => format!("{wait} waits for the answer and prints it.\n"),
     }

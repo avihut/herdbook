@@ -1769,6 +1769,34 @@ test("Markdown in options and notes", async () => {
   assert.equal(drawn(`body-${id}-answer/0`).kids[0], "Not **now**  \nbut soon");
 });
 
+test("an answer that is held up says why", async () => {
+  const id = ask("How long?", "-o", "A week", "-o", "A day");
+  await reread();
+  panel.select(id);
+  await press("o");
+  await press("1");
+  writeFileSync(HOLD, "");
+  await press("cmd-enter");
+  const { notify } = drawing;
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  try {
+    panel.expected = null; // its timer runs on the real clock
+    assert.match(words(), /Going to \S+ in a moment/);
+    let drawn = 0;
+    drawing.notify = () => drawn++;
+    mock.timers.tick(task(id).finished + 5000 - Date.now());
+    assert.equal(drawn, 0);
+    mock.timers.tick(100);
+    assert.equal(drawn, 1, "by itself, without a click");
+    assert.match(words(), /Held up, maybe by unsent text in \S+’s chat/);
+  } finally {
+    drawing.notify = notify;
+    mock.timers.reset();
+    rmSync(HOLD);
+  }
+  await shows(/builder knows/);
+});
+
 test("a row's buttons show where the pointer is", async () => {
   const [a, b] = ["One", "Two"].map((title) => JSON.parse(cli("--space", "s2", "add", title)).id);
   await reread();
