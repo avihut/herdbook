@@ -2,6 +2,7 @@ mod book;
 mod diff;
 mod herdr;
 mod links;
+mod movies;
 mod ops;
 mod pictures;
 mod plan;
@@ -11,6 +12,7 @@ mod tell;
 
 use book::{Book, Id, Importance, Slot, Status, Terminal};
 use clap::{Parser, Subcommand};
+use movies::Movie;
 use pictures::Shelf;
 use serde_json::{Value, json};
 use std::cell::OnceCell;
@@ -119,11 +121,16 @@ enum Cmd {
         /// Go on with this option for now. Whoever answers can still change it
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
         assume: Option<u16>,
-        /// What an option looks like, as 1=shot.png. Give it once for each
+        /// What an option looks like, as 1=shot.png, or how it moves, as 1=steps.mp4.
+        /// Give it once for each. PNG, JPEG or MP4, 10 MB at most
         #[arg(long, value_name = "N=FILE", value_parser = numbered)]
         picture: Vec<(usize, PathBuf)>,
+        /// The picture that an option's movie is shown by, as 1=last.png
+        /// [default: the movie's last one, taken with ffmpeg]
+        #[arg(long, value_name = "N=FILE", value_parser = numbered)]
+        still: Vec<(usize, PathBuf)>,
         /// What there is to know, in Markdown. - reads what is piped in.
-        /// Pictures in it, ![caption](shot.png), are copied and shown
+        /// Pictures and movies in it, ![caption](shot.png), are copied and shown
         #[arg(long, value_name = "FILE")]
         file: Option<PathBuf>,
         /// Ask about this task, or ask a question anew
@@ -177,6 +184,9 @@ enum Cmd {
     /// Write a file about a task, which the panel lets you drop into a chat
     #[command(hide = true)]
     Refer { id: Id },
+    /// Play a movie of a task in the browser. The panel runs this
+    #[command(hide = true)]
+    Play { id: Id, movie: String },
     /// Mark a task as in progress
     Start { id: Id },
     /// Finish a task, and everything under it
@@ -295,6 +305,7 @@ impl Cmd {
             Self::Show { id }
             | Self::Focus { id }
             | Self::Refer { id }
+            | Self::Play { id, .. }
             | Self::Start { id }
             | Self::Done { id }
             | Self::Reopen { id }
@@ -635,6 +646,16 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 file + "\n"
             });
         }
+        Cmd::Play { id, movie } => {
+            let book = store.book()?;
+            let task = book.get(&id).ok_or_else(|| ops::missing(&id))?;
+            let page = movies::page(shelf, &id, &task.title, &playing(task, shelf, &movie)?)?;
+            movies::open(&page)?;
+            if cli.json {
+                writeln!(out, "{}", json!({ "id": id, "page": page }))?;
+            }
+            return Ok(out);
+        }
         Cmd::Focus { id } => {
             let book = store.book()?;
             let title = &book.get(&id).ok_or_else(|| ops::missing(&id))?.title;
@@ -827,6 +848,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             recommend,
             assume,
             picture,
+            still,
             file,
             task,
             number,
@@ -846,10 +868,17 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             let assumed = index(assume);
             let options = options.iter().map(|o| ops::choice(o));
             let mut options = options.collect::<Result<Vec<_>>>()?;
-            for (n, file) in picture {
+            for (n, file) in &picture {
                 let option = (options.get_mut(n - 1))
                     .ok_or_else(|| format!("--picture {n}: there is no option {n}"))?;
-                option.picture = Some(shelf.keep(&file)?);
+                let still = still.iter().find(|(of, _)| of == n);
+                let kept = shelf.keep_either(file, still.map(|(_, still)| still.as_path()))?;
+                (option.picture, option.movie) = (Some(kept.picture), kept.movie);
+            }
+            if let Some((n, _)) =
+                (still.iter()).find(|(n, _)| !picture.iter().any(|(of, _)| of == n))
+            {
+                return Err(format!("--still {n}: option {n} has no movie, see --picture").into());
             }
             let question = ops::Question {
                 from: at.terminal(),
@@ -1209,6 +1238,9 @@ fn question(task: &book::Task, shelf: &Shelf) -> String {
         if let Some(picture) = &option.picture {
             out += &format!("   Picture: {}\n", shelf.path(picture));
         }
+        if let Some(movie) = &option.movie {
+            out += &format!("   Movie: {}\n", shelf.path(movie));
+        }
     }
     if let Some(answer) = &task.answer {
         out += &format!("\nAnswer from {}: {}\n", answer.by, answer.gist());
@@ -1219,11 +1251,54 @@ fn question(task: &book::Task, shelf: &Shelf) -> String {
     out
 }
 
-/// What an agent should do after asking.
+/// The movies that go on one page: the one asked for, and if it is an option's,
+/// those of the other options beside it. Nothing plays that the task doesn't name.
+fn playing(task: &book::Task, shelf: &Shelf, movie: &str) -> Result<Vec<Movie>> {
+    let ask = task.ask.as_ref();
+    let options: Vec<_> = (ask.iter().flat_map(|a| &a.options).enumerate())
+        .filter_map(|(i, o)| {
+            Some(Movie {
+                title: format!("{}. {}", i + 1, o.title),
+                note: match ask.and_then(|a| a.recommended) == Some(i) {
+                    true => "Recommended",
+                    false => "",
+                },
+                file: o.movie.clone()?,
+                still: o.picture.clone(),
+            })
+        })
+        .collect();
+    if options.iter().any(|m| m.file == movie) {
+        return Ok(options);
+    }
+    let named = shelf.movies(task.body.as_deref().unwrap_or_default());
+    let found = named.into_iter().find(|(_, file, _)| file == movie);
+    let (title, file, still) = found.ok_or("this task has no such movie")?;
+    Ok(vec![Movie {
+        title,
+        note: "",
+        file,
+        still,
+    }])
+}
+
+/// What an agent should do after asking, and what becomes of its movies.
 fn hint(task: &book::Task) -> String {
     let Some(ask) = &task.ask else {
         return String::new();
     };
+    let movies = ask.options.iter().filter(|o| o.movie.is_some()).count();
+    let shown = match movies {
+        0 => "",
+        1 => "The movie is shown by a picture, and plays in the browser with a click.\n",
+        _ => {
+            "The movies are shown by pictures, and play side by side in the browser with a click.\n"
+        }
+    };
+    shown.to_string() + &next(task, ask)
+}
+
+fn next(task: &book::Task, ask: &book::Ask) -> String {
     let wait = format!("`herdbook wait {}`", ask.num);
     match (task.option(task.assumed), &ask.from) {
         (Some(on), Some(_)) => format!(

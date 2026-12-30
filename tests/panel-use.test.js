@@ -1754,6 +1754,60 @@ test("pictures in a text, and of options", async () => {
   assert.match(words(), /Picture: As it is/);
 });
 
+test("a movie plays in the browser", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "herdbook-movies-"));
+  const file = (name, bytes) => { writeFileSync(join(dir, name), bytes); return join(dir, name); };
+  const still = Buffer.alloc(24); still.write("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1"); still.writeUInt32BE(100, 16); still.writeUInt32BE(200, 20);
+  const [last, one, two, body] = [file("last.png", still), ...["one", "two", "body"].map((n) => file(`${n}.mp4`, `\0\0\0\x18ftypisom ${n}`))];
+  file("notes.md", `![Now](body.mp4){still=last.png}`);
+  const id = ask("Which motion?", "-o", "Slide", "-o", "Fade", "--picture", `1=${one}`, "--still", `1=${last}`, "--picture", `2=${two}`, "--still", `2=${last}`, "--file", join(dir, "notes.md"));
+  // Stands in for the browser.
+  const opened = join(dir, "opened");
+  for (const name of ["open", "xdg-open"]) writeFileSync(join(dir, name), `#!/bin/sh\necho "$1" >> "${opened}"\n`, { mode: 0o755 });
+  const { PATH } = process.env;
+  process.env.PATH = `${dir}:${PATH}`;
+  const list = panel;
+  try {
+    host.home = join(DIR, "..");
+    await reread();
+    panel.select(id);
+    await press("o");
+    const plays = async (go) => {
+      go();
+      const mine = panel;
+      assert.ok(mine.playing, "it says that it is on its way");
+      while (mine.playing) await new Promise((go) => setTimeout(go, 5));
+      const page = readFileSync(readFileSync(opened, "utf8").trim().split("\n").at(-1), "utf8");
+      return [...page.matchAll(/<b>(.*?)<\/b>/g)].map((m) => m[1]);
+    };
+    const click = (i) => drawn(`picture-${i}`).on.on_click({}, now());
+    assert.deepEqual(await plays(() => click(1)), ["1. Slide", "2. Fade"], "all options, to be compared");
+    assert.deepEqual(await plays(() => click(2)), ["Now"], "one in the text plays by itself");
+    assert.equal(host.overlays.length, 0);
+
+    await press("c");
+    const { props } = host.overlays.pop();
+    host.props = { ...props, overlay: "o1" };
+    panel = new Look();
+    panel.init(null, now());
+    panel.render(now());
+    panel.size = { width: 1600, height: 900 };
+    assert.match(words(), /Play in the browser p/);
+    assert.deepEqual(await plays(() => panel.key({ keystroke: "p" }, now())), ["1. Slide", "2. Fade"]);
+    assert.equal(panel.trouble, null);
+    execFileSync(BIN, ["--dir", DIR, "body", id], { input: "Without it" });
+    panel.at = 2;
+    panel.play(now());
+    while (panel.playing) await new Promise((go) => setTimeout(go, 5));
+    assert.match(words(), /this task has no such movie/);
+  } finally {
+    process.env.PATH = PATH;
+    host.props = host.home = null;
+    panel = list;
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test("Markdown in options and notes", async () => {
   const id = ask("How long?", "-o", "A week: **simple**, see https://x.example/a", "-o", "A day: safer", "-o", "Never: use `refresh`", "-o", "Later: <b>");
   await reread();

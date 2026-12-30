@@ -161,7 +161,7 @@ Questions without an answer, and tasks with that status, are in a group at the t
 - The group sorts itself, so nothing can be moved into it or within it. A row can still be dragged [into a chat](#into-a-chat).
 - It folds like a space. In a tab with a single space, the other tasks get a heading, "Tasks". When nothing waits, there is neither.
 - The View menu can switch the group off. Then everything stays where it is kept and can be moved, and `n` still goes through what waits.
-- An option can have a [picture](#pictures). `c` shows them large, side by side or one at a time, and `1` `2` `3` choose there too.
+- An option can have a [picture](#pictures) or a [movie](#movies). `c` shows them large, side by side or one at a time. `p` plays the movies, and `1` `2` `3` choose there too.
 
 ### How an agent hears of it
 
@@ -184,6 +184,14 @@ What an option says and what a note says is Markdown too. A new line in a note s
 - PNG and JPEG, up to 10 MB. A file that is missing or is something else is an error, and the agent hears of it at once.
 - A copy is named after what is in it and its size. So the same picture is there only once, and its place is kept while it is read. The panel draws nothing that has another name, and shows any other image as a link.
 - A picture is never drawn larger than it is. A click shows it large.
+
+### Movies
+
+- Herdr's mods can't play any. So a task shows a still of the movie, with a button on it that opens a page in the browser. Movies come into a task as pictures do: `![The new page](steps.mp4)`, or `--picture 2=steps.mp4` for an option. MP4 only, since every browser plays it.
+- The still is the movie's last picture, which is how a movie leaves off. `ffmpeg` takes it when the movie is copied. Without it, or for another moment, the agent gives one: `{still=last.png}` after it, or `--still 2=last.png`. An agent that gives none hears at once that it has to.
+- The page plays the movies of all options side by side, since they are there to be compared. They start together, play once at their real speed, and stop on their last picture. `space` stops and goes on, `R` starts again, `S` plays at a quarter of the speed, and `←` `→` go picture by picture. All of them follow one clock. Nothing plays by itself if the system asks for less motion.
+- The page is a file beside the list and loads nothing but the movies and stills there. What an agent wrote is only ever text in it. `herdbook play` plays no movie that the task doesn't name.
+- Nobody tells the agent whether you watched it.
 
 ### Links
 

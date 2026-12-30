@@ -1,15 +1,19 @@
 // A task's pictures, large: what its options look like side by side, or one
-// picture by itself. The list and the pane open it, and hand it what to show.
-import { View, div, image } from "gpui-kit";
+// picture by itself. The list and the pane open it, and hand it what to show. Of
+// a movie it has the still, and the browser plays it.
+import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button } from "gpui-base";
-import { closeOverlay, props, run, settings, shared, theme } from "herdr";
+import { closeOverlay, exec, props, run, settings, shared, theme } from "herdr";
 import { fade, fitted } from "./lib.js";
 
 export default class Look extends View {
   init(_props, cx) {
-    const { all = [], at = null, folder, id, list, open, overlay, title } = props() ?? {};
-    this.all = all; // every picture: { file, width, height, label, option }
+    const { all = [], at = null, command, folder, id, list, open, overlay, title } = props() ?? {};
+    this.all = all; // every picture: { file, width, height, label, option, movie }
     this.at = at; // which of them shows. null: the options, side by side
+    this.command = command; // what runs herdbook
+    this.playing = null; // the movie that is on its way to the browser
+    this.trouble = null; // why it didn't get there
     this.folder = folder;
     this.id = id;
     this.list = list; // the name of the mod that has the list
@@ -31,12 +35,31 @@ export default class Look extends View {
   // The list knows what may be chosen, and keeps it until it is sent.
   choose(option) { if (this.open && option !== undefined) run(`${this.list}.key ${option + 1}`); }
 
+  // What a click on "Play" is about: this one, or the first of those side by side.
+  movie() { return this.at === null ? this.options.find((p) => p.movie)?.movie : this.all[this.at]?.movie; }
+
+  play(cx, movie = this.movie()) {
+    if (!movie || this.playing) return;
+    this.playing = movie;
+    this.trouble = null;
+    cx.spawn(async (cx) => {
+      try {
+        const [bin, ...args] = this.command;
+        const r = await exec(bin, [...args, "play", this.id, movie]);
+        if (r.code !== 0) this.trouble = r.stderr.trim().replace(/^herdbook: /, "") || `herdbook stopped with ${r.code}`;
+      } catch (e) { this.trouble = String(e?.message ?? e); }
+      this.playing = null;
+      cx.notify();
+    });
+  }
+
   key(e, cx) {
     const k = e.keystroke;
     if (k === "left" || k === "h") this.step(-1);
     else if (k === "right" || k === "l") this.step(1);
     else if (k === "c" && this.options.length > 1) this.at = this.at === null ? 0 : null;
     else if (k === "c" || k === "escape") this.close();
+    else if (k === "p" && this.movie()) this.play(cx);
     else if (this.options.some((p) => String(p.option + 1) === k)) this.choose(Number(k) - 1);
     else return;
     cx.stop_propagation();
@@ -45,7 +68,16 @@ export default class Look extends View {
 
   button(id, label, key, t, onClick) {
     return Button.new(id).h(28).px(10).gap(8).flex().flex_none().items_center().rounded(7).border_1().border_color(t.border).text_size(12).font_medium().cursor_pointer().hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { onClick(); cx.notify(); }).child(label).child(div().text_size(11).text_color(t.muted).child(key));
+      .on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label).child(div().text_size(11).text_color(t.muted).child(key));
+  }
+
+  badge({ movie }, w, h) {
+    const size = Math.min(64, w - 8, h - 8);
+    const busy = this.playing === movie;
+    const icon = svg(`mods/${this.list}/${busy ? "spinner" : "play"}.svg`).size(size * 0.45).flex_none().text_color("#ffffff");
+    return h_flex().absolute().left(0).top(0).w(w).h(h).items_center().justify_center()
+      .child(div().id(`play-${movie}`).size(size).rounded_full().flex().items_center().justify_center().bg("#000000b0").cursor_pointer().hover((s) => s.bg("#000000d8")).accessibility_label("Play in the browser").tooltip("Play in the browser")
+        .on_click((_e, cx) => { cx.stop_propagation(); this.play(cx, movie); cx.notify(); }).child(busy ? icon.spin(900) : icon));
   }
 
   one(p, t, room, height, onClick) {
@@ -56,9 +88,9 @@ export default class Look extends View {
       .when(Boolean(onClick), (el) => el.cursor_pointer().when(!chosen, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => { onClick(); cx.notify(); }))
       .child(h_flex().max_w(room - 24).gap(8).items_center()
         .when(p.option !== undefined, (el) => el.child(div().size(18).flex_none().flex().items_center().justify_center().rounded(5).border_1().border_color(chosen ? t.accent : t.border).text_size(11).text_color(t.muted).child(String(p.option + 1))))
-        .child(div().min_w(0).line_height("19px").font_semibold().child(p.label || "Picture"))
+        .child(div().min_w(0).line_height("19px").font_semibold().child(p.label || (p.movie ? "Movie" : "Picture")))
         .when(Boolean(p.note), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(p.note))))
-      .child(div().w(w + 2).h(h + 2).flex_none().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(t.hover).child(image(`${this.folder}/${p.file}`).w(w).h(h)));
+      .child(div().relative().w(w + 2).h(h + 2).flex_none().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(t.hover).child(image(`${this.folder}/${p.file}`).w(w).h(h)).when(Boolean(p.movie), (el) => el.child(this.badge(p, w, h))));
   }
 
   body(t) {
@@ -79,9 +111,11 @@ export default class Look extends View {
     return v_flex().id("herdbook-look").on_size_change((size, cx) => { this.size = size; cx.notify(); }).size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
       .child(h_flex().h(46).flex_none().pl(18).pr(10).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(this.title ?? "Pictures"))
+        .when(Boolean(this.movie()), (el) => el.child(this.button("play", "Play in the browser", "p", t, (cx) => this.play(cx))))
         .when(!side && this.all.length > 1, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(`${this.at + 1} of ${this.all.length}`)).child(this.button("before", "Previous", "←", t, () => this.step(-1))).child(this.button("next", "Next", "→", t, () => this.step(1))))
         .when(this.options.length > 1, (el) => el.child(this.button("side", side ? "One at a time" : "Side by side", "c", t, () => { this.at = side ? 0 : null; })))
         .child(this.button("close", "Close", "esc", t, () => this.close())))
+      .when(Boolean(this.trouble), (el) => el.child(div().w_full().flex_none().px(18).py(8).border_b(1).border_color(t.border).text_size(12).line_height("17px").text_color(t.blocked).child(this.trouble)))
       .child(this.body(t));
   }
 }

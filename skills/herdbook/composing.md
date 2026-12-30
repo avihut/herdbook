@@ -25,13 +25,25 @@ herdbook ask "Where does the warning go?" -o "A line under the title" -o "A butt
 
 The person sees them large and side by side with `c`.
 
+## If it is about how something moves, let it move
+
+```sh
+herdbook ask "How does the panel come in?" -o "Slide" -o "Fade" --picture 1=slide.mp4 --picture 2=fade.mp4 --file notes.md
+```
+
+- The panel shows the last picture of each movie. A click opens a page in the browser that plays all options together, once, and can repeat, slow down and go picture by picture.
+- MP4, 10 MB at most, the same size and length for all options. A second of stillness before and after makes it easier to follow.
+- The last picture is taken with ffmpeg. If it isn't installed, or another moment says more, give the picture yourself: `--still 1=slide.png`.
+- Say in words what differs too. Not everybody opens the movie before answering.
+
 ## Markdown
 
 Texts, what an option says after its colon, and notes can have links, lists, `code` and **bold**. The app's font hardly shows bold, so don't rely on it. Titles are plain: there the marks show as they are.
 
-## Pictures and links in a text
+## Pictures, movies and links in a text
 
 - `![What to look at](shot.png)`, on a line of its own. The picture is copied, so the file can go afterwards.
+- `![What to look at](steps.mp4)` for a movie, with `{still=steps.png}` right after it if it should be shown by a picture of your own.
 - `[the issue](https://…)`, with words that say what is behind it. Its title and picture show when the pointer rests on it.
 - Say so if only the person can open a page.
 

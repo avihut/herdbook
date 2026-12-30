@@ -88,6 +88,9 @@ pub struct Choice {
     /// What it looks like: the name of a copy, see `pictures`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// The movie that the picture is of, the name of a copy too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

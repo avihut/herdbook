@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src file: 'self'; img-src file: 'self'; style-src 'nonce-{once}'; script-src 'nonce-{once}'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width">
+<title>{title}</title>
+<style nonce="{once}">
+  :root { color-scheme: light dark; --back: light-dark(#fff, #0b0b0c); --text: light-dark(#18181b, #f4f4f5); --quiet: light-dark(#6b6b73, #9a9aa3); --line: light-dark(#e4e4e7, #2a2a2e); --lift: light-dark(#f4f4f5, #1a1a1d); --accent: light-dark(#1f6fd6, #4d9bff); }
+  * { box-sizing: border-box; margin: 0; }
+  body { height: 100vh; display: flex; flex-direction: column; background: var(--back); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  h1 { padding: 16px 20px 0; font-size: 16px; font-weight: 600; text-align: center; text-wrap: balance; }
+  main { flex: 1; min-height: 0; display: flex; justify-content: safe center; gap: 24px; padding: 14px 20px; overflow-x: auto; }
+  figure { flex: 0 1 auto; min-width: 180px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  figcaption { text-align: center; }
+  figcaption b { font-weight: 600; }
+  figcaption span { color: var(--quiet); }
+  video { min-height: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--lift); }
+  footer { display: flex; justify-content: center; align-items: center; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--line); }
+  button { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; transition: background-color 120ms ease-out; }
+  button:active { background: var(--line); }
+  button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  button kbd { margin-left: 6px; color: var(--quiet); font: inherit; font-size: 12px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input { width: min(280px, 30vw); accent-color: var(--accent); }
+  output { width: 9ch; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  @media (hover: hover) and (pointer: fine) { button:hover { background: var(--lift); } }
+  @media (max-width: 720px) { footer { flex-wrap: wrap; } }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+</style>
+<h1>{title}</h1>
+<main>
+{figures}</main>
+<footer>
+  <button id="play">Play<kbd>space</kbd></button>
+  <button id="again">Again<kbd>R</kbd></button>
+  <button id="slow" aria-pressed="false">Quarter speed<kbd>S</kbd></button>
+  <button id="back" aria-label="One picture back">‹<kbd>←</kbd></button>
+  <button id="on" aria-label="One picture on">›<kbd>→</kbd></button>
+  <input id="at" type="range" min="0" max="1000" value="0" aria-label="Place in the movie">
+  <output id="time">0.00 s</output>
+</footer>
+<script nonce="{once}">
+  // Several movies start together and are moved together, to be compared.
+  const all = [...document.querySelectorAll("video")];
+  const by = (id) => document.getElementById(id);
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const longest = () => Math.max(0, ...all.map((v) => v.duration || 0));
+  const lead = () => all.reduce((a, b) => ((b.duration || 0) > (a.duration || 0) ? b : a));
+  const running = () => all.some((v) => !v.paused && !v.ended);
+  let picture = Infinity; // how long one stays, in seconds: the shortest of all movies
+  let rate = 1;
+
+  const show = () => {
+    by("play").firstChild.data = running() ? "Pause" : "Play";
+    by("at").value = longest() ? (1000 * lead().currentTime) / longest() : 0;
+    by("time").value = `${lead().currentTime.toFixed(2)} s`;
+  };
+  const stop = () => all.forEach((v) => v.pause());
+  // One that is shorter waits on its last picture.
+  const start = () => { for (const v of all) { v.playbackRate = rate; if (!v.ended) v.play().catch(() => {}); } };
+  const go = (time) => { for (const v of all) v.currentTime = Math.min(time, v.duration || 0); };
+  const again = () => { go(0); start(); };
+  const toggle = () => { if (running()) stop(); else if (all.every((v) => v.ended)) again(); else start(); };
+  const step = (by) => {
+    stop();
+    // Before anything was seen, rather twice the same picture than one left out.
+    const long = Math.min(picture, longest()) === picture ? picture : 1 / 60;
+    const last = Math.max(0, Math.round(longest() / long) - 1);
+    const now = Math.min(last, Math.floor(lead().currentTime / long + 0.01));
+    const to = (Math.min(last, Math.max(0, now + by)) + 0.5) * long; // its middle, or rounding shows the one beside it
+    for (const v of all) v.currentTime = Math.min(to, Math.max(0, (v.duration || 0) - long / 2));
+  };
+  const slow = () => {
+    rate = rate === 1 ? 0.25 : 1;
+    by("slow").setAttribute("aria-pressed", rate !== 1);
+    for (const v of all) v.playbackRate = rate;
+  };
+
+  for (const v of all) {
+    for (const what of ["play", "pause", "ended", "seeked", "loadedmetadata"]) v.addEventListener(what, show);
+    // How long a picture stays is nowhere to be read, only to be seen.
+    let before = null;
+    const seen = (_now, { mediaTime }) => {
+      const long = mediaTime - before;
+      if (before !== null && long > 0.001) picture = Math.min(picture, long);
+      before = mediaTime;
+      v.requestVideoFrameCallback(seen);
+    };
+    v.requestVideoFrameCallback?.(seen);
+  }
+  const tick = () => { if (running()) show(); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+
+  const does = { play: toggle, again, slow, back: () => step(-1), on: () => step(1) };
+  for (const id in does) by(id).addEventListener("click", does[id]);
+  by("at").addEventListener("input", () => { stop(); go((by("at").value / 1000) * longest()); });
+  const keys = { " ": toggle, r: again, s: slow, ArrowLeft: does.back, ArrowRight: does.on };
+  addEventListener("keydown", (e) => {
+    const does = !e.metaKey && !e.ctrlKey && !e.altKey && keys[e.key];
+    if (!does || (e.key === " " && e.target.tagName === "BUTTON")) return;
+    e.preventDefault();
+    does();
+  });
+
+  // Once by itself, when somebody looks. A browser may open a page behind another.
+  const first = () => {
+    if (document.hidden) return;
+    document.removeEventListener("visibilitychange", first);
+    if (!calm) start();
+  };
+  document.addEventListener("visibilitychange", first);
+  first();
+</script>
+</html>

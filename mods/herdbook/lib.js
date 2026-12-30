@@ -158,7 +158,7 @@ export function answerLabel(task, answer) {
 export function gist(task) {
   const { ask, answer } = task;
   if (answer) return `→ ${answer.choice ?? firstLine(answer.text)}`;
-  if (!isAsked(task)) return firstLine(task.body) || (pieces(task.body).length ? "Picture" : "");
+  if (!isAsked(task)) return firstLine(task.body) || (pieces(task.body).map((p) => (p.movie ? "Movie" : "Picture"))[0] ?? "");
   const went = assumed(task);
   const n = ask.options.length;
   return went ? `${short(ask.by)} went with “${went.title}”` : `${short(ask.by)} ${ask.by === "you" ? "ask" : "asks"}${n ? `, ${n} option${n > 1 ? "s" : ""}` : ""}`;
@@ -685,14 +685,16 @@ export const initial = (who) => ([...short(who)][0] ?? "?").toUpperCase();
 
 // Only a copy that the command made and named is ever drawn: see pictures.rs.
 const KEPT = "[0-9a-f]{16}-(\\d{1,5})x(\\d{1,5})\\.(?:png|jpg)";
+const MOVIE = "[0-9a-f]{16}\\.mp4"; // it can't be drawn, so its still is
 const CAPTION = "((?:(?!\\]\\().)*)";
-const shown = new RegExp(`!\\[${CAPTION}\\]\\((${KEPT})\\)`, "g");
+const shown = new RegExp(`!\\[${CAPTION}\\]\\((?:(${KEPT})\\)|(${MOVIE})\\)\\{still=(${KEPT})\\})`, "g");
 const named = new RegExp(`^${KEPT}$`);
-const captions = new RegExp(`!\\[${CAPTION}\\]\\([^)]*\\)`, "g");
+const film = new RegExp(`^${MOVIE}$`);
+const captions = new RegExp(`!\\[${CAPTION}\\]\\([^)]*\\)(?:\\{still=[^}]*\\})?`, "g");
 
-export function pictureOf(file, label = "") {
+export function pictureOf(file, label = "", movie = null) {
   const size = named.exec(file ?? "");
-  return size && { file, label: label.trim(), width: Number(size[1]), height: Number(size[2]) };
+  return size && { file, label: label.trim(), width: Number(size[1]), height: Number(size[2]), ...(film.test(movie ?? "") ? { movie } : {}) };
 }
 
 // A text in the order it is drawn: pieces of Markdown, and pictures. One with a
@@ -712,7 +714,7 @@ export function pieces(body) {
   for (const line of (body ?? "").split("\n")) {
     const mark = /^\s*(```|~~~)/.exec(line)?.[1];
     if (mark && (!fence || fence === mark)) fence = fence ? null : mark;
-    const here = fence || mark ? [] : [...line.matchAll(shown)].map(([, label, file]) => pictureOf(file, label));
+    const here = fence || mark ? [] : [...line.matchAll(shown)].map(([, label, file, , , movie, still]) => pictureOf(file ?? still, label, movie));
     const rest = here.length ? line.replace(shown, "$1") : line;
     const alone = here.length && !line.replace(shown, "").trim();
     if (alone || (!fence && !line.trim() && waiting.length)) flush();

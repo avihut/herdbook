@@ -38,7 +38,7 @@ const KEYS = [
   ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Add a description while you type a title", "⇧↩"],
   ["Next question for you", "n"], ["Clear the highlight", "x"], ["Choose an option, send the answer", "1 2 3  ⌘↩"],
   ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"],
-  ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["See its pictures large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
+  ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["See its pictures and movies large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"],
   ["Outline, or by status", "v"], ["Grouping and sorting", "⇧V"], ["Hide finished tasks", "d"],
   ["Next tab", "."], ["Back and forward", "[  ]"], ["Filter", "/"], ["Back to the terminal", "esc"],
 ];
@@ -65,6 +65,12 @@ const folder = () => DIR ?? `${appHome()}/memory`; // where the list is
 const amber = (t) => (t.is_dark ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
 const marker = (t) => (t.is_dark ? "#4da3ff" : "#1f7ae0"); // what an agent highlights
 const stop = (_e, cx) => cx.stop_propagation();
+// Over the still of a movie: a click plays it.
+const playBadge = (w, h, busy) => {
+  const size = Math.min(44, w - 8, h - 8);
+  return h_flex().absolute().left(0).top(0).w(w).h(h).items_center().justify_center()
+    .child(div().size(size).rounded_full().flex().items_center().justify_center().bg("#000000b0").child(busy ? icon("spinner", size * 0.45, "#ffffff").spin(900) : icon("play", size * 0.45, "#ffffff")));
+};
 // On a very busy computer, Herdr may never say what became of something. Whatever
 // waits for that would wait forever.
 const within = (cx, ms, what) => new Promise((go, fail) => {
@@ -2223,7 +2229,7 @@ export default class Herdbook extends View {
     return ask.options.map((option, i) => {
       const on = chosen === i;
       const tag = task.assumed === i ? `${short(ask.by)} went with this` : ask.recommended === i ? "Recommended" : null;
-      const look = pictureOf(option.picture, option.title);
+      const look = pictureOf(option.picture, option.title, option.movie);
       const at = this.pictures(task).findIndex((p) => p.option === i);
       return v_flex().id(`option-${i}`).w_full().flex_none().gap(9).px(11).py(9).rounded(9).border_1().border_color(on ? t.accent : t.input).bg(on ? fade(t.accent, "24") : fade(t.hover, "00"))
         .when(open, (el) => el.cursor_pointer().when(!on, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => this.choose(cx, id, i)))
@@ -2233,7 +2239,7 @@ export default class Herdbook extends View {
           .child(h_flex().w_full().items_start().gap(8).child(div().flex_1().min_w(0).line_height("18px").font_semibold().child(option.title))
             .when(Boolean(tag), (el) => el.child(div().flex_none().text_size(11.5).line_height("18px").text_color(task.assumed === i ? amber(t) : t.muted).child(tag))))
           .when(Boolean(option.text), (el) => el.child(div().w_full().min_w(0).text_size(12.5).text_color(t.muted).child(this.inBrief(`${id}-option-${i}`, option.text, t, { height: "18px", selectable: false }))))))
-        .when(Boolean(look), (el) => el.child(this.picture(look, at, t, this.room() - 24, () => this.look(id))));
+        .when(Boolean(look), (el) => el.child(this.picture(look, at, t, this.room() - 24, (cx) => this.showOne(cx, id, look))));
     });
   }
 
@@ -2313,15 +2319,35 @@ export default class Herdbook extends View {
   picture(one, i, t, room, onClick) {
     const { w, h } = fitted(one, room - 2, TALL);
     const path = shelf();
-    if (!path) return this.small(t, `Picture${one.label ? `: ${one.label}` : ""}`);
-    return div().id(`picture-${i}`).w(w + 2).h(h + 2).flex_none().rounded(7).overflow_hidden().border_1().border_color(t.border).bg(t.hover).cursor_pointer().hover((s) => s.border_color(t.muted)).accessibility_label(one.label || "Picture")
+    const { movie } = one;
+    const what = movie ? "Movie" : "Picture";
+    if (!path) return this.small(t, `${what}${one.label ? `: ${one.label}` : ""}`);
+    return div().id(`picture-${i}`).relative().w(w + 2).h(h + 2).flex_none().rounded(7).overflow_hidden().border_1().border_color(t.border).bg(t.hover).cursor_pointer().hover((s) => s.border_color(t.muted)).accessibility_label(`${movie ? "Play in the browser: " : ""}${one.label || what}`)
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); cx.notify(); })
-      .child(image(`${path}/${one.file}`).w(w).h(h));
+      .child(image(`${path}/${one.file}`).w(w).h(h))
+      .when(Boolean(movie), (el) => el.child(playBadge(w, h, this.playing === movie)).tooltip("Play in the browser"));
+  }
+
+  // A picture shows large. A movie plays, and those of the other options with it.
+  showOne(cx, id, one, at = null) {
+    if (one.movie) this.play(cx, id, one.movie);
+    else this.look(id, at);
+  }
+
+  // Herdr can't play it, so a page in the browser does.
+  play(cx, id, movie) {
+    if (this.playing) return;
+    this.playing = movie;
+    cx.spawn(async (cx) => {
+      try { await this.call(cx, ["play", id, movie]); } catch (e) { this.tell(cx, e.message, { bad: true }); }
+      this.playing = null;
+      cx.notify();
+    });
   }
 
   // All of a task's pictures: what its options look like, then those in its text.
   pictures(task) {
-    const options = (task.ask?.options ?? []).flatMap((o, option) => { const one = pictureOf(o.picture, o.title); return one ? [{ ...one, option, note: task.ask.recommended === option ? "Recommended" : null }] : []; });
+    const options = (task.ask?.options ?? []).flatMap((o, option) => { const one = pictureOf(o.picture, o.title, o.movie); return one ? [{ ...one, option, note: task.ask.recommended === option ? "Recommended" : null }] : []; });
     return [...options, ...pieces(task.body).filter((p) => p.file)];
   }
 
@@ -2330,7 +2356,7 @@ export default class Herdbook extends View {
     const { task } = this.get(id) ?? {};
     const all = task ? this.pictures(task) : [];
     if (!all.length || !shelf()) return;
-    const props = { list: NAME, folder: shelf(), id, title: task.title, all, at, open: isAsked(task) };
+    const props = { list: NAME, folder: shelf(), id, title: task.title, all, at, open: isAsked(task), command: [BIN, ...(DIR ? ["--dir", DIR] : [])] };
     openOverlay({ mod: LOOK, kind: "dialog", width: 0.94, height: 0.92, props });
   }
 
@@ -2344,7 +2370,7 @@ export default class Herdbook extends View {
     return pieces(task.body).flatMap((piece, i) => {
       if (!piece.file) return this.written(i ? `${task.id}-${i}` : task.id, piece, t);
       const at = before + n++;
-      return v_flex().gap(5).py(3).child(this.picture(piece, at, t, this.room(), () => this.look(task.id, at))).when(Boolean(piece.label), (el) => el.child(this.small(t, piece.label)));
+      return v_flex().gap(5).py(3).child(this.picture(piece, at, t, this.room(), (cx) => this.showOne(cx, task.id, piece, at))).when(Boolean(piece.label), (el) => el.child(this.small(t, piece.label)));
     });
   }
 

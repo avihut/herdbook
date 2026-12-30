@@ -170,6 +170,7 @@ pub fn choice(text: &str) -> Result<Choice> {
         title,
         text: why.filter(|w| !w.is_empty()),
         picture: None,
+        movie: None,
     })
 }
 

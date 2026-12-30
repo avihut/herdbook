@@ -890,6 +890,95 @@ fn pictures_are_kept_beside_the_list() {
 }
 
 #[test]
+fn movies_play_in_the_browser() {
+    let dir = desk();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend([8u32.to_be_bytes(), 4u32.to_be_bytes()].concat());
+    let last = file("last.png", &png);
+    let movie = |n: &str| {
+        file(
+            &format!("{n}.mp4"),
+            format!("\0\0\0\x18ftyp {n}").as_bytes(),
+        )
+    };
+    let (one, two) = (movie("one"), movie("two"));
+    let ask = |more: &[&str]| {
+        let start = ["--space", "auth", "ask", "Which <b>?", "-o", "Slide: a"];
+        raw(
+            &dir,
+            &[&start[..], &["-o", "Fade", "-o", "None"], more].concat(),
+        )
+    };
+    let n = |n: usize, path: &str| format!("{n}={path}");
+    let (first, second, still) = (n(1, &one), n(2, &two), n(1, &last));
+    let other = n(2, &last);
+    let given = ["--picture", &first, "--still", &still, "--picture", &second];
+    let both = [&given[..], &["--still", &other, "--recommend", "2"]].concat();
+    let asked = String::from_utf8(ask(&both).stdout).unwrap();
+    assert!(asked.contains("play side by side"), "{asked}");
+    for path in [&one, &two, &last] {
+        std::fs::remove_file(path).unwrap();
+    }
+    let shown = ok(&dir, &["--space", "auth", "show", "1"]);
+    assert_eq!(shown.matches("-8x4.png").count(), 2, "{shown}");
+    let task: Value =
+        serde_json::from_str(&ok(&dir, &["--space", "auth", "--json", "show", "1"])).unwrap();
+    let (id, name) = (&task["id"], &task["ask"]["options"][1]["movie"]);
+    let (id, name) = (id.as_str().unwrap(), name.as_str().unwrap());
+
+    // Stands in for the browser.
+    let opened = dir.path().join("opened");
+    for name in ["open", "xdg-open"] {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!("#!/bin/sh\necho \"$1\" > \"{}\"\n", opened.display());
+        let path = file(name, script.as_bytes());
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:/usr/bin:/bin", dir.path().display());
+    let play = |movie: &str| {
+        let mut c = command(&dir, &["play", id, movie]);
+        c.env("PATH", &path).output().unwrap()
+    };
+    assert!(play(name).status.success());
+    let page = std::fs::read_to_string(std::fs::read_to_string(&opened).unwrap().trim()).unwrap();
+    assert_eq!(page.matches("<video").count(), 2, "both, to be compared");
+    assert!(page.contains("<b>2. Fade</b> <span>Recommended</span>"));
+    assert!(page.contains("Which &lt;b&gt;?") && !page.contains("Which <b>"));
+
+    std::fs::remove_file(&opened).unwrap();
+    for no in ["0123456789abcdef.mp4", "../../herdbook.db", "/etc/hosts"] {
+        let out = play(no);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            !out.status.success() && err.contains("no such movie"),
+            "{err}"
+        );
+    }
+    assert!(!opened.exists(), "only what the task names is played");
+
+    let (one, last) = (n(1, &movie("one")), n(1, &file("last.png", &png)));
+    for (more, why) in [
+        (vec!["--picture", &last, "--still", &last], "only a movie"),
+        (vec!["--still", &last], "option 1 has no movie"),
+        (vec!["--picture", &one], "picture"),
+        (vec!["--picture", &one, "--still", &one], "PNG"),
+    ] {
+        let out = ask(&more);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            !out.status.success() && err.contains(why),
+            "{more:?}: {err}"
+        );
+    }
+    assert!(!list(&dir).contains("#2"), "nothing was asked then");
+}
+
+#[test]
 fn numbers_count_per_project() {
     let dir = desk();
     ok(&dir, &["spaces", "--add", "flaky"]);

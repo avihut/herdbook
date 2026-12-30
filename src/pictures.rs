@@ -2,7 +2,11 @@
 //! agent's screenshot is often gone by the time somebody looks. So each picture
 //! that a text names is copied to a folder beside the list, and the text then
 //! names the copy. Nothing else is ever drawn.
+//!
+//! A movie is copied too, see `movies`. The app can't play one, so it comes with
+//! a picture of it: `![caption](steps.mp4){still=last.png}`.
 
+use crate::movies;
 use crate::store::Result;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,6 +14,15 @@ use std::path::{Path, PathBuf};
 const LARGEST: u64 = 10 * 1024 * 1024;
 /// Drawn, every pixel takes four bytes of the app's memory.
 const MOST_PIXELS: u64 = 40_000_000;
+
+const TOO_LARGE: &str = "it can have 10 MB at most";
+
+/// The names of copies.
+pub struct Kept {
+    /// The picture, or what a movie is shown by.
+    pub picture: String,
+    pub movie: Option<String>,
+}
 
 pub struct Shelf(PathBuf);
 
@@ -22,31 +35,59 @@ impl Shelf {
     /// from what is in it, so the same picture is there only once, and from its
     /// size, so the place for it is known before it is read.
     pub fn keep(&self, from: &Path) -> Result<String> {
+        self.keep_bytes(&read(from)?)
+            .map_err(|e| format!("{}: {e}", from.display()).into())
+    }
+
+    /// Copies what an option shows or a text names. A movie needs a picture to
+    /// be shown by. Without one it is its last, which is how a movie leaves off.
+    pub fn keep_either(&self, from: &Path, still: Option<&Path>) -> Result<Kept> {
         let no = |why: &str| format!("{}: {why}", from.display());
-        let file = std::fs::File::open(from).map_err(|e| no(&e.to_string()))?;
-        if !file.metadata()?.is_file() {
-            return Err(no("not a file").into());
+        let bytes = read(from)?;
+        if !movies::is_movie(&bytes) {
+            if still.is_some() {
+                return Err(no("only a movie needs a still").into());
+            }
+            let picture = self.keep_bytes(&bytes).map_err(|e| no(&e.to_string()))?;
+            return Ok(Kept {
+                picture,
+                movie: None,
+            });
         }
-        let mut bytes = Vec::new();
-        file.take(LARGEST + 1).read_to_end(&mut bytes)?;
-        self.keep_bytes(&bytes)
-            .map_err(|e| no(&e.to_string()).into())
+        let picture = match still {
+            Some(still) => self.keep(still)?,
+            None => {
+                let last = movies::last_picture(from).map_err(|e| no(&e.to_string()))?;
+                self.keep_bytes(&last).map_err(|e| no(&e.to_string()))?
+            }
+        };
+        let movie = format!("{:016x}.mp4", sum(&bytes));
+        self.put(&movie, &bytes)?;
+        Ok(Kept {
+            picture,
+            movie: Some(movie),
+        })
     }
 
     pub fn keep_bytes(&self, bytes: &[u8]) -> Result<String> {
         if bytes.len() as u64 > LARGEST {
-            return Err("a picture can have 10 MB at most".into());
+            return Err(TOO_LARGE.into());
         }
-        let (kind, width, height) =
-            measure(bytes).ok_or("only PNG and JPEG pictures can be shown")?;
+        let (kind, width, height) = measure(bytes)
+            .ok_or("only PNG and JPEG pictures can be shown, and MP4 movies can be played")?;
         if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MOST_PIXELS {
             return Err(format!("{width} × {height} is no size to show").into());
         }
         let name = format!("{:016x}-{width}x{height}.{kind}", sum(bytes));
-        let to = self.0.join(&name);
+        self.put(&name, bytes)?;
+        Ok(name)
+    }
+
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        let to = self.0.join(name);
         match std::fs::read(&to) {
-            Ok(there) if there == bytes => return Ok(name),
-            Ok(_) => return Err("another picture has its name".into()),
+            Ok(there) if there == bytes => return Ok(()),
+            Ok(_) => return Err("another file has its name".into()),
             Err(_) => std::fs::create_dir_all(&self.0)?,
         }
         // Whoever looks finds all of it or nothing.
@@ -54,33 +95,67 @@ impl Shelf {
         let part = self.0.join(format!(".{name}.{}.{:?}", me.0, me.1));
         std::fs::write(&part, bytes)?;
         std::fs::rename(&part, &to)?;
-        Ok(name)
+        Ok(())
     }
 
-    /// Keeps every picture a text names. `base` is where its paths start.
+    /// Keeps every picture and movie a text names. `base` is where its paths
+    /// start.
     pub fn keep_all(&self, text: &str, base: &Path) -> Result<String> {
-        each(text, |target| {
-            if target.contains("://") && !target.starts_with("file://")
-                || target.starts_with("data:")
-                || self.has(target)
-            {
-                return Ok(None);
-            }
+        let find = |target: &str| {
             let path = target.strip_prefix("file://").unwrap_or(target);
             let path = match (path.strip_prefix("~/"), std::env::home_dir()) {
                 (Some(rest), Some(home)) => home.join(rest),
                 _ => base.join(path),
             };
             let plain = PathBuf::from(path.to_string_lossy().replace("%20", " "));
-            self.keep(if path.exists() { &path } else { &plain })
-                .map(Some)
+            if path.exists() { path } else { plain }
+        };
+        each(text, |named| {
+            let Named { target, still, .. } = *named;
+            if target.contains("://") && !target.starts_with("file://")
+                || target.starts_with("data:")
+            {
+                return Ok(None);
+            }
+            let there = |name: &str| self.has(name).then(|| self.0.join(name));
+            let shown = still.map_or(!is_movie_name(target), |s| there(s).is_some());
+            if there(target).is_some() && shown {
+                return Ok(None);
+            }
+            let path = |name: &str| there(name).unwrap_or_else(|| find(name));
+            let kept = self.keep_either(&path(target), still.map(path).as_deref())?;
+            Ok(Some(match kept.movie {
+                Some(movie) => (movie, Some(kept.picture)),
+                None => (kept.picture, None),
+            }))
         })
     }
 
-    /// The text with every picture's whole path, for whoever wants to open it.
+    /// The text with the whole path of every picture and movie, for whoever
+    /// wants to open it.
     pub fn spelled(&self, text: &str) -> String {
-        let path = |name: &str| Ok(self.has(name).then(|| self.path(name)));
-        each(text, path).unwrap_or_else(|_| text.to_string())
+        let path = |name: &str| self.has(name).then(|| self.path(name));
+        each(text, |named| {
+            Ok(path(named.target).map(|p| (p, named.still.map(|s| path(s).unwrap_or(s.into())))))
+        })
+        .unwrap_or_else(|_| text.to_string())
+    }
+
+    /// The movies a text names, as they are kept: caption, name and still.
+    pub fn movies(&self, text: &str) -> Vec<(String, String, Option<String>)> {
+        let mut out = Vec::new();
+        let _ = each(text, |named| {
+            if is_movie_name(named.target) && self.has(named.target) {
+                let still = named.still.filter(|s| self.has(s));
+                out.push((
+                    named.caption.trim().into(),
+                    named.target.into(),
+                    still.map(Into::into),
+                ));
+            }
+            Ok(None)
+        });
+        out
     }
 
     /// Writes a file beside them. Whoever reads it finds all of it.
@@ -102,8 +177,27 @@ impl Shelf {
     }
 
     fn has(&self, name: &str) -> bool {
-        is_name(name) && self.0.join(name).is_file()
+        (is_name(name) || is_movie_name(name)) && self.0.join(name).is_file()
     }
+}
+
+fn read(from: &Path) -> Result<Vec<u8>> {
+    let no = |why: &str| format!("{}: {why}", from.display());
+    let file = std::fs::File::open(from).map_err(|e| no(&e.to_string()))?;
+    if !file.metadata()?.is_file() {
+        return Err(no("not a file").into());
+    }
+    let mut bytes = Vec::new();
+    file.take(LARGEST + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LARGEST {
+        return Err(no(TOO_LARGE).into());
+    }
+    Ok(bytes)
+}
+
+pub fn is_movie_name(name: &str) -> bool {
+    (name.strip_suffix(".mp4"))
+        .is_some_and(|sum| sum.len() == 16 && sum.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Whether it can only be the name of a copy, and leads nowhere else.
@@ -152,9 +246,20 @@ fn measure(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
     }
 }
 
-/// Goes through the pictures of a text, `![caption](target)`, and puts what
-/// `f` says in the target's place. Code stays as it is.
-fn each(text: &str, mut f: impl FnMut(&str) -> Result<Option<String>>) -> Result<String> {
+/// One picture or movie in a text: `![caption](target)`, and after a movie
+/// perhaps `{still=picture}`.
+struct Named<'a> {
+    caption: &'a str,
+    target: &'a str,
+    still: Option<&'a str>,
+}
+
+/// What comes in the place of the target and of the still.
+type Instead = Option<(String, Option<String>)>;
+
+/// Goes through the pictures and movies of a text, and puts what `f` says in the
+/// place of their files. Code stays as it is.
+fn each(text: &str, mut f: impl FnMut(&Named) -> Result<Instead>) -> Result<String> {
     let mut out = String::with_capacity(text.len());
     let mut fence: Option<&str> = None;
     for line in text.split_inclusive('\n') {
@@ -177,7 +282,7 @@ fn each(text: &str, mut f: impl FnMut(&str) -> Result<Option<String>>) -> Result
 fn in_line(
     line: &str,
     out: &mut String,
-    f: &mut impl FnMut(&str) -> Result<Option<String>>,
+    f: &mut impl FnMut(&Named) -> Result<Instead>,
 ) -> Result<()> {
     let mut rest = line;
     while let Some(at) = rest.find(['`', '\\', '!']) {
@@ -189,9 +294,12 @@ fn in_line(
             ticks + close.map_or(0, |i| i + ticks)
         } else if let Some(next) = rest.strip_prefix('\\') {
             1 + next.chars().next().map_or(0, char::len_utf8)
-        } else if let Some((caption, target, all)) = picture(rest) {
-            match f(target)? {
-                Some(new) => out.push_str(&format!("![{caption}]({new})")),
+        } else if let Some((named, all)) = picture(rest) {
+            match f(&named)? {
+                Some((new, still)) => {
+                    out.push_str(&format!("![{}]({new})", named.caption));
+                    out.push_str(&still.map_or(String::new(), |s| format!("{{still={s}}}")));
+                }
                 None => out.push_str(&rest[..all]),
             }
             rest = &rest[all..];
@@ -206,9 +314,9 @@ fn in_line(
     Ok(())
 }
 
-/// The caption and the target of the picture `text` starts with, and how long
-/// all of it is. Forgiving about spaces: screenshots have them in their names.
-fn picture(text: &str) -> Option<(&str, &str, usize)> {
+/// The picture `text` starts with, and how long all of it is. Forgiving about
+/// spaces: screenshots have them in their names.
+fn picture(text: &str) -> Option<(Named<'_>, usize)> {
     let caption = text.strip_prefix("![")?;
     let caption = &caption[..caption.find("](")?];
     let start = caption.len() + 4;
@@ -231,7 +339,18 @@ fn picture(text: &str) -> Option<(&str, &str, usize)> {
     let target = (target.strip_prefix('<'))
         .and_then(|t| t.strip_suffix('>'))
         .unwrap_or(target);
-    (!target.is_empty()).then_some((caption, target, start + end + 1))
+    let end = start + end + 1;
+    let still = (text[end..].strip_prefix("{still="))
+        .and_then(|rest| Some(&rest[..rest.find('}')?]))
+        .filter(|still| !still.trim().is_empty());
+    let all = end + still.map_or(0, |s| "{still=}".len() + s.len());
+    let still = still.map(str::trim);
+    let named = Named {
+        caption,
+        target,
+        still,
+    };
+    (!target.is_empty()).then_some((named, all))
 }
 
 #[cfg(test)]
@@ -281,14 +400,75 @@ mod tests {
         let text = "A ![one](a.png) and ![two](<b c.png> \"T\")![](d (1).png), not `![x](x.png)`,\n\
                     ``![`x](x.png)`` or \\![x](x.png)!\n~~~\n![x](x.png)\n```\n~~~\n- ![é ](e.png \"x\")\n![open](f.png\n";
         let out = each(text, |t| {
-            seen.push(t.to_string());
-            Ok((t != "a.png").then(|| "new".into()))
+            seen.push(t.target.to_string());
+            Ok((t.target != "a.png").then(|| ("new".into(), None)))
         })
         .unwrap();
         assert_eq!(seen, ["a.png", "b c.png", "d (1).png", "e.png"]);
         let want = "A ![one](a.png) and ![two](new)![](new), not `![x](x.png)`,\n\
                     ``![`x](x.png)`` or \\![x](x.png)!\n~~~\n![x](x.png)\n```\n~~~\n- ![é ](new)\n![open](f.png\n";
         assert_eq!(out, want);
+    }
+
+    #[test]
+    fn stills() {
+        let mut seen = Vec::new();
+        let text = "![a](a.mp4){still=b c.png} ![b](b.mp4){height=7} ![c](c.mp4){still=} ![d](d.mp4){still=x";
+        let out = each(text, |t| {
+            seen.push(t.still.map(str::to_string));
+            Ok(Some(("m".into(), t.still.map(|_| "s".into()))))
+        });
+        assert_eq!(seen, [Some("b c.png".into()), None, None, None]);
+        assert_eq!(
+            out.unwrap(),
+            "![a](m){still=s} ![b](m){height=7} ![c](m){still=} ![d](m){still=x"
+        );
+    }
+
+    #[test]
+    fn keeping_a_movie() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = Shelf::beside(&dir.path().join("memory"));
+        let file = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+        file("last.png", &png(8, 4));
+        file("steps.mp4", b"\0\0\0\x18ftypisom and the rest");
+        let kept = |text: &str| shelf.keep_all(text, dir.path());
+        let text = kept("![Steps](steps.mp4){still=last.png}").unwrap();
+        let [(caption, movie, Some(still))] = &shelf.movies(&text)[..] else {
+            panic!("{text}");
+        };
+        assert_eq!(caption, "Steps");
+        assert!(
+            is_movie_name(movie) && still.ends_with("-8x4.png"),
+            "{text}"
+        );
+        assert_eq!(text, format!("![Steps]({movie}){{still={still}}}"));
+        assert_eq!(kept(&text).unwrap(), text, "a copy isn't copied again");
+        assert_eq!(kept(&shelf.spelled(&text)).unwrap(), text, "there and back");
+        file("other.png", &png(6, 6));
+        let other = kept(&format!("![Steps]({movie}){{still=other.png}}")).unwrap();
+        assert!(
+            other.contains(movie.as_str()) && other.contains("-6x6.png"),
+            "{other}"
+        );
+        file("photo.mp4", b"\0\0\0\x18ftypheic and the rest");
+        for (no, why) in [
+            ("![x](last.png){still=other.png}", "only a movie"),
+            ("![x](photo.mp4)", "only PNG and JPEG"),
+            // Its copy alone can't be shown, so a still is needed again. These
+            // few bytes have none to take.
+            (&format!("![x]({movie})"), "picture"),
+            ("![x](steps.mp4){still=gone.png}", "gone.png"),
+            ("![x](steps.mp4){still=steps.mp4}", "PNG"),
+        ] {
+            assert!(kept(no).unwrap_err().to_string().contains(why), "{no}");
+        }
+        file(
+            "large.mp4",
+            &[b"\0\0\0\x18ftyp", &vec![0; LARGEST as usize][..]].concat(),
+        );
+        let err = kept("![x](large.mp4){still=last.png}").unwrap_err();
+        assert!(err.to_string().contains("10 MB"), "{err}");
     }
 
     #[test]

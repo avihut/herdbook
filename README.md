@@ -80,7 +80,7 @@ Undid 3 changes
 | `highlight ID...`, `highlight --off` | light up some tasks in the list, such as the four that matter most, or take that away |
 | `add TITLE [--text TEXT] [--under ID] [--importance high]`, `edit ID TITLE [--text TEXT]`, `body ID < notes.md` | write |
 | `start`, `done`, `reopen`, `status ID waiting\|landed\|parked\|dropped` | status |
-| `ask TITLE -o "OPTION: why" [--recommend N] [--assume N] [--importance high] [--picture N=FILE]` | put a [decision](docs/design.md#decisions-and-bodies) in the list |
+| `ask TITLE -o "OPTION: why" [--recommend N] [--assume N] [--importance high] [--picture N=FILE] [--still N=FILE]` | put a [decision](docs/design.md#decisions-and-bodies) in the list |
 | `waiting`, `answer ID [-o N] [TEXT]`, `wait ID` | what waits for an answer, answer it, wait for the answer |
 | `assign ID [NAME]`, `importance ID low\|normal\|high` | who, and how urgent |
 | `move ID --under\|--before\|--after ID`, `remove ID` | arrange |
@@ -91,7 +91,7 @@ Undid 3 changes
 
 A question can be named by its number as well, as in `herdbook answer 12 -o 2`. Everything takes `--json`. The list is an SQLite file, `~/.config/herdr-app/memory/herdbook.db`. Set `HERDBOOK_DIR` to keep it somewhere else.
 
-A text can show [pictures](docs/design.md#pictures): `![What it shows](shot.png)`, PNG or JPEG, is copied beside the list. When a text is saved, the pages it [links to](docs/design.md#links) are asked for their title and picture. Set `HERDBOOK_PREVIEWS=off` if nothing should be asked.
+A text can show [pictures](docs/design.md#pictures): `![What it shows](shot.png)`, PNG or JPEG, is copied beside the list. So is a [movie](docs/design.md#movies), `![What it shows](steps.mp4)`, which plays in the browser. Its last picture stands for it in the list, and taking that needs [ffmpeg](https://ffmpeg.org), or `{still=last.png}` after it. When a text is saved, the pages it [links to](docs/design.md#links) are asked for their title and picture. Set `HERDBOOK_PREVIEWS=off` if nothing should be asked.
 
 ## Working on it
 

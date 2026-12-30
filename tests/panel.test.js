@@ -391,6 +391,18 @@ test("a text and its pictures", () => {
   assert.equal(gist({ body: `![](${name(1)})` }), "Picture");
 });
 
+test("a movie is shown by its still", () => {
+  const [movie, still] = [`${"a".repeat(16)}.mp4`, `${"b".repeat(16)}-390x844.jpg`];
+  const one = { file: still, label: "Steps", width: 390, height: 844, movie };
+  assert.deepEqual(pieces(`Look:\n\n![Steps](${movie}){still=${still}}\n\nEnd`), ["Look:", one, "End"]);
+  assert.deepEqual(pieces(`- See ![Steps](${movie}){still=${still}} here`), ["- See Steps here", one]);
+  assert.deepEqual(pictureOf(still, "Steps", movie), one);
+  assert.equal(pictureOf(still, "Steps", "../x.mp4").movie, undefined);
+  for (const no of [`![x](${movie})`, `![x](${movie}){still=x.png}`, `![x](a/${movie}){still=${still}}`]) assert.deepEqual(pieces(no), [no]);
+  assert.equal(firstLine(`![Steps](${movie}){still=${still}}`), "Steps");
+  assert.equal(gist({ body: `![](${movie}){still=${still}}` }), "Movie");
+});
+
 test("without a link, only what is asked for is taken apart", () => {
   const text = "In **bold** and `code`\n\n- one\n- two";
   assert.deepEqual(prose(text), [text]);
