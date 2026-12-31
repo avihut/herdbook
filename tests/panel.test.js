@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, taskChoices, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, taskChoices, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages, previewOf, titleEnd } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -791,4 +791,28 @@ test("what a task could wait for: not itself, its family or a circle, those near
   assert.deepEqual(taskChoices(could("a"), "task st").map((x) => x.task.id), ["step"]);
   assert.deepEqual(taskChoices(could("a"), "#12").map((x) => x.task.id), ["beside"]);
   assert.deepEqual(taskChoices(could("a"), "^whole").map((x) => x.task.id), ["whole"]);
+});
+
+test("a preview of a text names every task that goes, and counts the rest", () => {
+  const said = (changes, more = {}) => previewOf({ summary: "s", changes, notes: [], errors: [], hidden: 0, stamp: "x", ...more });
+  const many = (kind, n) => Array.from({ length: n }, (_, i) => ({ kind, what: `T${i}.` }));
+  assert.deepEqual(said([{ kind: "removed", what: "A" }, { kind: "added", what: "B" }, { kind: "renamed", what: "“C” becomes “D”" }, { kind: "finished", what: "E" }]).lines, ["+ B", "~ “C” becomes “D”", "finished: E"]);
+  assert.deepEqual(said(many("removed", 2)).gone, ["− T0.", "− T1."]);
+  const all = said(many("removed", 300)).gone;
+  assert.equal(all.length, 1, "in one paragraph, which costs little to draw");
+  for (let i = 0; i < 300; i++) assert.ok(all[0].includes(`T${i}.`));
+  assert.deepEqual(said(many("added", 300)).lines.slice(5), ["+ T5.", "and 294 more"]);
+  assert.equal(said([], { notes: many("note", 300).map((n) => n.what) }).notes.length, 1);
+  assert.deepEqual(said([], { errors: [{ line: 3, why: "no" }, { line: 0, why: "empty" }] }).errors, ["Line 3: no", "empty"]);
+  assert.match(said([], { hidden: 1 }).hidden, /^1 finished task is hidden.*It stays/);
+  assert.match(said([], { hidden: 2 }).hidden, /^2 finished tasks are hidden.*They stay/);
+  assert.equal(said([], { hidden: 2, errors: [{ line: 1, why: "no" }] }).hidden, null);
+});
+
+test("the cursor of a text goes after the title of the selected task", () => {
+  const text = "- [ ] A  ^abc\n  - [ ] B with ^abc in it  ^def\n";
+  assert.equal(text.slice(0, titleEnd(text, "abc")), "- [ ] A");
+  assert.equal(text.slice(0, titleEnd(text, "def")), "- [ ] A  ^abc\n  - [ ] B with ^abc in it");
+  assert.equal(titleEnd(text, null), text.length);
+  assert.equal(titleEnd(text, "new-1"), text.length);
 });

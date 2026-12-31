@@ -2,7 +2,7 @@
 
 ## First version: the side panel
 
-1. **The command.** Tasks, nesting, history, undo and redo, several programs at once. *Done.* Daily backups too, see [Backups](design.md#backups). Still missing: the Markdown copy, editing the list as text, and clearing out pictures that no text shows any more.
+1. **The command.** Tasks, nesting, history, undo and redo, several programs at once. *Done.* Daily backups too, see [Backups](design.md#backups), and editing the list as text, see [Editing as text](design.md#editing-as-text). Still missing: the Markdown copy, and clearing out pictures that no text shows any more.
 2. **The time per action inside Herdr**, before building on it. *Done, see [Storage](design.md#storage).*
 3. **The panel.** The outline, dragging, the keyboard, spaces and projects, closed spaces. *Built, and it runs in the app as a pane. Keys and dragging are tested against a stand-in for Herdr and still have to prove themselves by hand. Next: a place in the side panel beside Files and Changes, with a key.*
 4. **The plan tab.** A project's checklist from git beside its tasks, read-only, and rows that become tasks. *Built, see [The plan](design.md#the-plan).*

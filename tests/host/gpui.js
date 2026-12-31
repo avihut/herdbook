@@ -50,6 +50,12 @@ const focusable = (more) => {
       if (was === self) return;
       was?.handlers.blur?.({}, focus.cx);
       self.handlers.focus?.({}, focus.cx);
+    },
+    // The keyboard goes back to the pane.
+    blur() {
+      if (focus.now !== self) return;
+      focus.now = null;
+      self.handlers.blur?.({}, focus.cx);
     } };
   return self;
 };
@@ -76,6 +82,21 @@ const state = { new: () => {
   return self;
 } };
 export const InputState = state;
+// The source editor. Unlike a field it takes nothing while drawing, and says how
+// often it was asked for all of its text.
+export const EditorState = { new(options) {
+  const self = state.new();
+  const { value, set_value } = self;
+  self.options = options;
+  self.read = 0;
+  self.value = () => { self.read++; return value(); };
+  self.set_value = (v) => { if (drawing) throw new Error("set_value while drawing"); set_value(v); };
+  // As selecting all and pasting.
+  self.put = (text) => { set_value(text); self.handlers.change?.({}, focus.cx); };
+  self.release = () => true;
+  return self;
+} };
+export const Editor = { new: (state) => { const el = element("editor"); el.state = state; return el; } };
 export const TextareaState = state;
 export const Input = { new: () => element() };
 export const Textarea = { new: () => element("field") };

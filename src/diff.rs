@@ -237,6 +237,14 @@ impl Diff {
         })
     }
 
+    /// Only what was added, and of the moves those of the tasks `wanted`.
+    pub fn only_places(mut self, wanted: impl Fn(&str) -> bool) -> Self {
+        self.removed.clear();
+        self.edited.clear();
+        self.moved.retain(|m| wanted(&m.id));
+        self
+    }
+
     /// The tasks it added, removed, moved and edited.
     pub fn parts(&self) -> [Vec<&Id>; 4] {
         [

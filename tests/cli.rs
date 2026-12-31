@@ -2907,3 +2907,721 @@ fn several_changes_are_taken_back_as_one() {
     ok(&dir, &["redo", "--only", "4,2,3"]);
     assert_eq!(list(&dir), all);
 }
+
+// ---- the list as a checklist
+
+fn checklist(dir: &TempDir) -> String {
+    ok(dir, &["--space", "auth", "edit", "--print"])
+}
+
+fn file(dir: &TempDir, name: &str, text: &str) -> String {
+    let path = dir.path().join(name);
+    std::fs::write(&path, text).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// What `--preview` or `--apply` says about a text.
+fn saving(dir: &TempDir, how: &str, base: &str, text: &str) -> Value {
+    let (base, text) = (file(dir, "base", base), file(dir, "new", text));
+    let out = ok(dir, &["--json", "edit", how, &text, "--base", &base]);
+    serde_json::from_str(&out).unwrap()
+}
+
+fn done_to(report: &Value) -> Vec<String> {
+    let changes = report["changes"].as_array().unwrap();
+    let word = |c: &Value, key: &str| c[key].as_str().unwrap().to_string();
+    changes
+        .iter()
+        .map(|c| format!("{}: {}", word(c, "kind"), word(c, "what")))
+        .collect()
+}
+
+fn said_in(report: &Value, key: &str) -> Vec<String> {
+    let all = report[key].as_array().unwrap();
+    all.iter()
+        .map(|n| n.as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+fn entries(dir: &TempDir) -> usize {
+    ok(dir, &["history", "-n", "999"]).lines().count()
+}
+
+/// The line of a task in a checklist, as it was given.
+fn line_of(given: &str, id: &str) -> String {
+    let line = given.lines().find(|l| l.ends_with(&format!("^{id}")));
+    format!("{}\n", line.unwrap())
+}
+
+#[test]
+fn a_checklist_saved_as_it_was_given_changes_nothing() {
+    let dir = desk();
+    let a = add(&dir, "[WIP] Match ^abc in it", &[]);
+    add(&dir, "# not a heading ^c", &["--under", &a]);
+    add(
+        &dir,
+        "[a](https://a.example), ünïcode  and   <!-- this -->",
+        &[],
+    );
+    let args = [
+        "--space",
+        "auth",
+        "--json",
+        "add",
+        "--",
+        "- [x] pasted as a title",
+    ];
+    let made: Value = serde_json::from_str(&ok(&dir, &args)).unwrap();
+    let b = made["id"].as_str().unwrap().to_string();
+    add(&dir, "1. Under it", &["--under", &b]);
+    ok(&dir, &["done", &b]);
+    ok(
+        &dir,
+        &["--space", "auth", "ask", "Which db", "-o", "sqlite"],
+    );
+    let given = checklist(&dir);
+    assert!(given.starts_with("<!-- herdbook: space="), "{given}");
+    assert!(
+        given.contains("\n- [ ] [WIP] Match ^abc in it  ^"),
+        "{given}"
+    );
+    assert!(given.contains("\n- [?] Which db  ^"), "{given}");
+    let before = (list(&dir), entries(&dir));
+    let said = saving(&dir, "--apply", &given, &given);
+    assert_eq!(said["summary"], "Nothing changed");
+    assert_eq!(said["change"], Value::Null);
+    assert_eq!(said_in(&said, "notes"), Vec::<String>::new());
+    // Nor with a byte order mark, Windows' line ends and no first line.
+    let windows = given.split_once('\n').unwrap().1.replace('\n', "\r\n");
+    let said = saving(&dir, "--apply", &given, &format!("\u{feff}{windows}"));
+    assert_eq!(said["summary"], "Nothing changed");
+    assert_eq!((list(&dir), entries(&dir)), before);
+
+    // Without the finished ones, they aren't there, and are left as they are.
+    let short = ok(&dir, &["--space", "auth", "edit", "--print", "--hide-done"]);
+    assert!(
+        !short.contains("pasted as a title") && !short.contains("Under it"),
+        "{short}"
+    );
+    let said = saving(&dir, "--apply", &short, &short);
+    assert_eq!(said["summary"], "Nothing changed");
+    assert_eq!((list(&dir), entries(&dir)), before);
+}
+
+#[test]
+fn what_is_changed_in_a_checklist_is_one_change() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]);
+    let b = add(&dir, "Find who uses them", &["--under", &a]);
+    let c = add(&dir, "Make new ones", &["--under", &a]);
+    ok(&dir, &["start", &c]);
+    let d = add(&dir, "Write it down", &["--text", "Why"]);
+    ok(&dir, &["label", &d, "docs"]);
+    add(&dir, "Old idea", &[]);
+    let (before, n) = (list(&dir), entries(&dir));
+    let given = checklist(&dir);
+    let new = format!(
+        "- [ ] Write it down  ^{d}\n\
+         - [ ] Rotate the tokens  ^{a}\n  - [x] Find who uses them  ^{b}\n\
+         - [!] Make new ones  ^{c}\n    - Tell the team\n"
+    );
+    let preview = saving(&dir, "--preview", &given, &new);
+    assert_eq!(
+        preview["summary"],
+        "1 added, 1 renamed, 2 moved, 1 finished, 1 waiting on you, 1 removed"
+    );
+    assert_eq!(done_to(&preview)[0], "removed: Old idea", "said first");
+    assert_eq!(
+        (list(&dir), entries(&dir)),
+        (before.clone(), n),
+        "only said"
+    );
+
+    let done = saving(&dir, "--apply", &given, &new);
+    assert_eq!(done_to(&done), done_to(&preview), "as said");
+    assert_eq!(
+        done["label"],
+        format!(
+            "Edit the list as text: {}",
+            preview["summary"].as_str().unwrap()
+        )
+    );
+    let now = list(&dir);
+    let kid = now.lines().last().unwrap().split_once('^').unwrap().1;
+    assert_eq!(
+        now,
+        format!(
+            "# auth\n- [ ] Write it down  …  #docs  ^{d}\n\
+             - [ ] Rotate the tokens  ^{a}\n  - [x] Find who uses them  ^{b}\n\
+             - [!] Make new ones  ^{c}\n  - [ ] Tell the team  ^{kid}\n"
+        ),
+        "with its text and its label"
+    );
+    assert_eq!(entries(&dir), n + 1);
+    ok(&dir, &["undo"]);
+    assert_eq!(list(&dir), before, "all of it");
+}
+
+#[test]
+fn what_others_did_meanwhile_is_not_turned_back() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]);
+    let b = add(&dir, "Write docs", &[]);
+    let c = add(&dir, "Tell the team", &[]);
+    let d = add(&dir, "Old idea", &[]);
+    let e = add(&dir, "Deploy", &[]);
+    let f = add(&dir, "Clean up", &[]);
+    let given = checklist(&dir);
+    let bot = |args: &[&str]| ok(&dir, &[&["--as", "auth/bot"], args].concat());
+    bot(&["edit", &a, "Rotate all tokens"]);
+    bot(&["edit", &d, "--text", "Still good"]);
+    bot(&["start", &c]);
+    bot(&["rm", &e]);
+    bot(&["move", &f, "--under", &a]);
+    let logs = add(&dir, "Check the logs", &[]);
+
+    // Each of these, on the text from before.
+    let new = given
+        .replace("Rotate tokens", "Rotate the tokens")
+        .replace("Write docs", "Write the docs")
+        .replace("- [ ] Tell", "- [x] Tell")
+        .replace(&line_of(&given, &d), "")
+        .replace("Deploy", "Deploy it")
+        .replace("- [ ] Clean up", "  - [ ] Clean up");
+    let done = saving(&dir, "--apply", &given, &new);
+    assert_eq!(
+        done_to(&done),
+        ["renamed: “Write docs” becomes “Write the docs”"]
+    );
+    let notes = said_in(&done, "notes").join("\n");
+    for said in [
+        "“Rotate all tokens” was renamed meanwhile, and keeps that name",
+        "“Tell the team” was changed meanwhile, and keeps its mark",
+        "“Old idea” was changed meanwhile, so it stays",
+        "“Deploy” was removed meanwhile, so your change to it is left out",
+        "“Clean up” was moved meanwhile, and stays there",
+    ] {
+        assert!(notes.contains(said), "{said}: {notes}");
+    }
+    let now = list(&dir);
+    for line in [
+        format!("- [ ] Rotate all tokens  ^{a}\n  - [ ] Clean up  ^{f}\n"),
+        format!("- [ ] Write the docs  ^{b}\n"),
+        format!("- [/] Tell the team  ^{c}\n"),
+        format!("- [ ] Old idea  …  ^{d}\n"),
+        format!("- [ ] Check the logs  ^{logs}\n"),
+    ] {
+        assert!(now.contains(&line), "{line}: {now}");
+    }
+    assert!(!now.contains("Deploy"), "{now}");
+}
+
+#[test]
+fn every_task_that_goes_is_named() {
+    let dir = desk();
+    let a = add(&dir, "Release", &[]);
+    let b = add(&dir, "Tag it", &["--under", &a]);
+    add(&dir, "Sign the tag", &["--under", &b]);
+    ok(&dir, &["done", &b]);
+    let c = add(&dir, "Announce", &["--under", &a]);
+    add(&dir, "Draft it", &["--under", &c]);
+    let asked = ok(
+        &dir,
+        &["--json", "ask", "Which day", "--under", &a, "-o", "Monday"],
+    );
+    let asked: Value = serde_json::from_str(&asked).unwrap();
+    for i in 0..8 {
+        add(&dir, &format!("Step {i}"), &["--under", &c]);
+    }
+    let before = list(&dir);
+    let given = ok(&dir, &["--space", "auth", "edit", "--print", "--hide-done"]);
+    let notes = add(&dir, "Write the notes", &["--under", &a]);
+    let keep = add(&dir, "Keep", &[]);
+    // Release and all that is under it in the text.
+    let new = format!("{}\n", given.lines().next().unwrap());
+    let new = new + "- [ ] Something else\n";
+    let preview = saving(&dir, "--preview", &given, &new);
+    let changes = done_to(&preview);
+    let gone: Vec<_> = changes
+        .iter()
+        .filter(|c| c.starts_with("removed"))
+        .collect();
+    let mut want = vec![
+        "removed: Release".to_string(),
+        "removed: Tag it (finished, and not in the text)".into(),
+        "removed: Sign the tag (finished, and not in the text)".into(),
+        "removed: Announce".into(),
+        "removed: Draft it".into(),
+    ];
+    want.extend((0..8).map(|i| format!("removed: Step {i}")));
+    want.push("removed: Which day (a question nobody answered)".into());
+    // In the order of the list.
+    let at = |name: &str| want.iter().position(|w| w.contains(name)).unwrap();
+    assert!(at("Release") == 0 && want.len() == 14);
+    assert_eq!(gone.len(), 14, "{changes:#?}");
+    for name in &want {
+        assert!(gone.contains(&name), "{name}: {changes:#?}");
+    }
+    assert!(
+        changes.contains(&"moved: Write the notes, to the top level".to_string()),
+        "{changes:#?}"
+    );
+    let said = said_in(&preview, "notes").join("\n");
+    assert!(
+        said.contains("“Write the notes” was added or changed under “Release” meanwhile"),
+        "{said}"
+    );
+    assert_eq!(preview["hidden"], 2);
+    // In words too, each by itself.
+    let (base, text) = (file(&dir, "base", &given), file(&dir, "new", &new));
+    let words = ok(&dir, &["edit", "--preview", &text, "--base", &base]);
+    for name in &want {
+        assert!(words.contains(&format!("  {name}\n")), "{name}: {words}");
+    }
+
+    ok(&dir, &["edit", "--apply", &text, "--base", &base]);
+    let now = list(&dir);
+    for line in [
+        format!("- [ ] Write the notes  ^{notes}\n"),
+        format!("- [ ] Keep  ^{keep}\n"),
+    ] {
+        assert!(now.contains(&line), "{now}");
+    }
+    assert_eq!(now.lines().count(), 4, "{now}");
+    assert!(fails(&dir, &["show", asked["id"].as_str().unwrap()]).contains("no task"));
+    ok(&dir, &["undo"]);
+    for line in before.lines().skip(1) {
+        assert!(list(&dir).contains(line), "{line}");
+    }
+}
+
+#[test]
+fn a_tick_finishes_what_is_under_it_and_no_more() {
+    let dir = desk();
+    let a = add(&dir, "Release", &[]);
+    let b = add(&dir, "Announce", &["--under", &a]);
+    let given = checklist(&dir);
+    let tick = given.replace("- [ ] Release", "- [x] Release");
+
+    let done = saving(&dir, "--preview", &given, &tick);
+    assert_eq!(done_to(&done), ["finished: Release", "finished: Announce"]);
+
+    // What was added under it since wasn't known of.
+    let c = add(&dir, "Write the notes", &["--under", &a]);
+    let done = saving(&dir, "--apply", &given, &tick);
+    assert_eq!(done["summary"], "Nothing changed");
+    assert_eq!(
+        said_in(&done, "notes"),
+        ["“Release” stays open, as “Write the notes” was added or changed under it meanwhile"]
+    );
+    assert!(list(&dir).contains("- [ ] Release"), "{}", list(&dir));
+
+    // Nor what somebody started since.
+    let given = checklist(&dir);
+    let tick = given.replace("- [ ] Release", "- [x] Release");
+    ok(&dir, &["start", &b]);
+    let done = saving(&dir, "--apply", &given, &tick);
+    assert_eq!(done["summary"], "Nothing changed");
+    assert!(said_in(&done, "notes")[0].contains("“Announce”"));
+
+    // A task moved into it is new to it too.
+    let d = add(&dir, "Elsewhere", &[]);
+    ok(&dir, &["done", &b]);
+    ok(&dir, &["done", &c]);
+    let given = checklist(&dir);
+    ok(&dir, &["move", &d, "--under", &a]);
+    let tick = given.replace("- [ ] Release", "- [x] Release");
+    let done = saving(&dir, "--apply", &given, &tick);
+    assert!(said_in(&done, "notes")[0].contains("“Elsewhere”"), "{done}");
+
+    // Once it is known, the tick takes.
+    let given = checklist(&dir);
+    let tick = given.replace("- [ ] Release", "- [x] Release");
+    let done = saving(&dir, "--apply", &given, &tick);
+    assert_eq!(done_to(&done), ["finished: Release", "finished: Elsewhere"]);
+
+    // Something left to do under a finished task opens it, as anywhere.
+    let given = checklist(&dir);
+    let under = format!("{given}  - [x] Already done\n");
+    let done = saving(&dir, "--preview", &given, &under);
+    assert_eq!(done_to(&done), ["added: Already done (done)"]);
+    let under = format!("{given}  - One more\n");
+    let done = saving(&dir, "--preview", &given, &under);
+    assert_eq!(done_to(&done), ["added: One more", "reopened: Release"]);
+    assert_eq!(said_in(&done, "notes"), Vec::<String>::new());
+
+    // Finished by somebody else meanwhile, it opens again all the same, which
+    // is said.
+    ok(&dir, &["reopen", &a]);
+    let given = checklist(&dir);
+    ok(&dir, &["done", &a]);
+    let under = format!("{given}  - One more\n");
+    let done = saving(&dir, "--preview", &given, &under);
+    assert_eq!(done_to(&done), ["added: One more", "reopened: Release"]);
+    assert_eq!(
+        said_in(&done, "notes"),
+        ["“Release” was finished meanwhile, and is open again"]
+    );
+}
+
+#[test]
+fn a_question_is_only_dropped() {
+    let dir = desk();
+    let asked = ok(
+        &dir,
+        &["--space", "auth", "--json", "ask", "Which db", "-o", "a"],
+    );
+    let asked: Value = serde_json::from_str(&asked).unwrap();
+    let id = asked["id"].as_str().unwrap();
+    let given = checklist(&dir);
+    for mark in ["x", "/", "!", ">", "|"] {
+        let new = given.replace("[?]", &format!("[{mark}]"));
+        let said = saving(&dir, "--preview", &given, &new);
+        assert_eq!(
+            said["errors"][0]["why"],
+            "“Which db” is a question: [-] drops it, and only an answer finishes it",
+            "{mark}"
+        );
+    }
+    let said = saving(&dir, "--apply", &given, &given.replace("[?]", "[ ]"));
+    assert_eq!(said["summary"], "Nothing changed");
+    assert!(said_in(&said, "notes")[0].contains("stays a question"));
+    let said = saving(&dir, "--apply", &given, &given.replace("[?]", "[~]"));
+    assert_eq!(said["summary"], "Nothing changed");
+    // Answered meanwhile, it isn't dropped.
+    ok(&dir, &["answer", id, "-o", "1"]);
+    let said = saving(&dir, "--apply", &given, &given.replace("[?]", "[-]"));
+    assert_eq!(said["summary"], "Nothing changed");
+    assert!(
+        said_in(&said, "notes")[0].contains("changed meanwhile"),
+        "{said}"
+    );
+    // Unticked, it is asked anew, which is said.
+    let given = checklist(&dir);
+    let said = saving(&dir, "--preview", &given, &given.replace("[x]", "[ ]"));
+    assert_eq!(done_to(&said), ["reopened: Which db"]);
+    assert_eq!(
+        said_in(&said, "notes"),
+        ["“Which db” is asked anew, and its answer goes"]
+    );
+
+    ok(&dir, &["undo"]);
+    let given = checklist(&dir);
+    let said = saving(&dir, "--apply", &given, &given.replace("[?]", "[-]"));
+    assert_eq!(
+        done_to(&said),
+        ["dropped: Which db (a question nobody answered)"]
+    );
+    assert!(list(&dir).contains("- [-]"));
+}
+
+#[test]
+fn what_a_checklist_cant_say_saves_nothing() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]);
+    ok(&dir, &["spaces", "--add", "docs"]);
+    let other = ok(&dir, &["--space", "docs", "--json", "add", "Write"]);
+    let other: Value = serde_json::from_str(&other).unwrap();
+    let other = other["id"].as_str().unwrap();
+    let given = checklist(&dir);
+    let later = add(&dir, "Added since", &[]);
+    let (before, n) = (list(&dir), entries(&dir));
+    for (text, line, why) in [
+        ("- New\nand more\n", 2, "it isn't a task"),
+        ("- New\n\n---\n", 3, "it isn't a task"),
+        ("- [y] New\n", 1, "[y] is no mark"),
+        ("- [ ]\n", 1, "a task needs a title"),
+        ("- [?] New\n", 1, "only a question shows as [?]"),
+        (
+            "- [x] New\n  - and this\n",
+            2,
+            "it is open, under what line 1 ticks off",
+        ),
+        (
+            "- [-] New\n\t- [/] this\n",
+            2,
+            "it is open, under what line 1 ticks off",
+        ),
+        (
+            &format!("- One  ^{a}\n- Two  ^{a}\n"),
+            2,
+            &format!("^{a} is on line 1 too"),
+        ),
+        ("- A typo  ^zzz\n", 1, "there is no task ^zzz"),
+        (
+            &format!("- Mine now  ^{other}\n"),
+            1,
+            &format!("^{other} is a task of “docs”"),
+        ),
+        (
+            &format!("- Seen elsewhere  ^{later}\n"),
+            1,
+            &format!("^{later} wasn't in the text you were given"),
+        ),
+        ("", 0, "there is no task in it"),
+        ("\n# Only a heading\n", 0, "there is no task in it"),
+    ] {
+        let said = saving(&dir, "--preview", &given, text);
+        assert_eq!(said["errors"][0]["line"], line, "{text:?}: {said}");
+        let told = said["errors"][0]["why"].as_str().unwrap();
+        assert!(told.starts_with(why), "{text:?}: {told}");
+        assert_eq!(done_to(&said), Vec::<String>::new());
+        let (base, new) = (file(&dir, "base", &given), file(&dir, "new", text));
+        let said = fails(&dir, &["edit", "--apply", &new, "--base", &base]);
+        assert!(said.contains(why), "{text:?}: {said}");
+    }
+    // Every one of them at once, and not only the first.
+    let said = saving(&dir, "--preview", &given, "plain\n- [q] x  ^zzz\n");
+    assert_eq!(said["errors"].as_array().unwrap().len(), 3, "{said}");
+    // A base that isn't one.
+    let base = file(&dir, "base", "- [ ] Rotate tokens\n");
+    let new = file(&dir, "new", "- New\n");
+    let said = fails(&dir, &["edit", "--apply", &new, "--base", &base]);
+    assert!(
+        said.contains("the base isn't a text Herdbook gave"),
+        "{said}"
+    );
+    assert!(fails(&dir, &["edit", "--apply", &new]).contains("--base"));
+    assert_eq!((list(&dir), entries(&dir)), (before, n));
+
+    // A heading is no task, and is said to be left out.
+    let headed = format!("## Later\n{given}- New\n");
+    let said = saving(&dir, "--preview", &given, &headed);
+    assert_eq!(done_to(&said), ["added: New"]);
+    assert_eq!(
+        said_in(&said, "notes"),
+        ["1 heading is left out: a heading isn't a task"]
+    );
+}
+
+#[test]
+fn saving_only_does_what_the_preview_said() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]);
+    let b = add(&dir, "Write docs", &[]);
+    let c = add(&dir, "Tell the team", &[]);
+    let given = checklist(&dir);
+    // Tasks under new ones: their IDs are others in the preview than when saved.
+    let new = format!(
+        "- Before\n  - [ ] Write docs  ^{b}\n- [ ] Rotate tokens  ^{a}\n\
+         - After\n  - [ ] Tell the team  ^{c}\n  - New too\n"
+    );
+    let preview = saving(&dir, "--preview", &given, &new);
+    let stamp = preview["stamp"].as_str().unwrap().to_string();
+    let (base, text) = (file(&dir, "base", &given), file(&dir, "new", &new));
+    let apply = |dir: &TempDir| {
+        let args = [
+            "edit", "--apply", &text, "--base", &base, "--expect", &stamp,
+        ];
+        raw(dir, &args)
+    };
+    ok(&dir, &["rm", &c]);
+    let n = entries(&dir);
+    let out = apply(&dir);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("changed since the preview"),
+        "{out:?}"
+    );
+    assert_eq!(entries(&dir), n);
+    ok(&dir, &["undo"]);
+    let out = apply(&dir);
+    assert!(out.status.success(), "{out:?}");
+    assert!(list(&dir).contains("- [ ] Before"), "{}", list(&dir));
+}
+
+/// `herdbook edit` with this for an editor.
+fn in_editor(dir: &TempDir, script: &str) -> Output {
+    let editor = file(dir, "editor.sh", script);
+    command(dir, &["--space", "auth", "edit"])
+        .env_remove("VISUAL")
+        .env("EDITOR", format!("sh {editor}"))
+        .env("TMPDIR", dir.path())
+        // The tests have no terminal, which an editor otherwise needs.
+        .env("HERDBOOK_EDITOR_WITHOUT_TERMINAL", "1")
+        .output()
+        .unwrap()
+}
+
+fn left_in(dir: &TempDir) -> usize {
+    let files = std::fs::read_dir(dir.path()).unwrap().flatten();
+    let kept = |name: &str| name.starts_with("herdbook-");
+    files
+        .filter(|f| kept(&f.file_name().to_string_lossy()))
+        .count()
+}
+
+#[test]
+fn a_checklist_opens_in_an_editor() {
+    let dir = desk();
+    add(&dir, "Rotate tokens", &[]);
+    let n = entries(&dir);
+    let out = in_editor(&dir, "echo '- [ ] From the editor' >> \"$1\"\n");
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).starts_with("1 added\n"),
+        "{out:?}"
+    );
+    assert!(list(&dir).contains("From the editor"));
+    assert_eq!((entries(&dir), left_in(&dir)), (n + 1, 0));
+
+    let out = in_editor(&dir, "exit 0\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "Nothing changed\n");
+    assert_eq!((entries(&dir), left_in(&dir)), (n + 1, 0));
+
+    // It failed: nothing is saved, and the text is kept.
+    let out = in_editor(&dir, "echo '- More' >> \"$1\"; exit 1\n");
+    assert!(!out.status.success());
+    assert_eq!((entries(&dir), left_in(&dir)), (n + 1, 1));
+
+    let out = in_editor(&dir, "echo 'no task' >> \"$1\"\n");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success());
+    assert!(said.contains("line 4: it isn't a task"), "{said}");
+    // As it says, it can be fixed and saved.
+    let how = said.lines().last().unwrap().split(' ').collect::<Vec<_>>();
+    assert_eq!(how[..3], ["herdbook", "edit", "--apply"], "{said}");
+    let text = std::fs::read_to_string(how[3]).unwrap();
+    std::fs::write(how[3], text.replace("no task", "- A task")).unwrap();
+    ok(&dir, &how[1..]);
+    assert!(list(&dir).contains("A task"));
+
+    let none = command(&dir, &["--space", "auth", "edit"])
+        .env_remove("VISUAL")
+        .env_remove("EDITOR")
+        .env("HERDBOOK_EDITOR_WITHOUT_TERMINAL", "1")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&none.stderr).contains("VISUAL or EDITOR"));
+}
+
+// An agent's shell would be stuck in it.
+#[test]
+fn no_editor_starts_without_a_terminal() {
+    let dir = desk();
+    add(&dir, "Rotate tokens", &[]);
+    let n = entries(&dir);
+    let started = dir.path().join("started");
+    let out = command(&dir, &["--space", "auth", "edit"])
+        .env_remove("VISUAL")
+        .env("EDITOR", format!("touch '{}'", started.display()))
+        .env_remove("HERDBOOK_EDITOR_WITHOUT_TERMINAL")
+        .env("TMPDIR", dir.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(!started.exists(), "the editor was started");
+    assert!(said.contains("needs a terminal"), "{said}");
+    assert!(
+        said.contains("herdbook edit --print") && said.contains("--apply"),
+        "{said}"
+    );
+    assert_eq!((entries(&dir), left_in(&dir)), (n, 0));
+}
+
+#[test]
+fn an_unsaved_text_of_the_panel_stays_until_it_is_saved_or_thrown_away() {
+    let dir = desk();
+    add(&dir, "Rotate tokens", &[]);
+    let open = || {
+        let out = ok(&dir, &["--space", "auth", "--json", "edit", "--open"]);
+        serde_json::from_str::<Value>(&out).unwrap()
+    };
+    let unsaved = || {
+        let out = ok(&dir, &["--space", "auth", "--json", "list"]);
+        let read: Value = serde_json::from_str(&out).unwrap();
+        read["spaces"][0]["draft"] == true
+    };
+    let first = open();
+    let draft = first["draft"].as_str().unwrap().to_string();
+    let base = first["base"].as_str().unwrap().to_string();
+    assert_eq!(first["resumed"], false);
+    assert!(
+        first["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("- [ ] Rotate tokens  ^")
+    );
+    assert!(!unsaved(), "nothing is changed yet");
+    // Nothing that looks for Markdown or for tasks by their name finds it.
+    assert!(
+        draft.ends_with(".draft") && base.ends_with(".base"),
+        "{draft}"
+    );
+    assert!(draft.contains("/herdbook/drafts/"), "{draft}");
+
+    // While it is as it was given, a newer list is given instead.
+    add(&dir, "Write it down", &[]);
+    assert!(open()["text"].as_str().unwrap().contains("Write it down"));
+
+    std::fs::write(&draft, "- [ ] Half a th\n").unwrap();
+    assert!(unsaved());
+    add(&dir, "From an agent", &[]);
+    let again = open();
+    assert_eq!(again["resumed"], true);
+    assert_eq!(again["text"], "- [ ] Half a th\n");
+
+    ok(&dir, &["--space", "auth", "edit", "--discard"]);
+    assert!(!unsaved());
+    assert!(!std::path::Path::new(&draft).exists() && !std::path::Path::new(&base).exists());
+    ok(&dir, &["--space", "auth", "edit", "--discard"]);
+
+    // Saved, it is gone too.
+    let first = open();
+    let text = first["text"].as_str().unwrap();
+    std::fs::write(&draft, format!("{text}- [ ] One more\n")).unwrap();
+    ok(&dir, &["edit", "--apply", &draft, "--base", &base]);
+    assert!(list(&dir).contains("One more"));
+    assert!(!unsaved());
+    assert!(!std::path::Path::new(&draft).exists() && !std::path::Path::new(&base).exists());
+
+    // A file of your own that is applied stays.
+    let given = checklist(&dir);
+    let (base, new) = (
+        file(&dir, "list.base", &given),
+        file(&dir, "list.draft", &given),
+    );
+    ok(&dir, &["edit", "--apply", &new, "--base", &base]);
+    assert!(std::path::Path::new(&base).exists() && std::path::Path::new(&new).exists());
+}
+
+#[test]
+fn a_long_checklist_can_be_pasted_and_changed() {
+    let dir = desk();
+    let given = checklist(&dir);
+    let pasted: String = (0..1_000)
+        .map(|i| {
+            let indent = "  ".repeat(usize::from(i % 10 != 0));
+            format!("{indent}- Task {i}\n")
+        })
+        .collect();
+    let start = std::time::Instant::now();
+    let done = saving(&dir, "--apply", &given, &pasted);
+    assert_eq!(done["summary"], "1000 added");
+    let given = checklist(&dir);
+    assert_eq!(given.lines().count(), 1_001);
+    // Turned around, every third one ticked off, and a tenth of them gone.
+    let mut groups: Vec<Vec<&str>> = Vec::new();
+    for line in given.lines().skip(1) {
+        if line.starts_with('-') {
+            groups.push(Vec::new());
+        }
+        groups.last_mut().unwrap().push(line);
+    }
+    let new: String = (groups.iter().rev().skip(10))
+        .flat_map(|g| g.iter().enumerate())
+        .map(|(i, line)| match i % 3 {
+            1 => line.replace("[ ]", "[x]") + "\n",
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    let done = saving(&dir, "--apply", &given, &new);
+    let changes = done_to(&done);
+    let count = |kind: &str| changes.iter().filter(|c| c.starts_with(kind)).count();
+    assert_eq!((count("removed"), count("finished")), (100, 270));
+    assert_eq!(checklist(&dir).lines().count(), 901);
+    // Far from what a person would notice, even on a busy computer.
+    assert!(start.elapsed() < std::time::Duration::from_secs(60));
+}

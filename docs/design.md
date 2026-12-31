@@ -20,10 +20,9 @@ One SQLite file for all projects, `~/.config/herdr-app/memory/herdbook.db`.
 
 **Why not both?** Two stores mean every feature twice, and a sync between them that can go wrong.
 
-Planned, so the list can still be read and edited as text:
+The list can still be edited as text, see [Editing as text](#editing-as-text). Planned, so that it can be read as text too:
 
 - After each change, a copy per project: `memory/<project>/tasks.md`, with bodies in `notes/`. Edits to the copy are not picked up, and its first line says so.
-- `herdbook edit` without an id opens the list in your editor and applies the difference when you save, as one change.
 
 The database must not sit in a synced folder such as iCloud.
 
@@ -280,6 +279,35 @@ What an option says and what a note says is Markdown too. A new line in a note s
 
 It is a plain field for now. Next is Herdr's own Markdown editor. It styles what you type and keeps the marks visible. Editors that hide them, as Linear's does, are made for the web, and mods can't show web pages.
 
+## Editing as text
+
+`⇧E`, or the View menu, shows a space's list as a plain checklist, in place of the list. It is also how to paste one in. Where several spaces are listed, it is the space of the selected task.
+
+```md
+- [ ] Rotate tokens  ^k3f
+  - [x] Find who uses them  ^p2a
+- [ ] A line without an ID is a new task
+```
+
+- **What can be changed there:** title, status, order and nesting. Descriptions, questions and answers, who, labels and what a task waits for aren't in the text, and stay as they are.
+- **What is saved is what you changed,** compared with the text you were given and not with the list as it is when you save. So what an agent added or changed meanwhile isn't removed or turned back. Where both changed the same task, the preview says what happens:
+  - a title or a status that was changed meanwhile stays;
+  - a task that was moved meanwhile stays where it is. If the task you put one under is gone or moved, it goes to the end of the list;
+  - a task you removed stays if it was changed meanwhile. What was added or changed under it moves up;
+  - your change to a task that is gone meanwhile is left out.
+- **A removed task takes what is under it,** also finished tasks that are hidden and so not in the text. Other hidden ones aren't touched.
+- **A tick finishes what is under it,** as everywhere, except what was added or changed there since. Then the task stays open.
+- **A question can be dropped, not ticked:** it is answered.
+- **Every change is shown at the foot while you type,** and every task that would go is named. Nothing is saved that wasn't shown: if the list has changed since, it is refused and shown anew.
+- **One save is one change,** and `⌘Z` takes back all of it.
+- **What can't be read** is named by its line, and nothing is saved until it is right.
+- **Pasted lists come in many shapes.** A task starts with `-`, `*`, `+`, `•`, `1.` or `1)`, with a box or without one. A line two columns further in is under the one above, and tabs stop every four columns. A heading isn't a task: it is left out, and the preview says so. An ID at the end of a line says which task it is; one that is there twice, or isn't in the text that was given, is an error.
+- **Typing isn't lost.** What you type is in a draft beside the list within a second. It stays through `esc`, another space and a restart of the app, until it is saved or thrown away. The drafts are in `herdbook/drafts/` in the list's folder. They aren't Markdown by their names, so nothing takes them for tasks.
+
+The boxes are those of `herdbook list`: `[ ]` to do, `[/]` in progress, `[!]` waiting on you, `[>]` landed, `[|]` parked, `[x]` done, `[-]` dropped, and `[?]` for an open question.
+
+**The command** does the same. `herdbook edit` without an ID opens the list in `$VISUAL` or `$EDITOR` and saves what you changed. It does so only in a terminal: elsewhere it fails at once, so no agent's shell is left in an editor. Without an editor, `--print` gives the text, `--preview FILE --base BASE` says what saving a changed one would do, and `--apply FILE --base BASE` does it. Each takes `--json`.
+
 ## History and undo
 
 Made for one case above all: typing into the list by mistake, and noticing only after many changes.
@@ -324,7 +352,7 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 
 ## Keyboard
 
-Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). `{` and `}` go to the previous and next group: a space, what waits on you, a status in the list by status, a heading of the plan. They land on its first task, or on its heading when it is folded or empty. From inside a group, `{` goes to the top of that one first, and at either end of the list they stay. Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits, `t` labels, `w` waits for another, `s` says that it is in progress, `⇧S` has every status. `?` lists them all. What the keyboard does takes effect at once, without animation.
+Arrows follow the [W3C tree pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/). `{` and `}` go to the previous and next group: a space, what waits on you, a status in the list by status, a heading of the plan. They land on its first task, or on its heading when it is folded or empty. From inside a group, `{` goes to the top of that one first, and at either end of the list they stay. Everything the mouse can do has a key: `⇥` `⇧⇥` nest, `⌥↑` `⌥↓` move, `m` sends a task to any space, `↩` starts the next one, `e` edits, `⇧E` edits the list as text, `t` labels, `w` waits for another, `s` says that it is in progress, `⇧S` has every status. `?` lists them all. What the keyboard does takes effect at once, without animation.
 
 ## The outline, or by status
 

@@ -1120,3 +1120,32 @@ export const mentioned = (id, title) => `<herdbook task="${id}">${title.replace(
 // An address as one reads it. That it isn't encrypted stays visible.
 export const address = (url) => url.replace(/^https:\/\//, "").replace(/^([^/]+)\/$/, "$1");
 export const cut = (text, most) => ([...text].length > most ? `${[...text].slice(0, most).join("").trimEnd()}…` : text);
+
+// ---- the list as text
+
+// Where the cursor goes: after the title of the task, or else at the end.
+export const titleEnd = (text, id) => {
+  const at = id ? text.search(new RegExp(` *\\^${id}$`, "m")) : -1;
+  return at < 0 ? text.length : at;
+};
+
+const IN_FULL = 6; // changes on a line each in a preview, the rest are counted
+const NAMED = 20; // removed tasks, or notes, on a line each. Beyond that, one paragraph
+const SIGNS = { added: "+", renamed: "~", moved: "→" };
+const inOne = (list, join) => (list.length > NAMED ? [join(list)] : list);
+
+// What `herdbook edit --preview` says, sorted into what is drawn: once for each
+// answer, not once for each drawing. Every task that goes is named.
+export const previewOf = ({ summary, changes, notes, errors, hidden, stamp }) => {
+  const gone = changes.filter((c) => c.kind === "removed").map((c) => c.what);
+  const rest = changes.filter((c) => c.kind !== "removed");
+  const more = (list) => (list.length > IN_FULL ? [`and ${list.length - IN_FULL} more`] : []);
+  return {
+    summary, stamp, n: changes.length,
+    errors: [...errors.slice(0, IN_FULL).map(({ line, why }) => (line ? `Line ${line}: ${why}` : why)), ...more(errors)],
+    gone: inOne(gone.map((what) => `− ${what}`), () => `− Removed: ${gone.join("  ·  ")}`),
+    lines: [...rest.slice(0, IN_FULL).map((c) => (SIGNS[c.kind] ? `${SIGNS[c.kind]} ${c.what}` : `${c.kind}: ${c.what}`)), ...more(rest)],
+    notes: inOne(notes, (all) => all.join("  ·  ")),
+    hidden: errors.length || !hidden ? null : `${hidden} finished ${hidden === 1 ? "task is" : "tasks are"} hidden, so not in the text. ${hidden === 1 ? "It stays" : "They stay"}, unless the task above is removed`,
+  };
+};

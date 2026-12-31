@@ -1,5 +1,5 @@
 // The panel's states, with made-up tasks. For scripts/check.js.
-import { planFrom, planId } from "./lib.js";
+import { planFrom, planId, previewOf } from "./lib.js";
 
 const MIN = 60_000;
 const now = Date.now();
@@ -97,10 +97,34 @@ const past = (v, more = {}) => { v.hist = { ...v.hist, entries: logged, backups:
 const inHistory = (v, more) => { past(v, more); v.place.open = "history"; };
 
 // Every state starts from here.
+// The list as a checklist, with what saving it would do. `said`: as the command
+// says it.
+const checklist = `- [/] Keep the old token valid for 30 seconds, so two requests that refresh at the same moment both work  ^k3f
+  - [ ] Pick a name for the setting  ^p2a
+  - [ ] Cap it at five minutes  ^m7c
+- [ ] Choose what people see when their session ends  ^w4d
+- [ ] Tell people beforehand
+- [x] Read the old code  ^r9b
+`;
+const asText = (v, said, more = {}, value = checklist) => {
+  v.txt.editor.set_value(value);
+  v.txt.doc = { space: "auth", at: "auth", loading: false, value, saved: value, given: null, version: 0, written: 0, of: 0, chain: Promise.resolve(), report: said && previewOf({ changes: [], notes: [], errors: [], hidden: 0, ...said }), ...more };
+};
+const toSave = {
+  summary: "1 added, 1 renamed, 1 finished, 2 removed", hidden: 3,
+  changes: [
+    { kind: "removed", what: "Which hash for the stored tokens? (a question nobody answered)" }, { kind: "removed", what: "Write it down" },
+    { kind: "added", what: "Tell people beforehand" }, { kind: "renamed", what: "“Cap it” becomes “Cap it at five minutes”" }, { kind: "finished", what: "Read the old code" },
+  ],
+  notes: ["“Name the service” was changed meanwhile, so it stays"],
+};
+const lines300 = Array.from({ length: 300 }, (_, i) => `${i % 5 ? "  " : ""}- [ ] Check the settings of the ${i + 1}. server, and write down what differs\n`).join("");
+const manyGone = { summary: "41 removed", changes: Array.from({ length: 41 }, (_, i) => ({ kind: "removed", what: `Check the settings of the ${i + 1}. server` })) };
 export function set(view, name) {
   live.shared["herdbook.unsent"] = {};
   live.shared["herdbook.marks"] = {};
   if (look[name]) return look[name](view);
+  Object.assign(view.txt, { doc: null, unsaved: new Set(), restore: null });
   Object.assign(view, {
     spaces: book, error: null, synced: "", stale: false, active: "s2", busy: 0, slow: false, acting: new Set(), streak: { n: 0, at: 0 },
     edit: null, menu: null, drag: null, note: null, finding: false, hideDone: false, byStatus: false, sort: "importance", lift: true, allDone: false, folded: new Set(), trail: { past: [], future: [] },
@@ -324,6 +348,12 @@ export const states = {
   "the history, a backup's menu": (v) => { inHistory(v); v.backupMenu({ spawn() {} }, `backup-${copies[0].day}`, copies[0]); },
   "the history, on its way": (v) => inHistory(v, { entries: null }),
   "the history, nothing yet": (v) => inHistory(v, { entries: [], backups: [] }),
+  "editing the list as text": (v) => asText(v, toSave),
+  "editing as text, a line that can't be read": (v) => asText(v, { summary: "Nothing changed", errors: [{ line: 5, why: "it isn't a task. Start it with “- ”, or take it out" }] }),
+  "editing as text, many removed, in a narrow panel": (v) => { asText(v, manyGone); v.width = 280; },
+  "editing as text, a list of 300 lines, in a narrow panel": (v) => { asText(v, { summary: "300 added", changes: Array.from({ length: 300 }, (_, i) => ({ kind: "added", what: `Check the settings of the ${i + 1}. server` })) }, {}, lines300); v.width = 280; },
+  "editing as text, on its way": (v) => asText(v, null, { loading: true }),
+  "a text left unsaved, in a narrow panel": (v) => { v.txt.unsaved = new Set(["auth"]); v.width = 280; },
   "the history, and more to read": (v) => inHistory(v, { done: false, reading: true }),
   "the history can't be read": (v) => inHistory(v, { entries: null, error: "the list was made by a newer herdbook" }),
   "the history's keys": (v) => { inHistory(v); v.commands({})["?"](); },

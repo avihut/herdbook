@@ -1,6 +1,8 @@
 mod backup;
 mod book;
+mod checklist;
 mod diff;
+mod edit;
 mod files;
 mod herdr;
 mod labels;
@@ -245,15 +247,52 @@ enum Cmd {
     Reopen { id: Id },
     /// Set any status, such as waiting on the person, parked or dropped
     Status { id: Id, status: Status },
-    /// Change a task's title, its text, or both
+    /// Change a task's title, its text, or both. Without a task: the whole list
+    /// of this space as a checklist, in $VISUAL or $EDITOR
+    ///
+    /// The checklist has one task to a line, as `- [ ] Title  ^id`, with the
+    /// marks of `list`, and two spaces in for each level. Change titles and
+    /// marks, move lines, add and take out. Only what you changed is saved, as
+    /// one change for undo, so what others did meanwhile stays.
+    ///
+    /// The editor opens only where stdin and stdout are a terminal. Elsewhere,
+    /// as in an agent's shell, this fails at once. There, --print gives the
+    /// text, --preview says what saving a changed one would do, and --apply
+    /// saves it.
     Edit {
-        id: Id,
-        #[arg(required_unless_present = "text")]
+        /// A task, to change its title or text. None: the whole list
+        #[arg(conflicts_with_all = ["print", "preview", "apply", "base", "open", "discard"])]
+        id: Option<Id>,
+        /// The task's new title
         title: Vec<String>,
         /// What it says, in Markdown, in place of what it said. Empty clears it.
         /// For a long one there is `herdbook body`
-        #[arg(long, value_name = "TEXT")]
+        #[arg(long, value_name = "TEXT", requires = "id")]
         text: Option<String>,
+        /// Print the list of this space as a checklist, to change and save
+        #[arg(long, conflicts_with_all = ["preview", "apply"])]
+        print: bool,
+        /// Say what saving a changed checklist would do. - reads what is piped in
+        #[arg(long, value_name = "FILE", requires = "base", conflicts_with = "apply")]
+        preview: Option<PathBuf>,
+        /// Save a changed checklist. - reads what is piped in
+        #[arg(long, value_name = "FILE", requires = "base")]
+        apply: Option<PathBuf>,
+        /// The checklist as --print gave it, before it was changed
+        #[arg(long, value_name = "FILE")]
+        base: Option<PathBuf>,
+        /// With --apply: only if it still does what --preview said, by its stamp
+        #[arg(long, value_name = "STAMP", requires = "apply")]
+        expect: Option<String>,
+        /// Start or go on with the unsaved text of the panel
+        #[arg(long, hide = true)]
+        open: bool,
+        /// With --print or --open: leave finished tasks out
+        #[arg(long, hide = true)]
+        hide_done: bool,
+        /// Throw the unsaved text of the panel away
+        #[arg(long, hide = true, conflicts_with_all = ["open", "print"])]
+        discard: bool,
     },
     /// Replace a task's text with what is piped in, in Markdown. Nothing piped
     /// in clears it. Pictures in it, ![caption](shot.png), are copied and shown
@@ -412,11 +451,11 @@ impl Cmd {
             | Self::Status { id, .. }
             | Self::Remove { id }
             | Self::Body { id }
-            | Self::Edit { id, .. }
             | Self::Assign { id, .. }
             | Self::Importance { id, .. }
             | Self::Label { id, .. }
             | Self::Answer { id, .. } => vec![id],
+            Self::Edit { id, .. } => id.iter_mut().collect(),
             Self::WaitFor { id, add, remove } => std::iter::once(id)
                 .chain(add.iter_mut())
                 .chain(remove.iter_mut())
@@ -1184,7 +1223,43 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         Cmd::Status { id, status } => {
             store.change(&at.by(), now, |b, _| ops::set_status(b, &id, status))?
         }
-        Cmd::Edit { id, title, text } => {
+        Cmd::Edit {
+            id: None,
+            print,
+            preview,
+            apply,
+            base,
+            expect,
+            open,
+            hide_done,
+            discard,
+            ..
+        } => {
+            let whole = edit::Whole {
+                print,
+                preview,
+                apply,
+                base,
+                expect,
+                open,
+                hide_done,
+                discard,
+            };
+            let as_asked = edit::Output {
+                json: cli.json,
+                with_list: cli.with_list,
+            };
+            return edit::run(&at, store, shelf, whole, now, as_asked);
+        }
+        Cmd::Edit {
+            id: Some(id),
+            title,
+            text,
+            ..
+        } => {
+            if title.is_empty() && text.is_none() {
+                return Err("say what it is to be: a new title, or --text".into());
+            }
             let text = text.map(|text| keep(&text, Path::new(""), shelf));
             let text = text.transpose()?;
             store.change(&at.by(), now, |book, _| {
@@ -1642,11 +1717,17 @@ fn lists(store: &Store, only: Option<&Id>, label: Option<&str>) -> Result<Vec<Va
     let book = store.book()?;
     let news = store.news()?;
     let marks = store.marks()?;
+    let drafts = store.folder().map(Shelf::beside);
+    let drafts = drafts.map_or_else(HashSet::new, |shelf| edit::unsaved(&shelf));
     Ok((store.spaces()?.iter())
         .filter(|s| only.is_none_or(|id| *id == s.id))
         .map(|s| {
-            json!({ "id": s.id, "name": s.name, "parent": s.parent, "herdr": s.herdr,
-                    "tasks": tree(&book, &news, &marks, &Slot::Space(s.id.clone()), label) })
+            let mut space = json!({ "id": s.id, "name": s.name, "parent": s.parent, "herdr": s.herdr,
+                    "tasks": tree(&book, &news, &marks, &Slot::Space(s.id.clone()), label) });
+            if drafts.contains(&s.id) {
+                space["draft"] = true.into();
+            }
+            space
         })
         .collect())
 }
@@ -1684,17 +1765,7 @@ fn line(book: &Book, id: &str) -> String {
     let Some(task) = book.get(id) else {
         return String::new();
     };
-    let mark = match task.status {
-        _ if task.open_question() && task.assumed.is_some() => '~',
-        _ if task.open_question() => '?',
-        Status::Todo => ' ',
-        Status::Doing => '/',
-        Status::Waiting => '!',
-        Status::Landed => '>',
-        Status::Parked => '|',
-        Status::Done => 'x',
-        Status::Dropped => '-',
-    };
+    let mark = checklist::mark(task);
     let num = (task.ask.as_ref()).map_or(String::new(), |a| format!("#{} ", a.num));
     let answer = (task.answer.as_ref()).map_or(String::new(), |a| {
         format!("  → {}", ops::one_line(a.gist()))

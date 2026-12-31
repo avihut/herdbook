@@ -14,7 +14,12 @@ pub fn missing(id: &str) -> String {
 
 /// For labels: long enough to recognize, short enough for one line.
 pub fn name(book: &Book, id: &str) -> String {
-    let title = book.get(id).map_or("", |t| t.title.trim());
+    quoted(book.get(id).map_or("", |t| &t.title))
+}
+
+/// A title as `name` gives it, of a task that needn't be in the list.
+pub fn quoted(title: &str) -> String {
+    let title = title.trim();
     if title.is_empty() {
         return "a task without a title".into();
     }
@@ -414,7 +419,7 @@ pub fn set_status(book: &mut Book, id: &str, status: Status) -> Result<String> {
 }
 
 /// A finished task can't hold an unfinished one.
-fn reopen(book: &mut Book, id: &str) {
+pub fn reopen(book: &mut Book, id: &str) {
     let mut line = book.ancestors(id);
     line.push(id.to_string());
     for id in line {

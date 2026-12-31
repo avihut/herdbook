@@ -57,7 +57,7 @@ const task = (id) => { let found; const walk = (t) => { if (t.id === id) found =
 async function settle() {
   for (let i = 0; i < 3; i++) {
     panel.render(now());
-    while (panel.busy || panel.hist?.reading || panel.menu?.loading || [...panel.plans.values()].some((p) => p.reading) || [...panel.texts.values()].includes(null)) await new Promise((go) => setTimeout(go, 2));
+    while (panel.busy || panel.txt?.doc?.asking || panel.hist?.reading || panel.menu?.loading || [...panel.plans.values()].some((p) => p.reading) || [...panel.texts.values()].includes(null)) await new Promise((go) => setTimeout(go, 2));
     await new Promise((go) => setImmediate(go));
   }
   if (failed) { const e = failed; failed = null; throw e; }
@@ -101,6 +101,8 @@ beforeEach(async () => {
   Object.assign(host, { pick: () => null, slow: 0, missing: false, deaf: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [], overlays: [], columns: 160, props: {}, home: null, focused: null, layout: null });
   for (const key of ["open", "unsent", "wish", "writing", "fit", "marks"]) delete host.shared[`herdbook.${key}`];
   localStorage.setItem("scope", '"space"');
+  localStorage.setItem("text", "null");
+  rmSync(join(DIR, "herdbook/drafts"), { recursive: true, force: true });
   for (const [key, value] of [["byStatus", false], ["sort", "importance"], ["lift", true], ["hideDone", false], ["folded", []]]) localStorage.setItem(key, JSON.stringify(value));
   panel = new Panel();
   panel.init(null, now());
@@ -2503,7 +2505,8 @@ test("the list by status, from the menu or with a key", async () => {
   await press("escape");
   const everything = () => { panel.viewMenu(); const { items } = panel.menu; panel.menu = null; return items.map((item) => item.label); };
   const found = everything();
-  assert.equal(found.length, 7);
+  assert.equal(found.length, 8);
+  assert.equal(found.at(-1), "Edit as text, or paste a list");
 
   const again = new Panel();
   again.init(null, now());
@@ -3570,13 +3573,15 @@ test("a task's page says what it waits for and what it holds up, each a way ther
 
 const { historyRows, between, topsOf, dayName } = await import("../mods/herdbook/history.js");
 const { DatabaseSync } = await import("node:sqlite");
+// A command that the panel started may still be writing.
+const openList = () => { const db = new DatabaseSync(join(DIR, "herdbook.db")); db.exec("pragma busy_timeout = 5000"); return db; };
 // As the person, at a terminal of their own.
 const mine = (...args) => JSON.parse(execFileSync(BIN, ["--dir", DIR, "--json", ...args], { encoding: "utf8" }));
 const entries = () => mine("history", "-n", "200");
 const numberOf = (label) => entries().find((e) => e.label === label).n;
 // Puts an hour between all so far and what comes, and somebody else's change.
 const fence = () => {
-  const db = new DatabaseSync(join(DIR, "herdbook.db"));
+  const db = openList();
   db.exec("update change set at = at - 3600000");
   db.close();
   cli("--space", "s2", "add", "The agent's");
@@ -3773,7 +3778,7 @@ test("a pane that was there before shows the task again", async () => {
 
 test("going back to a day's backup says what it would change first", async () => {
   // A short history, so that the day's end is in view.
-  const db = new DatabaseSync(join(DIR, "herdbook.db"));
+  const db = openList();
   db.exec("delete from change");
   db.close();
   const kept = added("Kept");
@@ -3828,4 +3833,272 @@ test("drawing the history again costs what is in view", async () => {
   assert.ok(asked < 100, `they were looked at ${asked} times`);
   assert.ok(has(`change-${many[0].n}`));
   assert.ok(!has(`change-${many[200].n}`), "not in view");
+});
+
+// ---- the list as text
+
+const sleep = (ms) => new Promise((go) => setTimeout(go, ms));
+const editor = () => panel.txt.editor;
+const draftFile = () => join(DIR, "herdbook/drafts", `${panel.place.space}.draft`);
+const written = () => readFileSync(draftFile(), "utf8");
+const drafts = () => (existsSync(draftFile()) ? written() : null);
+// Until the preview is about what the editor says now.
+async function previewed() {
+  const end = Date.now() + 10_000;
+  const { doc } = panel.txt;
+  while (doc.loading || doc.asking || doc.of !== doc.version) {
+    assert.ok(Date.now() < end, `no preview came: ${doc.failed ?? "still waiting"}`);
+    await sleep(10);
+  }
+  await settle();
+}
+const put = async (change) => { editor().put(change(editor().value())); await previewed(); };
+const preview = () => { const out = []; const walk = (el) => (typeof el === "object" ? el.kids.forEach(walk) : out.push(String(el))); walk(drawn("preview")); return out.join("\n"); };
+// Tasks as the agent made them: "A", "B", and "B1" under B.
+async function tasks() {
+  const a = theirs("A");
+  const b = theirs("B");
+  const b1 = theirs("B1", "--under", b);
+  await reread();
+  return { a, b, b1 };
+}
+const open = async () => { await press("shift-e"); await previewed(); };
+
+test("⇧E shows the list as a checklist, and saving it is one change that ⌘Z takes back", async () => {
+  const { a, b1 } = await tasks();
+  panel.select(b1);
+  await open();
+  assert.match(editor().value(), new RegExp(`^- \\[ \\] A  \\^${a}\\n- \\[ \\] B  \\^\\w+\\n  - \\[ \\] B1  \\^${b1}\\n$`));
+  assert.equal(editor().selected_range().start, editor().value().indexOf("B1") + 2, "the cursor is after the selected task's title");
+  assert.equal(focus.now, editor(), "it has the keyboard");
+  assert.equal(host.shared["herdbook.keyboard"], true, "so nothing is installed under it");
+  assert.match(preview(), /Nothing changed/);
+  assert.equal(drawn("scope-all"), null, "the tabs are the list's");
+
+  await put((text) => `${text.replace("] A ", "] A, renamed ").replace(/ *- \[ \] B1 .*\n/, "")}- [/] New one\n`);
+  assert.match(preview(), /1 added, 1 renamed, 1 removed/);
+  assert.match(preview(), /− B1/);
+  assert.match(preview(), /~ “A” becomes “A, renamed”/);
+  assert.match(preview(), /\+ New one \(in progress\)/);
+  assert.equal(picture(), "A B (B1*)", "nothing is saved while you type");
+
+  await press("cmd-enter");
+  assert.equal(panel.textShown(), false);
+  assert.match(picture(), /^A, renamed B\*? \/New one$/);
+  assert.match(words(), /Changed the list as text: 1 added, 1 renamed, 1 removed/);
+  assert.equal(drafts(), null, "and the draft is gone");
+  assert.ok(panel.list.is_focused());
+  await press("cmd-z");
+  assert.match(picture(), /^A\*? B\*? \(B1\*?\)$/);
+});
+
+test("the View menu and the Save and Close buttons do it with the mouse", async () => {
+  await tasks();
+  await click("view");
+  const item = panel.menu.items.findIndex((i) => i.label === "Edit as text, or paste a list");
+  await click(`item-${item}`);
+  await previewed();
+  assert.equal(panel.textShown(), true);
+  await put((text) => `${text}- [ ] Clicked\n`);
+  await click("text-save");
+  assert.match(picture(), /Clicked/);
+  await open();
+  await click("text-close");
+  assert.equal(panel.textShown(), false);
+  assert.equal(drafts(), null, "nothing was changed, so nothing is kept");
+  assert.doesNotMatch(words(), /unsaved|draft/);
+});
+
+test("an unsaved text stays: after leaving, an agent's change, another space and a restart", async () => {
+  await tasks();
+  await open();
+  await put((text) => `${text}- [ ] Half a th\n`);
+  await press("escape");
+  assert.equal(panel.textShown(), false);
+  assert.match(words(), /A draft is kept .*Go on .*Throw away/);
+  assert.match(written(), /Half a th/);
+
+  theirs("From the agent");
+  await reread();
+  await click("text-resume");
+  await previewed();
+  assert.match(editor().value(), /Half a th/);
+  assert.match(preview(), /^1 added/, "what the agent added isn't removed");
+
+  await put((text) => text.replace("Half a th", "Half a thought"));
+  host.spaces.forEach((s) => (s.active = s.id === "s3"));
+  await reread();
+  assert.equal(panel.textShown(), false, "another space has its own list");
+  assert.equal(panel.writing, null, "and a text that can't be seen has no keyboard");
+  assert.ok(drawn("scope-all"));
+  host.spaces.forEach((s) => (s.active = s.id === "s2"));
+  await reread();
+  assert.equal(panel.textShown(), true);
+  assert.match(editor().value(), /Half a thought/);
+
+  theirs("Another from the agent");
+  await reread();
+  await previewed();
+  assert.match(editor().value(), /Half a thought/, "a change to the list leaves the text alone");
+  assert.doesNotMatch(editor().value(), /Another from the agent/);
+
+  panel = new Panel(); // as after a restart of the app
+  panel.init(null, now());
+  await settle();
+  await previewed();
+  assert.equal(panel.textShown(), true);
+  assert.match(editor().value(), /Half a thought/);
+  assert.notEqual(focus.now, editor(), "nobody asked for it, so it takes no keyboard");
+  await click("text-save");
+  assert.match(picture(), /Half a thought/);
+  assert.match(picture(), /From the agent.*Another from the agent/);
+});
+
+test("what is typed is in the draft within a second, also while the typing goes on", async () => {
+  await tasks();
+  await open();
+  editor().type("- [ ] ");
+  const at = [];
+  for (let i = 0; i < 16; i++) {
+    editor().type(String(i % 10));
+    at.push([Date.now(), editor().value()]);
+    await sleep(100);
+  }
+  const on = written();
+  const old = at.findLast(([when]) => Date.now() - when > 1000)[1];
+  assert.ok(on.startsWith(old), "what was typed a second ago is in the file");
+  await previewed();
+  assert.equal(written(), editor().value());
+});
+
+test("a draft that another panel went on with is shown as it is there", async () => {
+  await tasks();
+  await open();
+  const first = panel;
+  panel = new Panel(); // in another tab: it opens what was open
+  panel.init(null, now());
+  panel.list.focus();
+  await settle();
+  await put((text) => `${text}- [ ] Typed in the second\n`);
+  await sleep(700);
+  panel = first;
+  editor().focus();
+  await previewed();
+  assert.match(editor().value(), /Typed in the second/);
+  assert.match(written(), /Typed in the second/, "and it isn't written over");
+  await press("cmd-enter");
+  assert.match(picture(), /Typed in the second/);
+});
+
+test("a text that is thrown away is gone", async () => {
+  await tasks();
+  await open();
+  await put((text) => `${text}- [ ] Never mind\n`);
+  await press("escape");
+  await click("text-drop");
+  assert.equal(drafts(), null);
+  assert.match(words(), /Threw the unsaved text away/);
+  panel.note = null;
+  assert.doesNotMatch(words(), /draft/);
+  await open();
+  assert.doesNotMatch(editor().value(), /Never mind/);
+});
+
+test("every task that would go is named, also when there are many", async () => {
+  for (let i = 1; i <= 30; i++) theirs(`Task ${i}.`);
+  await reread();
+  await open();
+  await put((text) => text.split("\n").filter((line) => !/Task (?!30\.)/.test(line)).join("\n"));
+  assert.match(preview(), /29 removed/);
+  for (let i = 1; i < 30; i++) assert.ok(preview().includes(`Task ${i}.`), `Task ${i}. is named`);
+  await put((text) => text.replace(/.*Task 30\..*/, "- [ ] Another"));
+  assert.match(preview(), /1 added, 30 removed/);
+  assert.match(preview(), /Task 30\./);
+});
+
+test("a line that can't be read is said, and nothing is saved", async () => {
+  await tasks();
+  await open();
+  await put((text) => `${text.replace("] A ", "] A, renamed ")}what is this\n`);
+  assert.match(preview(), /Nothing can be saved yet/);
+  assert.match(preview(), /Line 4: /);
+  await press("cmd-enter");
+  assert.equal(panel.textShown(), true);
+  assert.equal(picture(), "A* B (B1)");
+  assert.match(words(), /Nothing is saved until every line can be read/);
+  assert.equal(focus.now, editor(), "to go on typing");
+});
+
+test("only what was shown is saved", async () => {
+  const { a } = await tasks();
+  await open();
+  editor().put(editor().value().replace("] A ", "] A, renamed "));
+  await press("cmd-enter");
+  assert.equal(picture(), "A* B (B1)", "nothing had been shown yet");
+  assert.match(words(), /Not saved yet/);
+  await previewed();
+  assert.match(preview(), /1 renamed/);
+  cli("remove", a); // the panel hasn't heard of it
+  await press("cmd-enter");
+  assert.equal(panel.textShown(), true);
+  assert.match(words(), /changed since the preview/);
+  await previewed();
+  assert.match(preview(), /was removed meanwhile/);
+  assert.match(picture(), /^B\*? \(B1\)$/);
+  await press("cmd-enter");
+  assert.equal(panel.textShown(), false);
+  assert.match(picture(), /^B\*? \(B1\)$/);
+});
+
+test("while the text is there, the keys of the list do nothing", async () => {
+  const { a } = await tasks();
+  panel.select(a);
+  await open();
+  panel.list.focus(); // a click beside the editor
+  await press("space", "backspace", "s", "v", ".", "n");
+  assert.equal(picture(), "A* B (B1)");
+  assert.equal(panel.byStatus, false);
+  assert.equal(panel.place.scope, "space");
+  assert.equal(panel.textShown(), true);
+  await press("enter");
+  assert.equal(focus.now, editor());
+});
+
+test("finished tasks that are hidden aren't in the text, and the preview says so", async () => {
+  const { a } = await tasks();
+  cli("done", a);
+  await reread();
+  await press("d");
+  await open();
+  assert.doesNotMatch(editor().value(), /\] A /);
+  assert.match(preview(), /1 finished task is hidden/);
+});
+
+test("where several spaces are listed, it is the selected task's", async () => {
+  theirs("Of auth");
+  const there = JSON.parse(cli("--space", "s3", "add", "Of docs")).id;
+  await reread();
+  await press(".");
+  assert.equal(panel.place.scope, "project");
+  panel.select(there);
+  await open();
+  assert.match(editor().value(), /^- \[ \] Of docs /);
+  assert.doesNotMatch(editor().value(), /Of auth/);
+  assert.match(words(), /Edit as text +docs/);
+  await press("escape");
+  assert.equal(panel.place.scope, "project");
+});
+
+test("a long list is not gone through when the panel is drawn", async () => {
+  await tasks();
+  await open();
+  await put((text) => `${text}${Array.from({ length: 300 }, (_, i) => `- [ ] Line ${i}`).join("\n")}\n`);
+  assert.match(preview(), /300 added/);
+  assert.match(preview(), /and 294 more/);
+  assert.doesNotMatch(preview(), /Line 299/);
+  const [read, calls] = [editor().read, host.calls.length];
+  for (let i = 0; i < 30; i++) panel.render(now());
+  assert.equal(editor().read, read, "the text isn't asked for");
+  assert.equal(host.calls.length, calls, "and the command isn't run");
+  assert.ok(drawn("preview").kids.length < 12, "and a long preview isn't drawn line by line");
 });

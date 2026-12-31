@@ -246,6 +246,11 @@ impl Store {
         load(&self.db)
     }
 
+    /// Where the list is, unless it is only in memory.
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
     /// The list as it was in the backup of this day.
     pub fn backup(&self, day: &str) -> Result<Book> {
         let folder = self.folder.as_deref().ok_or("this list has no backups")?;

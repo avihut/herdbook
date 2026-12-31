@@ -11,6 +11,7 @@ A herd book is the register of a breed: every animal, and who it descends from. 
 - **A panel beside your agents.** Nest, drag, and do everything from the keyboard. Drag a task onto a chat to mention it there.
 - **One list per space, one project around them.** It follows the space you are in, and zooms out to the whole project.
 - **By hand or by status.** Arrange the outline yourself, or press `v` for a list in groups, sorted by importance or time.
+- **Text when that is quicker.** `⇧E` shows a space's list as a plain checklist, to change or to paste one into. What saving does is shown before you save.
 - **Your plan beside it.** If the repository has a checklist in `docs/plan.md`, it is a tab of its own. It stays in git, and a key makes a task of a row.
 - **Agents use the same list.** They add, finish and ask through a small command. Assigning a task never starts an agent unless it asked for that.
 - **Decisions with their evidence.** An agent can ask you something with text, options and screenshots, and gets your answer back. Or it goes on with one of them, and you keep or change that later. What waits for you is at the top of the list.
@@ -87,6 +88,7 @@ Undid 3 changes
 | `label ID NAME... [--remove NAME...]`, `add --label NAME`, `list --label NAME` | [topics](docs/design.md#labels): put them on, take them off, show only one |
 | `wait-for ID OTHER... [--remove OTHER...]` | it [can't start](docs/design.md#waiting-for-another-task) before they are done |
 | `move ID --under\|--before\|--after ID`, `remove ID` | arrange |
+| `edit`, `edit --print`, `edit --preview FILE --base BASE`, `edit --apply FILE --base BASE` | the list of a space [as a checklist](docs/design.md#editing-as-text): in your editor, or from a file |
 | `plan [ROW]`, `add --plan ROW` | the [plan](docs/design.md#the-plan) in git, and tasks made from it |
 | `undo`, `redo`, each with `--run` or `--only N,...`; `undo --from N`, `redo --to N` | take back, bring back |
 | `backups`, `restore DAY [--yes]` | the [daily backups](docs/design.md#backups), and going back to one |
