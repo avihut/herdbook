@@ -75,7 +75,7 @@ const many = Array.from({ length: 300 }, (_, i) => task(`Task number ${i + 1}`))
 export const live = {
   spaces: [["s1", "tidewater"], ["s2", "auth-rewrite", true], ["s3", "docs"], ["s4", "image-pipeline"]].map(([id, name, active = false]) => ({ id, name, machine: null, active, tabs: [] })),
   machines: [{ name: null, layout: "ready" }],
-  agents: [{ address: "t2", space: "s2", space_name: "auth-rewrite", pane_name: "builder", app: "codex" }, { space: "s4", space_name: "image-pipeline", pane_name: null, app: "claude-code" }],
+  agents: [{ address: "t2", space: "s2", space_name: "auth-rewrite", pane_name: "builder", tab_name: "1", app: "codex" }, { space: "s4", space_name: "image-pipeline", pane_name: null, tab_name: "sign-in / tests", app: "claude-code" }],
   shared: { "space.colors": { s1: "ansi4", s2: "ansi3", s4: "#8b7cf6" }, "space-hierarchy": { "": { parents: { s2: "s1", s3: "s1" } } } },
 };
 
@@ -133,6 +133,7 @@ export function set(view, name) {
     planDone: false, aside: null, want: "space", plans: new Map([["tide", { id: null, groups: null }]]), texts: new Map(), picking: null,
     lingering: null, dotted: new Map(), // no mark fades out from the state before
     kept: {}, read() {}, checkPlans() {}, // nothing is read while these are drawn
+    listening: new Set(),
   });
   view.query.set_value("");
   Object.assign(view, { pair: undefined, saying: null, writing: false, wanted: null });
@@ -296,6 +297,17 @@ export const states = {
   "a message": (v) => { v.note = { text: "Finished “Rotate tokens on refresh”", undo: true }; v.streak = { n: 5, at: now }; },
   "an error": (v) => { v.note = { text: "no task xyz", bad: true }; },
   assigning: (v) => v.assign(decision.id),
+  "assigning, to one that listens": (v) => { v.listening = new Set(["auth-rewrite/builder"]); v.assign(long.id); },
+  "assigning, a long name that listens in a narrow panel": (v) => {
+    const all = live.agents;
+    const tab = (address, tab_name) => ({ address, space: "s2", space_name: "auth-rewrite", pane_name: null, tab_name, app: "codex" });
+    // A long tab name with a slash, and two agents in one tab, which is one entry.
+    live.agents = [...all, tab("t5", "a reviewer / with a very long tab name"), tab("t6", "pair"), tab("t8", "pair")];
+    v.width = 280;
+    v.listening = new Set(["auth-rewrite/a reviewer / with a very long tab name"]);
+    v.assign(decision.id);
+    live.agents = all;
+  },
   "moving to a space": (v) => v.moveTo(decision.id),
   "a task's menu": (v) => v.actions(long.id),
   keys: (v) => v.commands({})["?"](),

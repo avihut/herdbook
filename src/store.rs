@@ -2,6 +2,7 @@
 //! [`Store::change`], which is what makes each of them undoable.
 
 use crate::backup;
+mod listeners;
 mod marks;
 
 use crate::book::{Book, Id, Importance, Slot, Status, Task};
@@ -98,6 +99,21 @@ const MIGRATIONS: &[&str] = &[
 ",
     "
     alter table task add column waits text;
+",
+    "
+    create table listener (
+        terminal text primary key,
+        name text not null,
+        also text not null,
+        own integer not null,
+        pid integer not null,
+        born text not null,
+        since integer not null,
+        knows text not null,
+        news text not null,
+        due integer,
+        busy integer
+    ) strict;
 ",
 ];
 
@@ -399,6 +415,7 @@ impl Store {
             marks::note(&tx, &before, &after, by, now)?;
         }
         let owes = owe(&tx, &before, &after, by, now)?;
+        let owes = listeners::owe(&tx, &before, &after, by, now)? || owes;
         // What was undone before this can't be redone any more. It stays in
         // the history, where it can still be brought back by itself.
         tx.execute(
@@ -510,6 +527,7 @@ impl Store {
             marks::restore(&tx, first - GAP, latest + GAP)?;
         }
         let owes = owe(&tx, &before, &after, by, now)?;
+        let owes = listeners::owe(&tx, &before, &after, by, now)? || owes;
         let seen = tx.query_row("pragma data_version", [], |r| r.get(0))?;
         tx.commit()?;
         self.owes |= owes;
@@ -609,7 +627,10 @@ impl Store {
     /// When the next thing has to be said.
     pub fn due(&self) -> Result<Option<i64>> {
         Ok((self.db).query_row(
-            "select min(max(due, coalesce(busy, 0))) from told",
+            "select min(at) from (
+                select max(due, coalesce(busy, 0)) as at from told
+                union all
+                select max(due, coalesce(busy, 0)) from listener)",
             [],
             |r| r.get(0),
         )?)

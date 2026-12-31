@@ -45,7 +45,7 @@ The first change of a day, whoever makes it, first copies the whole database to 
 `herdbook backups` lists them with how many tasks each has. `herdbook restore 2026-12-29` says what going back would change, and with `--yes` does it, as one change that undo takes back.
 
 - **What goes back:** the tasks, with their titles, texts, statuses, places, plan rows, questions and answers.
-- **What stays:** the history, the spaces, the IDs and question numbers already given out, and what agents were told. So no agent hears an old answer again. One whose answer is taken back hears that, as after an undo.
+- **What stays:** the history, the spaces, the IDs and question numbers already given out, what agents were told, and who [listens](#listening). So no agent hears an old answer again. One whose answer is taken back hears that, as after an undo.
 - **Not in them:** the copies of pictures and files that texts name. Those are beside the list, and none is removed while a backup names it, see [Unused files](#unused-files).
 
 **How far it goes.** One action, from starting the program to its answer, on an M-series Mac with every task in one space:
@@ -105,7 +105,7 @@ A task can't start before another is done. `w` picks the other one, in a menu at
 - **Only the task itself waits,** not what is under it.
 - In the list it is muted, with a sign and "waits for …", as a row of the plan is. Its page says what it waits for and what it holds up, each a way there.
 - By status it is under "Waiting on another task", unless somebody has given it a status: what is in progress stays there. It isn't "waiting on you", which is a status somebody sets.
-- When the last one it waited for is over, the message at the foot says that it can start. Agents are sent nothing.
+- When the last one it waited for is over, the message at the foot says that it can start. The agent that has the task hears it too, if it [listens](#listening).
 
 ## Spaces and projects
 
@@ -156,6 +156,9 @@ Not there yet: plans on other machines, files in other places than `docs/plan.md
 
 - `herdbook plan` prints the open rows, `herdbook plan S1.2` one of them in full, and `herdbook add --plan S1.2` makes it a task.
 - An agent changes the list with the same command. Herdr says which agent is in which terminal, so its changes carry its name.
+- **An agent's name** is its space, `/`, and the first of these that there is: its pane's name, its tab's name, its app. A tab that nobody named is called by its place, so a name that is only a number doesn't count.
+  - Several unnamed panes in one tab share the name of the tab.
+  - The name is what a task is assigned to, and who added, asked or changed something. What was written before a rename keeps the old name: give the task to the new one if it is still that agent's. Its `undo` doesn't reach what it did under the old name, and an agent that gets that name later is taken for it. Answers go to the terminal that asked, so a rename doesn't lose them.
 - Its changes appear at once and are named, with their own Undo. They never move your selection, and wait while you type or drag.
 - **An agent can point at a task.** When you ask which one it means, it runs `herdbook focus ID`, and the task opens beside its terminal: in the list and the pane if they are there, otherwise in a list that opens for it. This is the one time an agent moves your selection. `[` goes back to where you were.
   - Your keyboard stays where it is. While you type or drag in the list, it waits.
@@ -166,9 +169,21 @@ Not there yet: plans on other machines, files in other places than `docs/plan.md
   - What hides one of them is opened first: a folded parent, a filter, another tab of the panel. So you see all of them, or as many as fit, and they fade in where you can see it. It waits while you type or drag.
   - They stay until somebody takes them away. The foot of the list says how many there are and who highlighted them, and brings them into view when you click it. "Clear" or `x` ends it, and so does the agent with `herdbook highlight --off`. Then they fade out. One that still waits for you, because you type or look at another tab, is taken back too.
   - Each agent has one highlight. A new one takes its place, and leaves those of others alone.
-- **Assigning is a label.** Nothing is sent. An agent that wants to hear about its tasks runs `herdbook listen`, and the assign menu shows who is listening.
+- **Assigning is a label.** Nothing is sent. An agent that wants to hear about its tasks [listens](#listening).
 - `herdbook ask` puts a decision in the list. Asking is opting in to its [answer](#decisions-and-bodies).
 - **A skill tells them how.** It is part of the command, so it always fits the version that is installed, and a test reads every example in it as a command. `herdbook skill install` puts it where most agents look, and links it for those with a folder of their own.
+
+### Listening
+
+An agent that is handed work through the list runs `herdbook listen`. `herdbook listen off` ends it, and so does the end of the agent.
+
+- **It hears three things:** a task is assigned to it, a task is taken from it, and one of its own that waited for others can start. When the last is turned back, so that the task waits again, it hears that too. Nothing else is sent, not even when a task of its is finished, dropped or reworded.
+- **It is typed as an answer is,** in a tag with the task's ID. What comes within a second of the first change is one message, with a tag for each task, and so is all that one command changes. It says when another agent did it.
+- **Nobody hears of what they did themselves.**
+- **It stays when its tab or pane is renamed.** Often a tab is named only once its agent is at work. From then on it hears what is assigned to its new name, and also to the old one until another agent has that. The tasks themselves keep the name they were given to.
+- What each was last told is kept beside the list, not in it, as for answers. So undo and [backups](#backups) can't make the two disagree: what is taken back is said, and what is taken back within the second never is.
+- **Nothing goes to another program.** A message is typed only while the one that asked is in front in its terminal, known by its process and by when that started, and no other agent goes by its name. So nothing is sent once the agent has ended, when another one has started in its terminal, or when two agents are called alike, such as unnamed panes in one tab: a name for the pane helps. While it has something else in front, such as an editor, the message waits.
+- **The assign menu has "listening"** beside the names that would get one. It asks as it opens, so the word can come a moment later. `herdbook listen who` lists them, and says why one can't be reached.
 
 ### No headings
 

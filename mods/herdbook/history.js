@@ -3,7 +3,7 @@
 // a task's text is, in the pane or in place of the list.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { initial } from "./lib.js";
+import { initial, spaceIn } from "./lib.js";
 
 export const HISTORY = "history"; // where a task's id goes, for what is open
 
@@ -372,7 +372,7 @@ export const historyMethods = {
   // Who made it, in the color of the agent's space.
   chip(who, t) {
     const spaces = this.keep("spaceNames", [this.spaces], () => new Map((this.spaces ?? []).map((s) => [s.name, s])));
-    const color = who === "you" ? t.muted : this.color(spaces.get(who.split("/")[0])) ?? t.muted;
+    const color = who === "you" ? t.muted : this.color(spaces.get(spaceIn(who))) ?? t.muted;
     return div().id("who").size(16).flex_none().flex().items_center().justify_center().rounded(8).border_1().border_color(color).text_size(9.5).font_semibold().text_color(t.foreground)
       .tooltip(who === "you" ? "You" : who).child(initial(who));
   },

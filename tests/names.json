@@ -1,0 +1,14 @@
+[
+  { "why": "the pane's name comes first", "space": "auth", "pane": "builder", "tab": "fix login", "app": "codex", "name": "auth/builder" },
+  { "why": "then the tab's", "space": "auth", "pane": null, "tab": "fix login", "app": "codex", "name": "auth/fix login" },
+  { "why": "a tab that nobody named has its number", "space": "auth", "pane": null, "tab": "2", "app": "codex", "name": "auth/codex" },
+  { "why": "also past the ninth", "space": "auth", "pane": null, "tab": "12", "app": "claude-code", "name": "auth/claude-code" },
+  { "why": "a name with a number in it is one", "space": "auth", "pane": null, "tab": "step 2", "app": "codex", "name": "auth/step 2" },
+  { "why": "and so is one that starts with it", "space": "auth", "pane": null, "tab": "2nd try", "app": "codex", "name": "auth/2nd try" },
+  { "why": "somebody typed a pane's number", "space": "auth", "pane": "3", "tab": "fix login", "app": "codex", "name": "auth/3" },
+  { "why": "blanks don't name a pane", "space": "auth", "pane": "  ", "tab": "fix login", "app": "codex", "name": "auth/fix login" },
+  { "why": "nor a tab", "space": "auth", "pane": null, "tab": "", "app": "codex", "name": "auth/codex" },
+  { "why": "slashes and blanks stay in a name", "space": "auth", "pane": null, "tab": "sign-in / tests", "app": "codex", "name": "auth/sign-in / tests" },
+  { "why": "one blank between words, none at the ends", "space": " tide  /  web ", "pane": null, "tab": " fix \n  login\t", "app": "codex", "name": "tide / web/fix login" },
+  { "why": "nothing that steers a terminal", "space": "auth", "pane": "build\u001b[2Jer", "tab": "fix login", "app": "codex", "name": "auth/build [2Jer" }
+]

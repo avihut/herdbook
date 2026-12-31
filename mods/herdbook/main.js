@@ -9,7 +9,7 @@ import { BIN, DIR } from "./config.js";
 import { HISTORY, historyMethods, historyState } from "./history.js";
 import { textMethods, textState } from "./text.js";
 import { wholeMethods, wholeState } from "./whole.js";
-import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, STATUSES, statusRows, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -142,6 +142,7 @@ export default class Herdbook extends View {
     this.parted = null; // where the cursor was in the text that was saved last
     this.browsing = false;
     this.lit = new Set(); // the highlighted tasks
+    this.listening = new Set(); // the names of agents that would be sent a message
     this.fresh = new Set(); // the new ones, and `rings` the rows that hide some
     this.rings = new Set();
     this.dotted = new Map(); // what a row had, so that its mark can fade out
@@ -1594,16 +1595,32 @@ export default class Herdbook extends View {
 
   // ---- menus, drawn in the panel itself
 
-  assign(id) {
+  assign(id, cx) {
     const now = this.get(id)?.task.assignee ?? null;
     const here = this.spaces.find((s) => s.id === this.get(id).space)?.herdr;
-    const all = agents().map((a) => ({ who: `${a.space_name}/${a.pane_name ?? a.app ?? "agent"}`, near: a.space === here }));
+    const all = agents().map((a) => ({ who: agentName(a), near: a.space === here }));
     const names = [...new Set(all.sort((a, b) => b.near - a.near).map((a) => a.who))];
     const put = (who) => (cx) => this.act(cx, () => ["assign", id, ...(who ? [who] : [])], { id });
-    this.menu = {
-      title: "Assign to", at: 0,
-      items: [{ label: "You", on: now === "you", run: put("you") }, ...names.map((who) => ({ label: who, on: now === who, run: put(who) })), { label: "Nobody", on: !now, run: put(null) }],
-    };
+    const hears = (who) => (this.listening.has(who) ? "listening" : undefined);
+    const items = () => [{ label: "You", on: now === "you", run: put("you") }, ...names.map((who) => ({ label: who, tail: true, on: now === who, word: hears(who), run: put(who) })), { label: "Nobody", on: !now, run: put(null) }];
+    const menu = (this.menu = { title: "Assign to", at: 0, items: items() });
+    if (cx) this.askListening(cx, () => { if (this.menu === menu) menu.items = items(); });
+  }
+
+  // Who would be sent a message, by the rules the command sends with. Asking
+  // Herdr takes a moment, so it is done as the menu opens, not with the list.
+  // Until it answers, the menu says what it said last.
+  askListening(cx, then) {
+    cx.spawn(async (cx) => {
+      try {
+        const { listeners } = await this.call(cx, ["listen", "who"]);
+        this.listening = new Set(listeners.filter((l) => l.reachable).map((l) => l.name));
+      } catch {
+        return; // the menu works without it
+      }
+      then();
+      cx.notify();
+    });
   }
 
   // Every status. A question has none of them until it is answered: it can only
@@ -1645,7 +1662,7 @@ export default class Herdbook extends View {
         { label: "Status", key: "⇧S", run: () => this.statusMenu(id) },
         { label: "Edit the title", key: "e", run: (cx) => this.rename(cx, id) },
         { label: "New subtask", key: "⇧↩", run: (cx) => this.draft(cx, { space, parent: id, after: null }) },
-        { label: "Assign", key: "a", run: () => this.assign(id) },
+        { label: "Assign", key: "a", run: (cx) => this.assign(id, cx) },
         { label: "Importance", key: "p", run: (cx) => this.importance(cx, id) },
         { label: "Labels", key: "t", run: (cx) => this.tag(cx, id) },
         { label: "Waits for", key: "w", run: (cx) => this.waitMenu(cx, id) },
@@ -2003,7 +2020,7 @@ export default class Herdbook extends View {
       space: onTask((id) => this.finish(cx, id)), s: onTask((id) => this.startStop(cx, id)), "shift-s": onTask((id) => this.statusMenu(id)), e: onTask((id) => (open ? this.compose(cx, id) : this.rename(cx, id))),
       tab: onTask((id) => this.move(cx, id, "nest")), "shift-tab": onTask((id) => this.move(cx, id, "unnest")),
       "alt-up": onTask((id) => this.move(cx, id, "up")), "alt-down": onTask((id) => this.move(cx, id, "down")),
-      m: onTask((id) => this.moveTo(id)), a: onTask((id) => this.assign(id)), p: onTask((id) => this.importance(cx, id)), t: onTask((id) => this.tag(cx, id)), w: onTask((id) => this.waitMenu(cx, id)),
+      m: onTask((id) => this.moveTo(id)), a: onTask((id) => this.assign(id, cx)), p: onTask((id) => this.importance(cx, id)), t: onTask((id) => this.tag(cx, id)), w: onTask((id) => this.waitMenu(cx, id)),
       o: () => (id ? read() : more ? this.moreDone() : group ? this.fold(group) : row && this.go(cx, { scope: "space", space: row.space })),
       v: () => { if (!open) this.arrange(cx, { byStatus: !this.byStatus }); }, "shift-v": () => { if (!open) this.viewMenu(); },
       c: onTask((id) => this.look(id)), x: () => this.unmark(cx),
@@ -2217,7 +2234,8 @@ export default class Herdbook extends View {
 
   // Who it is assigned to, in the color of the agent's space.
   who(who, t) {
-    const color = who === "you" ? t.muted : this.color(this.spaces.find((s) => s.name === who.split("/")[0])) ?? t.muted;
+    const space = spaceIn(who);
+    const color = who === "you" ? t.muted : this.color(this.spaces.find((s) => s.name === space)) ?? t.muted;
     return div().id("who").size(16).flex_none().flex().items_center().justify_center().rounded(8).border_1().border_color(color).text_size(9.5).font_semibold().text_color(t.foreground)
       .tooltip(who === "you" ? "You" : who).child(initial(who));
   }
@@ -3081,8 +3099,11 @@ export default class Herdbook extends View {
       .when(!list && !item.off, (el) => el.cursor_pointer().when(i === at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(cx, item)))
       .child(item.sub ? v_flex().flex_1().min_w(0).py(3).child(div().min_w(0).truncate().child(item.label)).child(div().min_w(0).truncate().text_size(11.5).line_height("16px").text_color(t.muted).child(item.sub))
         : h_flex().flex_1().min_w(0).gap(8).items_center()
-          .child(div().min_w(0).truncate().when(Boolean(item.about), (el) => el.flex_none()).text_color(list || item.off ? t.muted : t.foreground).child(item.label))
-          .when(Boolean(item.about), (el) => el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(item.about))))
+          // Of an agent's name, the end tells it from others: cut at the front.
+          .child(div().min_w(0).truncate().when(Boolean(item.about), (el) => el.flex_none()).when(Boolean(item.tail), (el) => el.text_ellipsis_start()).text_color(list || item.off ? t.muted : t.foreground).child(item.label))
+          .when(Boolean(item.about), (el) => el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(item.about)))
+          // A short word that stays whole, however long the label is.
+          .when(Boolean(item.word), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(item.word))))
       .when(Boolean(item.on), (el) => el.child(icon("check", 12, t.muted)))
       .when(Boolean(item.key), (el) => el.child(div().flex_none().text_size(11.5).text_color(list ? t.foreground : t.muted).child(item.key)))]);
   }

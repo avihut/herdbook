@@ -908,8 +908,20 @@ export function age(at, now) {
 const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Park: "Parked", Drop: "Dropped", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept", Label: "Labeled", Take: "Took", Go: "Went" };
 export const past = (label) => label.replace(/^Change (the|what)/, "Changed $1").replace(/^\w+/, (w) => PAST[w] ?? w);
 
-// "auth/builder" is the builder in the space auth.
-export const short = (who) => (who === "you" ? "You" : who.split("/").pop());
+// What an agent goes by: its space, "/", and the name of its pane, else of its
+// tab, else its app. The command must agree: `agent_name` in src/herdr.rs.
+const spaced = (text) => (text ?? "").replace(/[\s\p{Cc}]+/gu, " ").trim();
+export function agentName({ space_name, pane_name, tab_name, app }) {
+  // A tab that nobody named is called by its place: a number is no name.
+  const tab = spaced(tab_name);
+  return `${spaced(space_name)}/${spaced(pane_name) || (/^\d*$/.test(tab) ? "" : tab) || spaced(app ?? "agent")}`;
+}
+
+// "auth/builder" is the builder in the space auth. The names of spaces and tabs
+// may hold " / ": the slash between the two has no blank beside it.
+const PARTS = /^(.*?\S)\/(\S.*)$/;
+export const spaceIn = (who) => PARTS.exec(who)?.[1] ?? who;
+export const short = (who) => (who === "you" ? "You" : PARTS.exec(who)?.[2] ?? who);
 // The same on a page that has said which space it is about.
 export const local = (who, space) => (who.startsWith(`${space}/`) ? who.slice(space.length + 1) : who);
 export const initial = (who) => ([...short(who)][0] ?? "?").toUpperCase();

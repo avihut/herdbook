@@ -26,6 +26,7 @@ struct Space {
 
 #[derive(Deserialize)]
 struct Tab {
+    name: Option<String>,
     #[serde(default)]
     terminals: Vec<Terminal>,
 }
@@ -59,28 +60,61 @@ pub fn here() -> Option<Here> {
 /// Who is in a terminal. An error means that Herdr doesn't say, and None that
 /// there is no such terminal.
 pub fn find(terminal: &str) -> Result<Option<Here>> {
+    parse(&listing()?, terminal)
+}
+
+/// Every agent Herdr sees: its terminal, and the name it goes by.
+pub fn agents() -> Result<Vec<(String, String)>> {
+    Ok((everyone(&listing()?)?.into_iter())
+        .filter_map(|(terminal, here)| Some((terminal, here.agent?)))
+        .collect())
+}
+
+fn listing() -> Result<Vec<u8>> {
     let out = Command::new("herdr-app").arg("ls").output()?;
     if !out.status.success() {
         return Err("Herdr isn't running".into());
     }
-    parse(&out.stdout, terminal)
+    Ok(out.stdout)
+}
+
+/// What an agent goes by in its space: the name of its pane, else of its tab,
+/// else its app. The panel must agree: `agentName` in mods/herdbook/lib.js.
+fn agent_name(pane: Option<&str>, tab: Option<&str>, app: &str) -> String {
+    let pane = pane.map(one_line).filter(|name| !name.is_empty());
+    // A tab that nobody named is called by its place, and `herdr-app ls` says no
+    // more about it than that: a number is no name.
+    let tab = || (tab.map(one_line)).filter(|name| name.bytes().any(|b| !b.is_ascii_digit()));
+    pane.or_else(tab).unwrap_or_else(|| one_line(app))
+}
+
+/// Every terminal, with who is in it.
+fn everyone(json: &[u8]) -> Result<Vec<(String, Here)>> {
+    let listing: Listing = serde_json::from_slice(json)?;
+    Ok((listing.spaces.into_iter())
+        .flat_map(|space| {
+            let space_name = one_line(&space.name);
+            let terminals = space.tabs.into_iter().flat_map(|tab| {
+                (tab.terminals.into_iter()).map(move |found| (tab.name.clone(), found))
+            });
+            terminals.map(move |(tab, found)| {
+                let here = Here {
+                    agent: found.app.map(|app| {
+                        let name = agent_name(found.name.as_deref(), tab.as_deref(), &app);
+                        format!("{space_name}/{name}")
+                    }),
+                    id: space.id.clone(),
+                    space: space_name.clone(),
+                };
+                (found.terminal, here)
+            })
+        })
+        .collect())
 }
 
 fn parse(json: &[u8], terminal: &str) -> Result<Option<Here>> {
-    let listing: Listing = serde_json::from_slice(json)?;
-    Ok(listing.spaces.into_iter().find_map(|space| {
-        let space_name = one_line(&space.name);
-        let found =
-            (space.tabs.into_iter().flat_map(|t| t.terminals)).find(|t| t.terminal == terminal)?;
-        Some(Here {
-            agent: found.app.map(|app| {
-                let name = found.name.unwrap_or(app);
-                format!("{space_name}/{name}")
-            }),
-            id: space.id,
-            space: space_name,
-        })
-    }))
+    let mut all = everyone(json)?.into_iter();
+    Ok(all.find(|(id, _)| id == terminal).map(|(_, here)| here))
 }
 
 /// How long the panel gets to open and read the list. On a busy computer that
@@ -153,5 +187,21 @@ mod tests {
         assert_eq!(agent("t3").as_deref(), Some("auth/builder"));
         assert_eq!(find("t9"), None);
         assert!(parse(b"not running", "t1").is_err());
+    }
+
+    /// The panel goes by the same cases, see tests/panel.test.js.
+    #[test]
+    fn an_agent_is_called_by_its_pane_its_tab_or_its_app() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/names.json")).expect("readable");
+        for case in cases {
+            let ls = json!({ "spaces": [{ "id": "sp", "name": case["space"], "tabs": [{
+                "name": case["tab"],
+                "terminals": [{ "terminal": "t1", "app": case["app"], "name": case["pane"] }],
+            }] }] });
+            let here = parse(ls.to_string().as_bytes(), "t1").expect("readable");
+            let agent = here.expect("listed").agent;
+            assert_eq!(agent.as_deref(), case["name"].as_str(), "{}", case["why"]);
+        }
     }
 }

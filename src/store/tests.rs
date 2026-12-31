@@ -1428,3 +1428,143 @@ fn a_question_takes_the_place_of_waiting() {
     assert_eq!(book.get(&id).unwrap().status, Status::Todo);
     assert!(ops::waiting(&book, &spaces, None).is_empty());
 }
+
+// ---- agents that listen
+
+fn listener(store: &mut Store, now: i64) {
+    let program = crate::listen::Program {
+        pid: 1,
+        born: "then".into(),
+    };
+    store
+        .listen(crate::listen::Listener {
+            terminal: "t2".into(),
+            name: "auth/builder".into(),
+            own: false,
+            program,
+            since: now,
+            knows: Default::default(),
+            news: Default::default(),
+            also: Vec::new(),
+        })
+        .unwrap();
+}
+
+fn assign(store: &mut Store, by: &str, now: i64, id: &str, to: Option<&str>) {
+    store
+        .change(by, now, |book, _| {
+            ops::task(book, id)?.assignee = to.map(String::from);
+            Ok("Assign".into())
+        })
+        .unwrap();
+}
+
+/// What it would be told at this time.
+fn told(store: &mut Store, now: i64) -> Option<Vec<String>> {
+    let claim = store.claim_listener(now).unwrap()?;
+    let said = claim
+        .said
+        .iter()
+        .map(|(_, words, _)| words.clone())
+        .collect();
+    store
+        .listener_done(&claim, &crate::listen::End::Told, now)
+        .unwrap();
+    Some(said)
+}
+
+#[test]
+fn what_comes_within_a_moment_is_one_message() {
+    let (mut store, space) = one();
+    let a = add(&mut store, "you", 1, space.clone(), "A");
+    let b = add(&mut store, "you", 2, space, "B");
+    listener(&mut store, 3);
+    assign(&mut store, "you", 1_000, &a, Some("auth/builder"));
+    assert!(store.owes);
+    assign(&mut store, "you", 1_900, &b, Some("auth/builder"));
+    // Not before the moment is over, which the first of them started.
+    assert_eq!(told(&mut store, 1_999), None);
+    assert_eq!(store.due().unwrap(), Some(2_000));
+    assert_eq!(
+        told(&mut store, 2_000).unwrap(),
+        ["Assigned to you: “A”", "Assigned to you: “B”"]
+    );
+    assert_eq!(told(&mut store, 9_000), None);
+    assert_eq!(store.due().unwrap(), None);
+}
+
+#[test]
+fn what_is_taken_back_within_the_moment_is_never_said() {
+    let (mut store, space) = one();
+    let a = add(&mut store, "you", 1, space, "A");
+    listener(&mut store, 2);
+    assign(&mut store, "you", 1_000, &a, Some("auth/builder"));
+    store.undo("you", 1_500, false).unwrap();
+    assert_eq!(store.due().unwrap(), None);
+    assert_eq!(told(&mut store, 9_000), None);
+    // Told and then taken back, it hears both.
+    store.redo("you", 10_000, false).unwrap();
+    assert_eq!(told(&mut store, 11_000).unwrap(), ["Assigned to you: “A”"]);
+    store.undo("you", 12_000, false).unwrap();
+    assert_eq!(told(&mut store, 13_000).unwrap(), ["Taken from you: “A”"]);
+}
+
+/// Doing something to a task's blocker says nothing about knowing the task.
+#[test]
+fn what_it_does_itself_swallows_nothing_it_has_yet_to_hear() {
+    let (mut store, space) = one();
+    let a = add(&mut store, "you", 1, space.clone(), "A");
+    let b = add(&mut store, "you", 2, space, "B");
+    listener(&mut store, 3);
+    store
+        .change("auth/lead", 4, |book, _| {
+            waits::change(book, &a, std::slice::from_ref(&b), &[])
+        })
+        .unwrap();
+    assign(&mut store, "auth/lead", 1_000, &a, Some("auth/builder"));
+    store
+        .change("auth/builder", 1_100, |book, _| {
+            ops::set_status(book, &b, Status::Done)
+        })
+        .unwrap();
+    // Nor is whoever did it named as the one who assigned.
+    assert_eq!(
+        told(&mut store, 2_000).unwrap(),
+        ["Assigned to you by the agent auth/lead: “A”"]
+    );
+}
+
+/// While one is being told, what changes meanwhile is told after it.
+#[test]
+fn what_changes_while_it_is_being_told_is_told_next() {
+    let (mut store, space) = one();
+    let a = add(&mut store, "you", 1, space, "A");
+    listener(&mut store, 2);
+    assign(&mut store, "you", 1_000, &a, Some("auth/builder"));
+    let claim = store.claim_listener(2_000).unwrap().unwrap();
+    assert!(store.claim_listener(2_000).unwrap().is_none(), "taken");
+    assign(&mut store, "you", 2_100, &a, None);
+    store
+        .listener_done(&claim, &crate::listen::End::Told, 2_200)
+        .unwrap();
+    assert_eq!(told(&mut store, 3_200).unwrap(), ["Taken from you: “A”"]);
+}
+
+#[test]
+fn a_list_from_before_listening_takes_it() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("v2.sql")).unwrap();
+    db.pragma_update(None, "user_version", 2).unwrap();
+    let mut store = Store::with(db).unwrap();
+    assert!(store.listeners().unwrap().is_empty());
+    let book = store.book().unwrap();
+    let id = book.walk()[0].clone();
+    let title = book.get(&id).unwrap().title.clone();
+    let then = 1_797_780_000_000; // after all that is in it
+    listener(&mut store, then);
+    assign(&mut store, "you", then + 1, &id, Some("auth/builder"));
+    assert_eq!(
+        told(&mut store, then + 2_000).unwrap(),
+        [format!("Assigned to you: “{title}” (in progress)")]
+    );
+}

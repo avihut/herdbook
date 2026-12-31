@@ -2,11 +2,11 @@
 // stand-ins for Herdr. Needs a development build: mise run build.
 import { test, before, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BIN, DIR, HOLD, REVEALED, SENT } from "./host/use.js";
+import { BIN, DIR, HOLD, REVEALED, SENT, STUBS } from "./host/use.js";
 import { mentioned } from "../mods/herdbook/lib.js";
 const { focus, handle } = await import("./host/gpui.js");
 const { host } = await import("./host/herdr.js");
@@ -864,6 +864,85 @@ test("assigning and moving with the menus", async () => {
   assert.match(words(), /Nest and un-nest/);
   await press("escape");
   assert.equal(panel.menu, null);
+});
+
+// The agent in t7 runs `herdbook listen`.
+const listen = (...args) => execFileSync(BIN, ["--dir", DIR, "listen", ...args], { env: { ...process.env, HC_TERMINAL_ID: "t7" } });
+const runs = (pid) => writeFileSync(join(STUBS, "get-t7"), JSON.stringify({ state: "live", foreground: { pid } }));
+const pause = (ms) => new Promise((go) => setTimeout(go, ms));
+const sent = () => (existsSync(SENT) ? readFileSync(SENT, "utf8") : "");
+
+test("the assign menu says who is listening, and assigning tells them", async () => {
+  cli("--space", "s2", "add", "A");
+  await reread();
+  panel.select(id("A"));
+  rmSync(SENT, { force: true });
+  const agent = spawn("sleep", ["600"], { stdio: "ignore" });
+  try {
+    runs(agent.pid);
+    await press("a");
+    await pause(300); // long enough for the answer
+    assert.match(words(), /Assign to You auth\/builder Nobody/);
+    await press("escape");
+    listen();
+    await press("a");
+    assert.ok(await until(/You auth\/builder listening Nobody/), words());
+    // Asked as the menu opens, and not while it is drawn.
+    const asked = () => host.calls.filter((c) => c.includes("who")).length;
+    const before = asked();
+    words();
+    words();
+    assert.equal(asked(), before);
+    await press("down", "enter");
+    assert.equal(panel.at().task.assignee, "auth/builder");
+    for (let i = 0; i < 1000 && !sent(); i++) await pause(10);
+    assert.match(sent(), /^send -- t7 <herdbook task="\w+">Assigned to you: “A”<\/herdbook>\n$/);
+    // By the task's menu and the mouse, too.
+    panel.listening = new Set();
+    panel.actions(id("A"));
+    await click(`item-${panel.menu.items.findIndex((i) => i.label === "Assign")}`);
+    assert.ok(await until(/auth\/builder listening/), words());
+    await press("escape");
+    // It ends, and another program takes its place: the word goes.
+    await new Promise((go) => agent.on("exit", go).kill());
+    runs(process.pid);
+    await press("a");
+    assert.ok(await until(/You auth\/builder Nobody/), words());
+  } finally {
+    agent.kill();
+    listen("off");
+  }
+});
+
+test("the assign menu calls agents by their tabs, and the command agrees", async () => {
+  cli("--space", "s2", "add", "B");
+  await reread();
+  panel.select(id("B"));
+  rmSync(SENT, { force: true });
+  const ls = join(STUBS, "herdr-app"), was = readFileSync(ls, "utf8");
+  const agent = spawn("sleep", ["600"], { stdio: "ignore" });
+  try {
+    // Nobody named a pane. One tab has a slash in its name, two agents share
+    // another, and one tab has only its number.
+    const tabs = [{ name: "sign-in / tests", terminals: [{ terminal: "t7", app: "codex", name: null }] }];
+    writeFileSync(ls, `#!/bin/sh\necho '${JSON.stringify({ spaces: [{ id: "s2", name: "auth", tabs }] })}'\n`);
+    const here = (address, tab_name, app = "codex") => ({ address, space: "s2", space_name: "auth", pane_name: null, tab_name, app });
+    host.agents = [here("t7", "sign-in / tests"), here("t8", "pair"), here("t9", "pair", "claude-code"), here("t10", "4")];
+    runs(agent.pid);
+    listen();
+    await press("a");
+    assert.ok(await until(/auth\/sign-in \/ tests listening/), words());
+    assert.match(words(), /Assign to You auth\/sign-in \/ tests listening auth\/pair auth\/codex Nobody/);
+    await press("down", "enter");
+    assert.equal(panel.at().task.assignee, "auth/sign-in / tests");
+    for (let i = 0; i < 1000 && !sent(); i++) await pause(10);
+    assert.match(sent(), /^send -- t7 <herdbook task="\w+">Assigned to you: “B”<\/herdbook>\n$/);
+  } finally {
+    delete host.agents;
+    writeFileSync(ls, was);
+    agent.kill();
+    listen("off");
+  }
 });
 
 test("a line below the last task adds the next one", async () => {

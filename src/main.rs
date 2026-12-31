@@ -7,6 +7,7 @@ mod files;
 mod herdr;
 mod labels;
 mod links;
+mod listen;
 mod markdown;
 mod movies;
 mod ops;
@@ -204,7 +205,15 @@ enum Cmd {
         #[arg(long, value_name = "SECONDS")]
         timeout: Option<u64>,
     },
-    /// Send the answers that are due to the agents that asked
+    /// Hear about your tasks: a message when one is assigned to you or taken away
+    ///
+    /// From then on the agent in this terminal gets a message, as it gets an
+    /// answer, when a task is assigned to it or taken from it, and when one of
+    /// its own that waited for others can start. Not of what it does itself.
+    /// It ends with the agent, or with `listen off`. `listen who` says who
+    /// listens.
+    Listen { what: Option<listen::What> },
+    /// Send what is due to the agents that asked or listen
     #[command(hide = true)]
     Deliver,
     /// Copy files, and print what to write in a text to show them or link to them
@@ -301,7 +310,13 @@ enum Cmd {
     /// in clears it. Pictures in it, ![caption](shot.png), are copied and shown
     Body { id: Id },
     /// Give a task to someone. Without a name, to nobody
-    Assign { id: Id, name: Option<String> },
+    Assign {
+        id: Id,
+        /// you, or an agent as the panel calls it: its space, "/", and the name
+        /// of its pane, else of its tab, else its app. In quotes if it has
+        /// blanks, as "auth/fix login"
+        name: Option<String>,
+    },
     /// Set how important a task is
     Importance { id: Id, level: Importance },
     /// Put topics on a task, such as docs, and take them off
@@ -859,6 +874,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             }
             return Ok(out);
         }
+        Cmd::Listen { what } => return listen::run(&at, store, what, cli.json, now),
         Cmd::Focus { id } => {
             let book = store.book()?;
             let title = &book.get(&id).ok_or_else(|| ops::missing(&id))?.title;

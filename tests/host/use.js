@@ -21,7 +21,8 @@ const stub = (name, script) => writeFileSync(join(STUBS, name), `#!/bin/sh\n${sc
 stub("herdr-app", `echo '{"spaces":[{"id":"s2","name":"auth","tabs":[{"terminals":[{"terminal":"t7","app":"codex","name":"builder"}]}]}]}'`);
 // An answer is on its way for as long as HOLD is there.
 export const HOLD = join(STUBS, "hold"), SENT = join(STUBS, "sent");
-stub("hc", `while [ -e "${HOLD}" ]; do sleep 0.02; done; echo "$*" >> "${SENT}"`);
+// `hc get` says what runs in a terminal, if a test wrote it to get-TERMINAL.
+stub("hc", `[ "$1" = get ] && { cat "${STUBS}/get-$4" 2>/dev/null || exit 3; exit 0; }\nwhile [ -e "${HOLD}" ]; do sleep 0.02; done; echo "$*" >> "${SENT}"`);
 // What would be shown in its folder.
 export const REVEALED = join(STUBS, "revealed");
 for (const name of ["open", "xdg-open"]) stub(name, `echo "$*" >> "${REVEALED}"`);

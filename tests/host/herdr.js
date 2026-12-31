@@ -9,7 +9,7 @@ export const spaces = () => host.spaces;
 export const machines = () => [{ name: null, layout: "ready" }];
 export const props = () => host.props ?? {};
 export const terminals = () => [{ address: "t7", cols: host.columns }];
-export const agents = () => [{ address: "t7", space: "s2", space_name: "auth", pane_name: "builder", app: "codex" }];
+export const agents = () => host.agents ?? [{ address: "t7", space: "s2", space_name: "auth", pane_name: "builder", tab_name: "1", app: "codex" }];
 export const panes = () => host.panes;
 export const focused = () => host.focused ?? { terminal: "t7", tab: "b1" };
 export const layout = () => host.layout ?? null;

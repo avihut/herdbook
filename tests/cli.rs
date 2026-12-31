@@ -3632,6 +3632,499 @@ fn a_long_checklist_can_be_pasted_and_changed() {
     assert!(start.elapsed() < std::time::Duration::from_secs(60));
 }
 
+// ---- agents that listen
+
+/// The program of an agent: a process of its own, as `hc get` names it.
+#[cfg(unix)]
+struct Program(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(unix)]
+impl Herdr {
+    /// Herdr with agents in t2 and t4, called builder and lead, and a shell in
+    /// t3. `hc` says which program is in front in a terminal, and each thing it
+    /// is told to type is kept.
+    fn with_listeners() -> Self {
+        let it = Self::new();
+        it.program(
+            "hc",
+            r#"cd "$(dirname "$0")"
+if [ "$1" = get ]; then echo "$4" >> asked; cat "get-$4" 2>/dev/null || exit 3
+else printf '%s\001' "$*" >> sent; fi"#,
+        );
+        it.sees(&[("t2", "builder"), ("t4", "lead")]);
+        ok(&it.dir, &["spaces", "--add", "auth"]);
+        it
+    }
+
+    /// Who Herdr sees in the space, by terminal and pane name.
+    fn sees(&self, agents: &[(&str, &str)]) {
+        let all: Vec<_> = agents
+            .iter()
+            .map(|(t, name)| json!({ "terminal": t, "app": "codex", "name": name }))
+            .chain([json!({ "terminal": "t3", "app": null, "name": null })])
+            .collect();
+        let ls =
+            json!({ "spaces": [{ "id": "sp2", "name": "auth", "tabs": [{ "terminals": all }] }] });
+        self.program("herdr-app", &format!("cat <<'LS'\n{ls}\nLS"));
+    }
+
+    fn front(&self, terminal: &str, pid: u32) {
+        let said = json!({ "state": "live", "foreground": { "pid": pid } });
+        std::fs::write(
+            self.bin.path().join(format!("get-{terminal}")),
+            said.to_string(),
+        )
+        .unwrap();
+    }
+
+    /// Starts an agent's program in a terminal.
+    fn runs(&self, terminal: &str) -> Program {
+        let child = Command::new("sleep").arg("600").spawn().unwrap();
+        self.front(terminal, child.id());
+        Program(child)
+    }
+
+    /// Who Herdr sees in the space, by terminal and the name of its tab: nobody
+    /// has named their pane.
+    fn sees_tabs(&self, agents: &[(&str, &str)]) {
+        let tabs: Vec<_> = agents
+            .iter()
+            .map(|(t, tab)| json!({ "name": tab, "terminals": [{ "terminal": t, "app": "codex", "name": null }] }))
+            .collect();
+        let ls = json!({ "spaces": [{ "id": "sp2", "name": "auth", "tabs": tabs }] });
+        self.program("herdr-app", &format!("cat <<'LS'\n{ls}\nLS"));
+    }
+
+    /// What was typed, one message each.
+    fn messages(&self) -> Vec<String> {
+        self.sent()
+            .split_terminator('\u{1}')
+            .map(String::from)
+            .collect()
+    }
+
+    fn heard(&self, count: usize) -> Vec<String> {
+        self.until("a message", |h| h.messages().len() >= count);
+        self.messages()
+    }
+
+    /// How often `hc` has been asked who is in a terminal.
+    fn asked(&self) -> usize {
+        let asked = std::fs::read_to_string(self.bin.path().join("asked"));
+        asked.unwrap_or_default().lines().count()
+    }
+
+    /// Does something after which nothing may be typed. Long enough for the
+    /// courier to have decided, if it was going to look at all.
+    fn silent(&self, what: impl FnOnce()) {
+        let before = self.messages();
+        what();
+        std::thread::sleep(std::time::Duration::from_millis(2_500));
+        assert_eq!(self.messages(), before);
+    }
+
+    fn task(&self, title: &str) -> String {
+        let made: Value = serde_json::from_str(&self.you(&["--json", "add", title])).unwrap();
+        made["id"].as_str().unwrap().to_string()
+    }
+
+    fn assign(&self, id: &str, name: &str) {
+        self.you(&["assign", id, name]);
+    }
+
+    fn listeners(&self) -> Vec<Value> {
+        let who: Value =
+            serde_json::from_str(&self.run(None, &["--json", "listen", "who"])).unwrap();
+        who["listeners"].as_array().unwrap().clone()
+    }
+}
+
+#[cfg(unix)]
+fn message(terminal: &str, tasks: &[(&str, &str)]) -> String {
+    let tags: Vec<_> = (tasks.iter())
+        .map(|(id, words)| format!("<herdbook task=\"{id}\">{words}</herdbook>"))
+        .collect();
+    format!("send -- {terminal} {}", tags.join("\n"))
+}
+
+#[cfg(unix)]
+#[test]
+fn assigning_alone_sends_nothing() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    let id = herdr.task("Rotate tokens");
+    herdr.silent(|| herdr.assign(&id, "auth/builder"));
+    assert_eq!(herdr.asked(), 0, "nobody listens, so Herdr isn't asked");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_that_listens_hears_what_is_assigned_and_taken_away() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    let old = herdr.task("Read the old code");
+    herdr.assign(&old, "auth/builder");
+    let finished = herdr.task("Set it up");
+    herdr.assign(&finished, "auth/builder");
+    herdr.you(&["done", &finished]);
+
+    let said = herdr.run(Some("t2"), &["listen"]);
+    assert!(
+        said.starts_with("You are listening as auth/builder:"),
+        "{said}"
+    );
+    // Also what was its before, so that it knows where it starts.
+    assert!(said.contains("Read the old code"), "{said}");
+    assert!(!said.contains("Set it up"), "{said}");
+    assert_eq!(herdr.listeners()[0]["name"], "auth/builder");
+
+    let id = herdr.task("Rotate tokens");
+    herdr.silent(|| {
+        herdr.you(&["start", &id]);
+    });
+    herdr.assign(&id, "auth/builder");
+    let heard = herdr.heard(1);
+    assert_eq!(
+        heard,
+        [message(
+            "t2",
+            &[(&id, "Assigned to you: “Rotate tokens” (in progress)")]
+        )]
+    );
+
+    // Undo takes it back, and it hears that.
+    herdr.you(&["undo"]);
+    assert_eq!(
+        herdr.heard(2)[1],
+        message("t2", &[(&id, "Taken from you: “Rotate tokens”")])
+    );
+    herdr.you(&["redo"]);
+    herdr.heard(3);
+    // Another agent's word is told apart from the person's.
+    herdr.run(Some("t4"), &["assign", &id, "auth/lead"]);
+    assert_eq!(
+        herdr.heard(4)[3],
+        message(
+            "t2",
+            &[(
+                &id,
+                "Taken from you by the agent auth/lead: “Rotate tokens”"
+            )]
+        )
+    );
+    herdr.you(&["rm", &old]);
+    assert_eq!(
+        herdr.heard(5)[4],
+        message(
+            "t2",
+            &[(&old, "Deleted, so no longer yours: “Read the old code”")]
+        )
+    );
+}
+
+/// Two assignments that nobody could be told of at once are told together, and
+/// so is what one command takes back.
+#[cfg(unix)]
+#[test]
+fn what_happened_meanwhile_is_one_message() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    herdr.run(Some("t2"), &["listen"]);
+    let (a, b) = (herdr.task("Rotate tokens"), herdr.task("Write it down"));
+
+    // Busy: a dialog is open, say.
+    herdr.program(
+        "hc",
+        r#"cd "$(dirname "$0")"
+if [ "$1" = get ]; then echo "$4" >> asked; cat "get-$4"; else exit 9; fi"#,
+    );
+    herdr.assign(&a, "auth/builder");
+    herdr.until("tried", |h| h.asked() > 1);
+    herdr.assign(&b, "auth/builder");
+    herdr.program(
+        "hc",
+        r#"cd "$(dirname "$0")"
+if [ "$1" = get ]; then echo "$4" >> asked; cat "get-$4"; else printf '%s\001' "$*" >> sent; fi"#,
+    );
+    let both = message(
+        "t2",
+        &[
+            (&a, "Assigned to you: “Rotate tokens”"),
+            (&b, "Assigned to you: “Write it down”"),
+        ],
+    );
+    assert_eq!(herdr.heard(1), [both]);
+
+    herdr.you(&["undo", "--run"]);
+    let heard = herdr.heard(2);
+    assert_eq!(heard.len(), 2);
+    assert!(
+        heard[1].contains("Deleted, so no longer yours: “Rotate tokens”"),
+        "{heard:?}"
+    );
+    assert!(heard[1].contains("“Write it down”"), "{heard:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn nobody_hears_of_what_they_did_themselves() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    herdr.run(Some("t2"), &["listen"]);
+    let (a, b) = (herdr.task("Rotate tokens"), herdr.task("Write it down"));
+    herdr.silent(|| {
+        herdr.run(Some("t2"), &["assign", &a, "auth/builder"]);
+        // Also under another name, from its own terminal.
+        herdr.run(
+            Some("t2"),
+            &["--as", "auth/other", "assign", &b, "auth/builder"],
+        );
+        herdr.run(Some("t2"), &["assign", &b]);
+    });
+    // It does know that the first is its own.
+    herdr.assign(&a, "you");
+    assert_eq!(
+        herdr.heard(1),
+        [message("t2", &[(&a, "Taken from you: “Rotate tokens”")])]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_task_that_waited_can_start() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    herdr.run(Some("t2"), &["listen"]);
+    let (deploy, review) = (herdr.task("Deploy"), herdr.task("Review"));
+    herdr.you(&["wait-for", &deploy, &review]);
+    herdr.assign(&deploy, "auth/builder");
+    let waits = format!("It waits for “Review” ^{review}.");
+    assert_eq!(
+        herdr.heard(1),
+        [message(
+            "t2",
+            &[(&deploy, &format!("Assigned to you: “Deploy”\n{waits}"))]
+        )]
+    );
+    herdr.you(&["done", &review]);
+    assert_eq!(
+        herdr.heard(2)[1],
+        message("t2", &[(&deploy, "Can start now: “Deploy”")])
+    );
+    // Reopened by mistake, or undone: the agent may have started on it.
+    herdr.you(&["undo"]);
+    assert_eq!(
+        herdr.heard(3)[2],
+        message(
+            "t2",
+            &[(&deploy, &format!("Has to wait again: “Deploy”\n{waits}"))]
+        )
+    );
+    // What it finishes itself it needn't hear about.
+    herdr.silent(|| {
+        herdr.run(Some("t2"), &["done", &review]);
+    });
+    // Parked while it waits, it has nothing to start.
+    herdr.you(&["reopen", &review]);
+    herdr.heard(4);
+    herdr.you(&["status", &deploy, "parked"]);
+    herdr.silent(|| {
+        herdr.you(&["done", &review]);
+    });
+    herdr.you(&["status", &deploy, "todo"]);
+    assert_eq!(
+        herdr.heard(5)[4],
+        message("t2", &[(&deploy, "Can start now: “Deploy”")])
+    );
+}
+
+/// Typed into a shell, a message would run as a command. And another agent in
+/// the same terminal didn't ask.
+#[cfg(unix)]
+#[test]
+fn nothing_goes_to_an_agent_that_has_ended() {
+    let herdr = Herdr::with_listeners();
+    let builder = herdr.runs("t2");
+    herdr.run(Some("t2"), &["listen"]);
+    drop(builder);
+    // The next one is started in the same terminal, under the same name.
+    let _next = herdr.runs("t2");
+    let id = herdr.task("Rotate tokens");
+    herdr.silent(|| herdr.assign(&id, "auth/builder"));
+    assert_eq!(herdr.listeners(), Vec::<Value>::new());
+
+    // Ended with nothing after it, or with its terminal.
+    let builder = herdr.runs("t2");
+    herdr.run(Some("t2"), &["listen"]);
+    drop(builder);
+    assert_eq!(herdr.listeners(), Vec::<Value>::new());
+    let _builder = herdr.runs("t2");
+    herdr.run(Some("t2"), &["listen"]);
+    std::fs::remove_file(herdr.bin.path().join("get-t2")).unwrap();
+    herdr.silent(|| herdr.assign(&id, "you"));
+    assert_eq!(herdr.listeners(), Vec::<Value>::new());
+}
+
+/// An editor the agent opened, or a shell while it is put aside.
+#[cfg(unix)]
+#[test]
+fn a_message_waits_while_something_else_is_in_front() {
+    let herdr = Herdr::with_listeners();
+    let builder = herdr.runs("t2");
+    herdr.run(Some("t2"), &["listen"]);
+    let id = herdr.task("Rotate tokens");
+    let other = Command::new("sleep").arg("600").spawn().unwrap();
+    let other = Program(other);
+    herdr.front("t2", other.0.id());
+    herdr.silent(|| herdr.assign(&id, "auth/builder"));
+    assert_eq!(herdr.listeners().len(), 1);
+    herdr.front("t2", builder.0.id());
+    assert_eq!(
+        herdr.heard(1),
+        [message("t2", &[(&id, "Assigned to you: “Rotate tokens”")])]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_sent_where_it_is_not_certain_who_is_meant() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    let _lead = herdr.runs("t4");
+    herdr.run(Some("t2"), &["listen"]);
+    let id = herdr.task("Rotate tokens");
+
+    // Two go by the same name, and only one of them listens.
+    herdr.sees(&[("t2", "builder"), ("t4", "builder")]);
+    herdr.silent(|| herdr.assign(&id, "auth/builder"));
+    let who = herdr.listeners();
+    assert_eq!(who[0]["reachable"], false);
+    assert_eq!(
+        who[0]["why"],
+        "another agent is called auth/builder too. It takes a pane name of its own, and then `herdbook listen` again"
+    );
+    let said = herdr.run(Some("t2"), &["listen"]);
+    assert!(said.contains("But nothing can be sent for now"), "{said}");
+
+    // Both listen.
+    herdr.run(Some("t4"), &["listen"]);
+    herdr.silent(|| herdr.assign(&id, "you"));
+    herdr.run(Some("t4"), &["listen", "off"]);
+
+    // Its pane was renamed. Nobody else has the old name, so that is certain,
+    // and it knows that the task is its.
+    herdr.sees(&[("t2", "reviewer"), ("t4", "lead")]);
+    herdr.silent(|| herdr.assign(&id, "auth/builder"));
+    let who = herdr.listeners();
+    assert_eq!(who[0]["name"], "auth/reviewer");
+    assert_eq!(who[0]["reachable"], true);
+
+    // And back.
+    herdr.sees(&[("t2", "builder"), ("t4", "lead")]);
+    assert_eq!(herdr.listeners()[0]["name"], "auth/builder");
+    // It was listed as its own when it listened again, so it hears that it
+    // isn't any more, with the next thing.
+    herdr.silent(|| {
+        herdr.you(&["importance", &id, "high"]);
+    });
+    herdr.assign(&id, "you");
+    assert_eq!(
+        herdr.heard(1),
+        [message("t2", &[(&id, "Taken from you: “Rotate tokens”")])]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_can_stop_listening() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    let said = herdr.run(Some("t2"), &["--json", "listen"]);
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(said["listening"], true);
+    assert_eq!(said["as"], "auth/builder");
+    assert_eq!(said["tasks"], json!([]));
+    let who = herdr.run(None, &["listen", "who"]);
+    assert_eq!(who, "auth/builder  in t2\n");
+
+    assert_eq!(
+        herdr.run(Some("t2"), &["listen", "off"]),
+        "You don't listen any more\n"
+    );
+    assert_eq!(
+        herdr.run(Some("t2"), &["listen", "off"]),
+        "You weren't listening\n"
+    );
+    assert_eq!(herdr.run(None, &["listen", "who"]), "Nobody is listening\n");
+    let id = herdr.task("Rotate tokens");
+    herdr.silent(|| herdr.assign(&id, "auth/builder"));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_an_agent_in_a_herdr_terminal_can_listen() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    let no = |terminal: Option<&str>, args: &[&str]| {
+        let out = herdr.command(terminal, args).output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    assert!(no(None, &["listen"]).contains("in a Herdr terminal"));
+    assert!(no(None, &["listen", "off"]).contains("in a Herdr terminal"));
+    // A shell, whatever it calls itself.
+    let shell = no(Some("t3"), &["--as", "auth/script", "listen"]);
+    assert!(shell.contains("no agent in this terminal"), "{shell}");
+    assert!(no(Some("t2"), &["--as", "you", "listen"]).contains("for agents"));
+    // Herdr doesn't say what runs there.
+    std::fs::write(herdr.bin.path().join("get-t2"), r#"{"state":"live"}"#).unwrap();
+    assert!(no(Some("t2"), &["listen"]).contains("doesn't say what runs"));
+    assert_eq!(herdr.listeners(), Vec::<Value>::new());
+
+    // A name of its own choosing is one that Herdr doesn't know.
+    let _builder = herdr.runs("t2");
+    herdr.run(Some("t2"), &["--as", "auth/reviewer", "listen"]);
+    let id = herdr.task("Rotate tokens");
+    herdr.assign(&id, "auth/reviewer");
+    assert_eq!(
+        herdr.heard(1),
+        [message("t2", &[(&id, "Assigned to you: “Rotate tokens”")])]
+    );
+}
+
+/// Who listens isn't part of the list, so going back to a backup keeps it, and
+/// says what that changed.
+#[cfg(unix)]
+#[test]
+fn a_backup_leaves_listening_as_it_is() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    // Copied by the first change of the day, before anything was in it.
+    let id = herdr.task("Rotate tokens");
+    herdr.run(Some("t2"), &["listen"]);
+    herdr.assign(&id, "auth/builder");
+    herdr.heard(1);
+    let days: Value = serde_json::from_str(&herdr.you(&["--json", "backups"])).unwrap();
+    let day = days["backups"][0]["day"].as_str().unwrap().to_string();
+    herdr.you(&["restore", &day, "--yes"]);
+    assert_eq!(
+        herdr.heard(2)[1],
+        message(
+            "t2",
+            &[(&id, "Deleted, so no longer yours: “Rotate tokens”")]
+        )
+    );
+    assert_eq!(herdr.listeners().len(), 1);
+}
+
 // ---- the copy as Markdown
 
 /// A file in the list's folder, or nothing.
@@ -4785,4 +5278,163 @@ fn a_text_left_unsaved_while_cleaning_keeps_its_file() {
     let found: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(names(&found, "removed"), [""; 0], "{found}");
     assert!(app.list().join("herdbook").join(name).is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_with_an_unnamed_pane_goes_by_the_name_of_its_tab() {
+    let herdr = Herdr::with_listeners();
+    let _old = herdr.runs("t2");
+    let _new = herdr.runs("t4");
+    herdr.sees_tabs(&[("t2", "sign-in / tests")]);
+    let said = herdr.run(Some("t2"), &["listen"]);
+    assert!(
+        said.starts_with("You are listening as auth/sign-in / tests:"),
+        "{said}"
+    );
+    let id = herdr.task("Rotate tokens");
+    herdr.assign(&id, "auth/sign-in / tests");
+    let first = message("t2", &[(&id, "Assigned to you: “Rotate tokens”")]);
+    assert_eq!(herdr.heard(1), std::slice::from_ref(&first));
+
+    // Its tab is renamed, and another one gets the name it had. It still hears
+    // that the task it was given is no longer its.
+    herdr.sees_tabs(&[("t2", "done with that"), ("t4", "sign-in / tests")]);
+    herdr.assign(&id, "you");
+    let second = message("t2", &[(&id, "Taken from you: “Rotate tokens”")]);
+    assert_eq!(herdr.heard(2), [first.clone(), second.clone()]);
+    let said = herdr.run(Some("t4"), &["listen"]);
+    assert!(!said.contains("nothing can be sent"), "{said}");
+    herdr.assign(&id, "auth/sign-in / tests");
+    let third = message("t4", &[(&id, "Assigned to you: “Rotate tokens”")]);
+    assert_eq!(herdr.heard(3), [first, second, third]);
+}
+
+/// Often a tab is named only once its agent is at work.
+#[cfg(unix)]
+#[test]
+fn listening_goes_on_when_the_tab_is_named() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    herdr.sees_tabs(&[("t2", "1")]);
+    herdr.run(Some("t2"), &["listen"]);
+    let a = herdr.task("Rotate tokens");
+    herdr.assign(&a, "auth/codex");
+    herdr.heard(1);
+
+    // As the panel does it: it asks who listens, and offers the new name. What
+    // it has already is no news.
+    herdr.sees_tabs(&[("t2", "sign-in")]);
+    herdr.silent(|| {
+        let who = herdr.listeners();
+        assert_eq!(who[0]["name"], "auth/sign-in");
+        assert_eq!(who[0]["reachable"], true);
+    });
+    let b = herdr.task("Write it down");
+    herdr.assign(&b, "auth/sign-in");
+    let given =
+        |id: &str, title: &str| message("t2", &[(id, &format!("Assigned to you: “{title}”"))]);
+    assert_eq!(herdr.heard(2)[1], given(&b, "Write it down"));
+
+    // Its old name is still its, as nobody else has it.
+    herdr.assign(&a, "you");
+    assert_eq!(
+        herdr.heard(3)[2],
+        message("t2", &[(&a, "Taken from you: “Rotate tokens”")])
+    );
+    herdr.assign(&a, "auth/codex");
+    assert_eq!(herdr.heard(4)[3], given(&a, "Rotate tokens"));
+}
+
+/// Nobody has asked who listens since its tab was renamed, and a command gives
+/// it a task.
+#[cfg(unix)]
+#[test]
+fn a_task_for_its_new_name_finds_an_agent_that_listens() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    herdr.sees_tabs(&[("t2", "sign-in"), ("t4", "lead")]);
+    herdr.run(Some("t2"), &["listen"]);
+    let id = herdr.task("Rotate tokens");
+    // Nobody is called that.
+    herdr.silent(|| herdr.assign(&id, "auth/tests"));
+
+    herdr.sees_tabs(&[("t2", "tests"), ("t4", "lead")]);
+    // That it had the name's task from before isn't news.
+    herdr.silent(|| {
+        herdr.listeners();
+    });
+    herdr.sees_tabs(&[("t2", "docs"), ("t4", "lead")]);
+    let other = herdr.task("Write it down");
+    herdr.run(Some("t4"), &["assign", &other, "auth/docs"]);
+    let said = "Assigned to you by the agent auth/lead: “Write it down”";
+    assert_eq!(herdr.heard(1), [message("t2", &[(&other, said)])]);
+    // What it gives itself it knows.
+    let own = herdr.task("Read the old code");
+    herdr.sees_tabs(&[("t2", "reading"), ("t4", "lead")]);
+    herdr.silent(|| {
+        herdr.run(Some("t2"), &["assign", &own, "auth/reading"]);
+    });
+}
+
+/// Whether a name nobody listens under is a new one of somebody who does, only
+/// Herdr can say. Until it does, nobody forgets what was assigned to it.
+#[cfg(unix)]
+#[test]
+fn a_task_for_its_new_name_waits_until_herdr_answers() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    herdr.sees_tabs(&[("t2", "sign-in")]);
+    herdr.run(Some("t2"), &["listen"]);
+    let (a, b) = (herdr.task("Rotate tokens"), herdr.task("Write it down"));
+    // It fails, and then it answers without this terminal.
+    herdr.program("herdr-app", "exit 1");
+    herdr.silent(|| herdr.assign(&a, "auth/tests"));
+    herdr.sees_tabs(&[("t4", "lead")]);
+    herdr.silent(|| herdr.assign(&b, "auth/tests"));
+    herdr.sees_tabs(&[("t2", "tests")]);
+    let both = [
+        (a.as_str(), "Assigned to you: “Rotate tokens”"),
+        (b.as_str(), "Assigned to you: “Write it down”"),
+    ];
+    assert_eq!(herdr.heard(1), [message("t2", &both)]);
+}
+
+/// Another agent has the old name: what is assigned to that name is its now.
+#[cfg(unix)]
+#[test]
+fn an_old_name_goes_to_whoever_has_it_now() {
+    let herdr = Herdr::with_listeners();
+    let _builder = herdr.runs("t2");
+    herdr.sees_tabs(&[("t2", "sign-in")]);
+    herdr.run(Some("t2"), &["listen"]);
+    let id = herdr.task("Rotate tokens");
+    herdr.assign(&id, "auth/sign-in");
+    herdr.heard(1);
+    herdr.sees_tabs(&[("t2", "tests"), ("t4", "sign-in")]);
+    // Not taken away by anybody, so nobody says that it was.
+    herdr.silent(|| assert_eq!(herdr.listeners()[0]["name"], "auth/tests"));
+    let other = herdr.task("Write it down");
+    herdr.silent(|| herdr.assign(&other, "auth/sign-in"));
+    herdr.silent(|| {
+        herdr.you(&["rm", &id]);
+    });
+}
+
+/// An answer goes to the terminal that asked, whatever its tab is called by then.
+#[cfg(unix)]
+#[test]
+fn an_answer_finds_an_agent_whose_tab_was_renamed() {
+    let herdr = Herdr::with_listeners();
+    herdr.sees_tabs(&[("t2", "builder")]);
+    let asked = herdr.run(Some("t2"), &["--json", "ask", "How long?"]);
+    let id = serde_json::from_str::<Value>(&asked).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    herdr.sees_tabs(&[("t2", "something else")]);
+    herdr.you(&["answer", &id, "A day"]);
+    let heard = herdr.heard(1);
+    assert!(heard[0].starts_with("send -- t2 "), "{heard:?}");
+    assert!(heard[0].contains("A day"), "{heard:?}");
 }

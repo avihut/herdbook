@@ -7,6 +7,7 @@
 
 use crate::book::{Answer, Task, Terminal};
 use crate::herdr;
+use crate::listen;
 use crate::pictures::Shelf;
 use crate::store::{Result, Store};
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// take a minute, when there is an unfinished draft in the terminal.
 pub const LEASE: i64 = 180_000;
 /// Until what couldn't be sent is tried again.
-const RETRY: i64 = 2_000;
+pub const RETRY: i64 = 2_000;
 /// How long who asked gets to take the answer itself, if it waits for it. It
 /// looks far more often than that.
 pub const GRACE: i64 = 3_000;
@@ -186,6 +187,9 @@ pub fn deliver(store: &mut Store, shelf: &Shelf) -> Result<()> {
             store.told(&message, &sent, now()?, RETRY)?;
             continue;
         }
+        if listen::deliver(store, now()?)? {
+            continue;
+        }
         let Some(due) = store.due()? else { break };
         let pause = (due - now()?).clamp(50, 5_000);
         sleep(Duration::from_millis(u64::try_from(pause)?));
@@ -210,8 +214,13 @@ fn send(message: &Message, text: &str) -> Sent {
             }
         }
     }
+    paste(&to.id, &tagged(&message.task, text))
+}
+
+/// Has Herdr type it into a terminal, and press Enter.
+pub fn paste(terminal: &str, text: &str) -> Sent {
     let run = Command::new("hc")
-        .args(["send", "--", &to.id, &tagged(&message.task, text)])
+        .args(["send", "--", terminal, text])
         .stdin(Stdio::null())
         .output();
     match run.map(|out| out.status.code()) {
@@ -225,7 +234,7 @@ fn send(message: &Message, text: &str) -> Sent {
 /// It arrives as if a person had typed it there, so a tag says where it comes
 /// from, as `hc` does it for what one agent tells another. Titles and notes can
 /// be anybody's: they can't end the tag and go on as somebody else.
-fn tagged(task: &str, text: &str) -> String {
+pub fn tagged(task: &str, text: &str) -> String {
     let text: String = text
         .chars()
         .filter(|c| *c == '\n' || !c.is_control())

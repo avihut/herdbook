@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsIn, rowsOf, STATUSES, statusRows, taskChoices, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages, previewOf, titleEnd } from "../mods/herdbook/lib.js";
+import { readFileSync } from "node:fs";
+import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, previewOf, progress, project, projects, prose, readable, ringed, rowsIn, rowsOf, short, spaceIn, STATUSES, statusRows, taskChoices, titleEnd, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -834,4 +835,22 @@ test("the rows a text takes in an editor", () => {
   const from = performance.now();
   assert.equal(rowsIn(long, 40, 20), 20);
   assert.ok(performance.now() - from < 50);
+});
+
+// The command goes by the same cases, see src/herdr.rs.
+test("an agent is called by its pane, its tab or its app", () => {
+  for (const c of JSON.parse(readFileSync(new URL("./names.json", import.meta.url), "utf8"))) {
+    assert.equal(agentName({ space_name: c.space, pane_name: c.pane, tab_name: c.tab, app: c.app }), c.name, c.why);
+  }
+});
+
+test("a space is told from its agent, whatever slashes their names hold", () => {
+  for (const [who, space, agent] of [
+    ["auth/builder", "auth", "builder"],
+    ["auth/sign-in / tests", "auth", "sign-in / tests"],
+    ["tide / web/sign-in / tests", "tide / web", "sign-in / tests"],
+    ["auth/feat/login", "auth", "feat/login"],
+  ]) assert.deepEqual([spaceIn(who), short(who), local(who, space)], [space, agent, agent]);
+  assert.deepEqual([short("you"), short("reviewer"), spaceIn("reviewer")], ["You", "reviewer", "reviewer"]);
+  assert.equal(initial("tide / web/sign-in / tests"), "S");
 });
