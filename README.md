@@ -11,7 +11,7 @@ A herd book is the register of a breed: every animal, and who it descends from. 
 - **A panel beside your agents.** Nest, drag, and do everything from the keyboard. Drag a task onto a chat to mention it there.
 - **One list per space, one project around them.** It follows the space you are in, and zooms out to the whole project.
 - **By hand or by status.** Arrange the outline yourself, or press `v` for a list in groups, sorted by importance or time.
-- **Text when that is quicker.** `⇧E` shows a space's list as a plain checklist, to change or to paste one into. What saving does is shown before you save.
+- **Text when that is quicker.** `⇧E` shows a space's list as a plain checklist, to change or to paste one into. What saving does is shown before you save. A task's description is Markdown, written with colors.
 - **Your plan beside it.** If the repository has a checklist in `docs/plan.md`, it is a tab of its own. It stays in git, and a key makes a task of a row.
 - **Agents use the same list.** They add, finish and ask through a small command. Assigning a task never starts an agent unless it asked for that.
 - **Decisions with their evidence.** An agent can ask you something with text, options and screenshots, and gets your answer back. Or it goes on with one of them, and you keep or change that later. What waits for you is at the top of the list.

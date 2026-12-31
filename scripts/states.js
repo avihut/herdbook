@@ -121,6 +121,7 @@ const toSave = {
 const lines300 = Array.from({ length: 300 }, (_, i) => `${i % 5 ? "  " : ""}- [ ] Check the settings of the ${i + 1}. server, and write down what differs\n`).join("");
 const manyGone = { summary: "41 removed", changes: Array.from({ length: 41 }, (_, i) => ({ kind: "removed", what: `Check the settings of the ${i + 1}. server` })) };
 export function set(view, name) {
+  live.shared["herdbook.held"] = {};
   live.shared["herdbook.unsent"] = {};
   live.shared["herdbook.marks"] = {};
   if (look[name]) return look[name](view);
@@ -137,6 +138,28 @@ export function set(view, name) {
   Object.assign(view, { pair: undefined, saying: null, writing: false, wanted: null });
   (states[name] ?? pane[name])(view);
 }
+
+// All of a task's text being written, in the Markdown editor.
+const writingAll = (v, id, text, more = {}) => {
+  v.wholeText.editor.set_value(text);
+  Object.assign(v.wholeText, { value: text, version: v.wholeText.version + 1 });
+  v.edit = { id, on: "text", text, whole: true, ...more };
+};
+const writingIt = (v, text = reading.body, more = {}) => { linked(v); writingAll(v, reading.id, text, more); };
+// Some of what Markdown can do, and lines that wrap.
+const marked = `# Sessions
+
+**Tokens** last a *day*. See [the standard](https://tokens.example/standard), and \`refresh\` in the guide that everybody on the team should have read by now.
+
+- [ ] Ask the people who sign in from two places at once what they expect to happen to the other one
+- [x] Read the old code
+
+> Nobody signs in twice.
+
+\`\`\`js
+const lasting = 24 * 60 * 60;
+\`\`\``;
+const keptDraft = (v) => { linked(v); live.shared["herdbook.held"] = { [reading.id]: { value: marked, base: reading.body } }; };
 
 const withAsks = (view, more = {}) => {
   view.spaces = book.map((s) => (s.id === "auth" ? { ...s, tasks: [...asks, ...s.tasks] } : s));
@@ -278,7 +301,11 @@ export const states = {
   keys: (v) => v.commands({})["?"](),
   "reading a text": (v) => { v.place.open = decision.id; },
   "files are on their way": (v) => { v.coming = { id: first.id, n: 3, at: 1, slow: true }; },
-  "writing a text": (v) => { v.place.open = reading.id; linked(v); v.edit = { id: reading.id, on: "text", text: reading.body, whole: true }; v.notes.set_value(reading.body); },
+  "writing a text": (v) => { v.place.open = reading.id; writingIt(v); },
+  "writing Markdown, in a narrow panel": (v) => { v.place.open = reading.id; writingIt(v, marked); v.width = 280; },
+  "writing an empty text": (v) => { v.place.open = reading.id; writingIt(v, ""); },
+  "a text that was changed meanwhile": (v) => { v.place.open = reading.id; writingIt(v, marked, { refused: true }); v.note = { text: "Not saved, as the text has changed", bad: true }; },
+  "a draft of a text is kept": (v) => { v.place.open = reading.id; keptDraft(v); },
   "reading the plan": (v) => { atPlan(v); v.plans.set("tide", { reading: true }); },
   "the plan": (v) => atPlan(v),
   "the plan, finished rows too": (v) => { atPlan(v); v.planDone = true; },
@@ -392,12 +419,13 @@ export const pane = {
     v.spaces = v.spaces.map((s) => ({ ...s, name: names[s.id] ?? s.name, herdr: s.id === "tide" ? null : s.herdr }));
   },
   "pane: a text with files": also(filed),
-  "pane: writing a text with files": (v) => { also(filed)(v); v.edit = { id: filed.id, on: "text", text: dropped, whole: true }; v.notes.set_value(dropped); },
+  "pane: writing a text with files": (v) => { also(filed)(v); writingAll(v, filed.id, dropped); },
   "pane: files are on their way": (v) => { also(filed)(v); v.coming = { id: filed.id, n: 3, at: 1, slow: true }; },
   "pane: files on a note": also(question, () => { live.shared["herdbook.unsent"] = { [question.id]: { choice: "A day", text: dropped } }; }),
   "pane: files on a note are on their way": (v) => { pane["pane: files on a note"](v); v.coming = { id: question.id, n: 1, at: 0, slow: true }; },
   "pane: files in an answer": also(sentFiles),
-  "pane: writing a text": (v) => { linked(v); v.wanted = reading.id; v.edit = { id: reading.id, on: "text", text: reading.body, whole: true }; v.notes.set_value(reading.body); },
+  "pane: writing a text": (v) => { v.wanted = reading.id; writingIt(v); },
+  "pane: a draft of a text is kept": (v) => { v.wanted = reading.id; keptDraft(v); },
   "pane: finishing, slowly": reads(long.id, (v) => { v.slow = true; v.acting.add(long.id); }),
   "pane: a task that waits": (v) => { everyStatus(v); v.wanted = phone.id; },
   "pane: the status menu": (v) => { everyStatus(v); v.wanted = v.place.open = parked.id; v.statusMenu(parked.id); },

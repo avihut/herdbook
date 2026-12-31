@@ -93,6 +93,14 @@ export const EditorState = { new(options) {
   self.set_value = (v) => { if (drawing) throw new Error("set_value while drawing"); set_value(v); };
   // As selecting all and pasting.
   self.put = (text) => { set_value(text); self.handlers.change?.({}, focus.cx); };
+  // In place of what is selected, as typing would.
+  self.replace = (text) => {
+    const { start, end } = self.selected_range();
+    const was = value();
+    set_value(was.slice(0, start) + text + was.slice(end));
+    self.set_selected_range({ start: start + text.length, end: start + text.length });
+    self.handlers.change?.({}, focus.cx);
+  };
   self.release = () => true;
   return self;
 } };

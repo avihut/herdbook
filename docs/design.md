@@ -257,7 +257,7 @@ What an option says and what a note says is Markdown too. A new line in a note s
 - **A click shows the copy in its folder** and never opens it. A link can come from an agent as well, and opening a file can mean to run it.
 - Only what was dropped is copied, or given to `herdbook attach`. A text that links to some other file on this computer is left as it is.
 - **It lands where the cursor is.** Going to get a file from another app takes the keyboard away, and that saves the text. So the place is remembered for ten minutes. If somebody has changed the text since, the file goes to its end.
-- **While you write, a copy is one small piece** with its caption, and one press of `⌫` takes it away. The text itself keeps the Markdown, so agents and the command read what they always did.
+- **While you write, a copy is one small piece** with its caption, and one press of `⌫` takes it away. The text itself keeps the Markdown, so agents and the command read what they always did. In the editor for [all of a text](#writing-them), a copy is its line of Markdown.
 - A copy stays when the text no longer names it, or undo would bring back a link to nothing.
 
 ### Links
@@ -270,14 +270,15 @@ What an option says and what a note says is Markdown too. A new line in a note s
 ### Writing them
 
 - **Below the title.** While you type a title there is a line under it, "Add a description". `⇧↩` or a click goes there, `↩` starts a new line, and `⌘↩` saves both, as one change. Left empty, it goes away. A title is quick to type and most tasks need no more, so the text never stands in the way.
-- **In the pane.** A text that is long or has pictures would push the list apart. Below its title there is only its first line, and `e` in the pane edits all of it. So does the button there.
+- **In the pane.** A text that is long or has pictures would push the list apart. Below its title there is only its first line, and `e` in the pane edits all of it. So does the button there. All of a text is written in Herdr's Markdown editor, which colors what you type and keeps the marks in sight. It is as high as its text, and no higher than the page.
 - **A question's text is the asker's.** Its title can be edited, and there is a field for the answer.
 - **Files can be dropped** on either, and on the note of an answer. Titles take none.
-- **The cursor stays in view.** A field grows with what is in it, and the page or the list scrolls along. A field never gets higher than the page: from there on it scrolls by itself. Each task still opens at its top.
+- **The cursor stays in view.** A field grows with what is in it, and the page or the list scrolls along. The editor can't grow by itself, so its height is worked out from the text. A field never gets higher than the page: from there on it scrolls by itself. Each task still opens at its top.
 - **Nothing that was written is lost by accident.** Clicking elsewhere saves it. `esc` goes back to the title, and in the pane it saves. A text without a title gets its first line as one. A long text that couldn't be saved stays in its field.
-- Only what you changed is saved, so an agent's newer text isn't replaced when you correct a title.
+- Only what you changed is saved, so an agent's newer text isn't replaced when you correct a title. A text that you open and leave isn't written at all, not a byte of it.
+- **A newer text isn't written over.** If somebody changed it while you wrote, saving is refused and yours stays in the field. Save again to put yours in its place: one change, which undo takes back. Left any other way, it is kept as a draft, and the task's page offers to go on with it or to throw it away. A field you haven't typed in takes the newer text.
 
-It is a plain field for now. Next is Herdr's own Markdown editor. It styles what you type and keeps the marks visible. Editors that hide them, as Linear's does, are made for the web, and mods can't show web pages.
+The line under a title, notes and answers keep a plain field, where a copy is one small piece. The editor can't draw one. Editors that hide the marks, as Linear's does, are made for the web, and mods can't show web pages.
 
 ## Editing as text
 

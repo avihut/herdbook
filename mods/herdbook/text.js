@@ -10,6 +10,16 @@ const KEEP = 500; // ms: what is typed is in the draft's file at most this much 
 const REST = 250; // ms: typing has rested, so the preview is asked for
 const TEXT_KEYS = ["escape", "cmd-enter", "cmd-s"]; // what the panel takes from the editor
 
+// Herdr's Markdown editor, as a list and a task's text are written in it. The
+// colors are part of it.
+export const markdownEditor = (host) => {
+  const t = host.theme();
+  return EditorState.new({
+    language: "markdown", soft_wrap: true, line_numbers: false, folding: false, font_family: host.settings().font_family,
+    syntax: { heading: t.muted, strong: t.foreground, emphasis: t.foreground, code: t.ansi5, quote: t.muted, list: t.muted, link: t.ansi4 },
+  });
+};
+
 // `host`: what of Herdr's the text needs, as only main.js imports from there.
 export const textState = (host) => ({
   host,
@@ -79,10 +89,7 @@ export const textMethods = {
     const t = host.theme();
     if (this.txt.editor && this.txt.dark === t.is_dark) return this.txt.editor;
     this.txt.editor?.release();
-    const editor = (this.txt.editor = EditorState.new({
-      language: "markdown", soft_wrap: true, line_numbers: false, folding: false, font_family: host.settings().font_family,
-      syntax: { heading: t.muted, strong: t.foreground, emphasis: t.foreground, code: t.ansi5, quote: t.muted, list: t.muted, link: t.ansi4 },
-    }));
+    const editor = (this.txt.editor = markdownEditor(host));
     this.txt.dark = t.is_dark;
     editor.on("change", (_e, cx) => this.textChanged(cx));
     editor.on("submit", (e, cx) => { if (e.secondary) this.saveText(cx); });

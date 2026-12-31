@@ -8,6 +8,7 @@ import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, 
 import { BIN, DIR } from "./config.js";
 import { HISTORY, historyMethods, historyState } from "./history.js";
 import { textMethods, textState } from "./text.js";
+import { wholeMethods, wholeState } from "./whole.js";
 import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, STATUSES, statusRows, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
@@ -99,6 +100,9 @@ export default class Herdbook extends View {
     this.txt = textState({ read: readTextFile, write: writeTextFile, settings, theme });
     this.txt.restore = load("text", null);
     this.editorFor();
+    this.wholeText = wholeState({ theme, settings, shared, setShared, key: `${NAME}.held`, pasted: PASTED });
+    this.wholeEditor(); // all of a task's text, see whole.js
+    this.sending = new Map(); // the texts that are on their way, by task
     this.pageOf = null; // that task
     this.most = 10; // rows a note grows to
     this.heights = new Map(); // of the rows drawn so far
@@ -156,7 +160,7 @@ export default class Herdbook extends View {
     this.wrote = ["", ""]; // what it says, and said before the last key
     this.notes.on("change", (_e, cx) => { this.wrote = [this.notes.value(), this.wrote[0]]; this.keepUp(cx); cx.notify(); });
     this.notes.on("submit", (e, cx) => {
-      if (!e.secondary || this.edit?.on !== "text") return;
+      if (!e.secondary || this.edit?.on !== "text" || this.edit.whole) return;
       this.notes.set_value(chipped(unbroken(this.notes.value(), this.notes.selected_range().start, this.wrote)));
       this.commit(cx, true);
     });
@@ -164,7 +168,7 @@ export default class Herdbook extends View {
     for (const on of ["title", "text"]) {
       const field = on === "text" ? this.notes : this.field;
       field.on("focus", (_e, cx) => this.inField(cx, field, true));
-      field.on("blur", (_e, cx) => { this.inField(cx, field, false); if (this.edit?.on === on && !this.browsing) this.commit(cx, false); });
+      field.on("blur", (_e, cx) => { this.inField(cx, field, false); if (this.edit?.on === on && !this.edit.whole && !this.browsing) this.commit(cx, false); });
     }
     // A picture, or files, and no text.
     for (const field of [this.field, this.notes]) field.on("paste_other", (_e, cx) => { if (this.edit) this.attach(cx, this.edit.id ?? "draft", [PASTED]); });
@@ -278,6 +282,7 @@ export default class Herdbook extends View {
     else if (this.stale && !this.error) this.read(cx);
     this.follow(live.find((s) => s.active)?.id);
     this.textTick(cx);
+    this.wholeTick(cx);
     this.pointed(cx);
     this.rest(cx, this.textShown() ? null : undefined); // a list that is out of sight isn't looked at
     this.checkPlans(cx);
@@ -839,7 +844,7 @@ export default class Herdbook extends View {
     this.keepUp(cx);
     cx.timer.after(400, () => { if (this.saying === id && this.filled === text) this.keepNote(); });
   }
-  close() { this.keepNote(); this.writeDraft().catch(() => {}); } // Herdr calls this when the pane goes away
+  close() { this.keepNote(); if (this.edit?.whole) this.holdWhole(); this.writeDraft().catch(() => {}); } // Herdr calls this when the pane goes away
   keepNote() { if (this.saying) this.setUnsent(this.saying, { text: (this.filled = this.say.value()) }); }
 
   choose(cx, id, i) {
@@ -956,6 +961,7 @@ export default class Herdbook extends View {
     for (const add of this.adding) this.spaces = putTask(this.spaces, this.settled(add.draft), add.id, add.title, add.text);
     if (this.edit?.draft) this.edit.draft = this.settled(this.edit.draft);
     this.place.task = this.real(this.place.task);
+    this.wholeTaken();
     if (this.edit?.id && !this.get(this.edit.id)) this.edit = null;
     if (this.drag && !this.get(this.drag.id)) this.drag = null;
     // Its task is gone, and with it the menu's field.
@@ -981,7 +987,7 @@ export default class Herdbook extends View {
     if (id) this.acting.add(id);
     this.queue(cx, async (cx) => {
       try {
-        const args = make();
+        const args = await make(cx);
         if (!args) return;
         const r = await this.call(cx, ["--with-list", ...args.map((a) => this.real(a))]);
         saved?.(r);
@@ -1137,6 +1143,7 @@ export default class Herdbook extends View {
 
   go(cx, next, chosen = true) {
     this.leaveText(cx);
+    this.wholeLeave(cx);
     visit(this.trail, { ...this.place });
     const { scope, task } = this.place;
     if (next.scope && (next.scope === "plan") !== (scope === "plan")) {
@@ -1285,10 +1292,11 @@ export default class Herdbook extends View {
   }
 
   rename(cx, id) {
-    if (this.edit?.id !== id) this.commit(cx, false); // what is being typed elsewhere is kept
+    if (this.edit?.id !== id || this.edit.whole) this.commit(cx, false); // what is being typed elsewhere is kept
     const at = this.get(id);
     if (!at) return;
-    this.edit = { id, on: "title", text: brief(at.task) };
+    const said = this.sending.get(id); // what was just written, and isn't in the list yet
+    this.edit = { id, on: "title", text: brief(said === undefined ? at.task : { ...at.task, body: said }) };
     this.place.task = id;
     this.begin(at.task.title, cx);
   }
@@ -1299,20 +1307,28 @@ export default class Herdbook extends View {
     const { task } = this.get(id) ?? {};
     if (!task || task.ask || this.edit?.whole) return;
     this.commit(cx, false);
-    this.edit = { id, on: "text", text: task.body ?? "", whole: true };
+    // It starts from what wasn't saved, or what is on its way, or what is there.
+    // `text`: what saving replaces. `fresh`: that is what is in the field.
+    const held = this.textHeld(id);
+    const said = held ? undefined : this.sending.get(id);
+    // A refused one already knows the newer text, maybe before the list does. A
+    // draft of an older text than there is now replaces it only when you say so.
+    const text = held?.refused ? held.base : task.body ?? "";
+    const refused = held && (held.refused || held.base !== text);
+    this.edit = { id, on: "text", whole: true, value: held?.value ?? said ?? text, text, refused, after: said !== undefined, fresh: !held && said === undefined };
     this.begin(task.title, cx);
   }
 
   // `edit.on` says which of the two fields is there, `edit.text` what the text
   // was. Null: it can't be written here.
   begin(title, cx) {
-    const { on, text, whole } = this.edit;
+    if (this.edit.whole) return this.wholeOpen(cx);
+    const { on, text } = this.edit;
     this.note = this.menu = null;
     this.field.set_value((this.was = title));
     this.wrote = [text ?? "", text ?? ""];
     this.notes.set_value(chipped(text ?? ""));
-    const most = this.fits(20, Math.max(6, Math.floor(((this.height || 0) / this.zoom() - 190) / 20)));
-    this.notes.set_auto_grow(...(whole ? [Math.min(6, most), most] : [1, 8]));
+    this.notes.set_auto_grow(1, 8);
     (on === "text" ? this.notes : this.field).focus();
     this.target = this.edit.id ?? "draft";
     cx.notify();
@@ -1386,9 +1402,11 @@ export default class Herdbook extends View {
 
   // entered: Enter was pressed, and a next task is wanted. Otherwise the fields
   // have lost the keyboard, and what was typed is kept.
-  commit(cx, entered) {
+  // `explicit`: asked to save, which for all of a text counts, see whole.js.
+  commit(cx, entered, explicit = entered) {
     const { edit } = this;
     if (!edit) return;
+    if (edit.whole) return this.wholeCommit(cx, entered, explicit);
     const line = (text) => text.replace(/\s+/g, " ").trim();
     let title = line(this.field.value());
     let text = this.notes.value().replace(/^(\s*\n)+|\s+$/g, "");
@@ -1399,15 +1417,10 @@ export default class Herdbook extends View {
     };
     if (edit.id) {
       if (edit.on === "text") this.parted = { id: edit.id, value: this.notes.value(), at: this.notes.selected_range(), text, when: Date.now() };
-      const args = [...(edit.text === null || text === edit.text ? [] : [`--text=${text}`]), ...(title && title !== this.get(edit.id)?.task.title ? ["--", title] : [])];
-      // A whole text took a while to write. If it can't be saved it is there again.
-      const back = () => {
-        if (!edit.whole || this.edit) return;
-        this.edit = edit;
-        this.field.set_value((this.was = title));
-        this.notes.set_value(chipped(text));
-      };
-      if (args.length) this.act(cx, () => ["edit", edit.id, ...args], { id: edit.id, fail: back });
+      const said = edit.text === null || text === edit.text ? null : text;
+      const args = [...(said === null ? [] : [`--text=${said}`]), ...(title && title !== this.get(edit.id)?.task.title ? ["--", title] : [])];
+      if (said !== null) this.sending.set(edit.id, said);
+      if (args.length) this.act(cx, () => ["edit", edit.id, ...args], { id: edit.id, done: () => this.textSaved(edit.id, said), fail: () => this.sending.delete(edit.id) });
       return end();
     }
     if (!title && text) {
@@ -1516,6 +1529,7 @@ export default class Herdbook extends View {
       field.set_selected_range({ start: next.at, end: next.at });
       return next.text;
     };
+    if (here && edit.whole) return this.wholePut(cx, items);
     if (here && edit.text !== null) {
       // An opened text has its cursor at the start, and nobody put it there.
       const text = this.notes.value();
@@ -1886,6 +1900,7 @@ export default class Herdbook extends View {
       // A text may be long, so Escape never drops it: it goes back to the title.
       // Where that is out of reach, it is done.
       if (this.edit.on === "text") {
+        if (this.edit.whole && k === "cmd-enter") { this.wholeSubmit(cx); return true; }
         if (k !== "escape") return false;
         if (this.edit.whole) { this.commit(cx, false); this.list.focus(); } else this.turnTo(cx, "title");
         return true;
@@ -2382,6 +2397,7 @@ export default class Herdbook extends View {
     }
     const hint = (key, label) => h_flex().flex_none().gap(4).child(div().text_color(t.foreground).child(key)).child(label);
     if (this.textShown()) return strip(hint("⌘↩", "save"), hint("esc", "keep as a draft"), hint("⇥", "nest"));
+    if (this.edit?.whole) return this.edit.refused ? strip(hint("⌘↩", "save"), hint("esc", "keep as a draft")) : strip(hint("⌘↩ or esc", "save"));
     if (this.edit) return strip(hint("↩", this.edit.id ? "save" : "next"), ...(this.flat() ? [] : [hint("⇥", "nest")]), hint("esc", "cancel"));
     if (this.place.open === HISTORY && this.list.is_focused()) return strip(hint("↩", "what to do"), hint("esc", "close"), hint("?", "keys"));
     if (this.menu?.picking) return strip(hint("↩", "tick"), hint("↑↓", "move"), hint("esc", "save and close"));
@@ -2912,16 +2928,6 @@ export default class Herdbook extends View {
       });
   }
 
-  // Writing all of a text, in the place of the text.
-  whole(t) {
-    return this.writer("whole", this.edit.id, this.notes, "20px", t);
-  }
-
-  saveRow(t) {
-    return h_flex().min_h(46).flex_none().pl(16).pr(10).gap(8).items_center().border_t(1).border_color(t.border)
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child("Markdown works here")).child(this.button("save", "Save", "⌘↩", t, (cx) => this.commit(cx, false)));
-  }
-
   // What can be done with a task, in the place where a question has its answer.
   doneRow(task, t) {
     const { id, status } = task;
@@ -3034,6 +3040,7 @@ export default class Herdbook extends View {
       this.small(t, `${ask ? "Asked" : "Added"} ${ago(task.created, now)} by ${local(ask?.by ?? task.created_by, name)}${!ask && task.finished ? ` · ${task.status === "dropped" ? "dropped" : "finished"} ${ago(task.finished, now)}` : task.changed > task.created ? ` · changed ${ago(task.changed, now)}` : ""}`),
       this.labelLine(task, t),
       ...this.waitLines(task, t),
+      !writing && this.heldStrip(task, t),
       writing ? field : task.body ? v_flex().pt(8).gap(6).children(this.text(task, t)) : task.plan || ask ? null : v_flex().pt(8).child(this.link("add-text", "Add a description", t, (cx) => this.compose(cx, task.id))),
       !field && this.coming?.slow && this.coming.id === task.id && h_flex().gap(8).items_center().child(icon("spinner", 12, t.muted).spin(900)).child(this.small(t, attaching(this.coming))),
       task.plan && this.planBox(task, t),
@@ -3287,4 +3294,4 @@ export default class Herdbook extends View {
   }
 }
 
-Object.assign(Herdbook.prototype, historyMethods, textMethods);
+Object.assign(Herdbook.prototype, historyMethods, textMethods, wholeMethods);

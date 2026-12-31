@@ -32,12 +32,12 @@ JSON
 }
 JSON
 fi
-cp "$from"/herdbook/*.svg "$from/herdbook/LICENSE-lucide.txt" "$from/herdbook/lib.js" "$from/herdbook/history.js" "$from/herdbook/text.js" "$to/"
+cp "$from"/herdbook/*.svg "$from/herdbook/LICENSE-lucide.txt" "$from/herdbook/lib.js" "$from/herdbook/history.js" "$from/herdbook/text.js" "$from/herdbook/whole.js" "$to/"
 printf 'export const BIN = %s;\nexport const DIR = %s;\n' "$(quote "$bin")" "$([ -n "$dir" ] && quote "$dir" || echo null)" > "$to/config.js"
 sed "s|\"mods/herdbook\"|\"mods/$name\"|" "$from/herdbook/main.js" > "$to/main.js"
 herdr-app check "$to"
 # The pane works as the list does, and a mod can't import another one's files.
-cp "$from/herdbook-read/mod.json" "$to/lib.js" "$to/history.js" "$to/text.js" "$to/config.js" "$to-read/"
+cp "$from/herdbook-read/mod.json" "$to/lib.js" "$to/history.js" "$to/text.js" "$to/whole.js" "$to/config.js" "$to-read/"
 cp "$to/main.js" "$to-read/panel.js"
 cp "$from/herdbook-read/main.js" "$to-read/main.js"
 herdr-app check "$to-read"

@@ -43,6 +43,7 @@ export default class Reader extends Herdbook {
     this.picked(cx);
     if (place.open === HISTORY) this.historyTick(cx);
     this.fill(cx);
+    this.wholeTick(cx);
     this.entitle();
     this.remember(cx);
     this.previewed(cx);

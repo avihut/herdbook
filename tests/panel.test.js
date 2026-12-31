@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsOf, STATUSES, statusRows, taskChoices, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages, previewOf, titleEnd } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, readable, ringed, rowsIn, rowsOf, STATUSES, statusRows, taskChoices, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages, previewOf, titleEnd } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -477,6 +477,9 @@ test("sending with Enter doesn't leave a line break behind", () => {
   assert.equal(unbroken("on\ne", 3, ["one", "on"]), "one", "or not yet");
   assert.equal(unbroken("one", 2, ["one", "on"]), "one");
   assert.equal(unbroken("a\nb", 3, ["a\nb", "a\n"]), "a\nb", "one that was meant stays");
+  // An editor indents the new line as the one above.
+  assert.equal(unbroken("  - a\n  b", 8, ["  - ab", "  - a"]), "  - ab");
+  assert.equal(unbroken("  - ab\n  ", 9, ["  - ab\n  ", "  - ab"]), "  - ab");
 });
 
 test("by status: closed spaces, and nothing to list", () => {
@@ -815,4 +818,20 @@ test("the cursor of a text goes after the title of the selected task", () => {
   assert.equal(text.slice(0, titleEnd(text, "def")), "- [ ] A  ^abc\n  - [ ] B with ^abc in it");
   assert.equal(titleEnd(text, null), text.length);
   assert.equal(titleEnd(text, "new-1"), text.length);
+});
+
+test("the rows a text takes in an editor", () => {
+  assert.equal(rowsIn("", 10, 99), 1);
+  assert.equal(rowsIn("a\nb\n", 10, 99), 3, "also the empty one at the end");
+  assert.equal(rowsIn("x".repeat(25), 10, 99), 3, "a long word is cut");
+  assert.equal(rowsIn("aaaa bbbb cccc", 10, 99), 2, "a word that doesn't fit starts the next");
+  assert.equal(rowsIn("aaaaaa bbbbbb cccccc", 10, 99), 3);
+  assert.equal(rowsIn("\t\t\ta", 10, 99), 2, "a tab takes room");
+  assert.equal(rowsIn("中".repeat(12), 10, 99), 3, "and so do wide letters");
+  assert.equal(rowsIn("a\n".repeat(500), 10, 7), 7, "no more than asked for");
+  // However long it is, only what fills those rows is read.
+  const long = "word ".repeat(2_000_000);
+  const from = performance.now();
+  assert.equal(rowsIn(long, 40, 20), 20);
+  assert.ok(performance.now() - from < 50);
 });

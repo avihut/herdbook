@@ -608,11 +608,36 @@ export function brief({ ask, body }) {
   return ask || text.length > 400 || text.split("\n").length > 6 || pieces(text).some((p) => p.file) ? null : text;
 }
 
-// The text without the line that ⌘↩ has just started in it. `was`: what it said
-// before, `at`: where the cursor is.
+// The text without the line that ⌘↩ has just started in it, which an editor
+// indents like the one above. `was`: what it said before, `at`: where the cursor
+// is.
 export function unbroken(text, at, was) {
-  const before = text.slice(0, Math.max(0, at - 1)) + text.slice(at);
-  return text[at - 1] === "\n" && was.includes(before) ? before : text;
+  const started = /\n[ \t]*$/.exec(text.slice(0, at))?.[0] ?? "";
+  const before = text.slice(0, at - started.length) + text.slice(at);
+  return started && was.includes(before) ? before : text;
+}
+
+// Letters that take the room of two.
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]|\p{Emoji_Presentation}/gu;
+
+// The rows that `text` takes where it wraps at `cols` letters, counted up to
+// `most`. No more of it is read than fills those, however long it is.
+export function rowsIn(text, cols, most) {
+  let rows = 0;
+  for (let at = 0; at <= text.length && rows < most; ) {
+    let end = text.indexOf("\n", at);
+    if (end < 0) end = text.length;
+    let used = 0;
+    rows++;
+    // A word that doesn't fit starts the next row, and one too long is cut.
+    for (const word of text.slice(at, Math.min(end, at + cols * most)).split(/(?<= )/)) {
+      const wide = word.length + (word.match(WIDE)?.length ?? 0) + 3 * (word.split("\t").length - 1);
+      if (used && used + wide > cols) { rows++; used = 0; }
+      for (used += wide; used > cols; used -= cols) rows++;
+    }
+    at = end + 1;
+  }
+  return Math.min(rows, most);
 }
 
 // Where a release would land. `i`: the row under the pointer, `frac`: how far

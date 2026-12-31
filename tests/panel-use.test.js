@@ -99,7 +99,7 @@ beforeEach(async () => {
   for (const s of fresh()) for (const t of s.tasks) cli("remove", t.id);
   host.spaces.forEach((s) => (s.active = s.id === "s2"));
   Object.assign(host, { pick: () => null, slow: 0, missing: false, deaf: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [], overlays: [], columns: 160, props: {}, home: null, focused: null, layout: null });
-  for (const key of ["open", "unsent", "wish", "writing", "fit", "marks"]) delete host.shared[`herdbook.${key}`];
+  for (const key of ["open", "unsent", "held", "wish", "writing", "fit", "marks"]) delete host.shared[`herdbook.${key}`];
   localStorage.setItem("scope", '"space"');
   localStorage.setItem("text", "null");
   rmSync(join(DIR, "herdbook/drafts"), { recursive: true, force: true });
@@ -1381,7 +1381,7 @@ test("the cursor stays in view while a title or a text grows", async () => {
   await settle();
   panel.compose(now(), id("Two"));
   broughtUp(panel.page);
-  panel.notes.type("Because");
+  full().type("Because");
   assert.ok(broughtUp(panel.page).includes("whole"));
   await settle();
 });
@@ -2329,6 +2329,9 @@ test("a link shows what its page says about itself", async () => {
 // Everything a task says, by its title.
 const said = (title) => task(id(title)).body;
 const note = async (text, held) => { panel.notes.type(text, held); await settle(); };
+// The editor in which all of a task's text is written, and typing into it.
+const full = () => panel.wholeText.editor;
+const writeFull = async (text, held) => { full().type(text, held); await settle(); };
 
 test("a description is added below the title while a task is made", async () => {
   await press("enter");
@@ -2435,22 +2438,22 @@ test("a long text is written in the pane", async () => {
   await settle();
   panel.list.focus();
   await press("e");
-  assert.equal(panel.notes.value(), long);
+  assert.equal(full().value(), long);
   assert.ok(drawn("whole") && drawn("save") && !drawn("done"));
   assert.equal(host.shared["herdbook.writing"], true, "nothing takes its place meanwhile");
-  await note("\nMore");
-  await note("\n", { secondary: true });
+  await writeFull("\nMore");
+  await writeFull("\n", { secondary: true });
   assert.equal(task(id).body, `${long}\nMore`);
   assert.ok(!drawn("whole") && drawn("done"));
   await press("cmd-z");
   assert.equal(task(id).body, long);
   // Escape keeps it, and so does closing the pane.
   await press("e");
-  await note(" 1");
+  await writeFull(" 1");
   await press("escape");
   assert.equal(task(id).body, `${long} 1`);
   await click("compose");
-  await note("2");
+  await writeFull("2");
   host.panes = [...PANES, BESIDE];
   host.ran = [];
   const closed = () => host.ran.some(([name]) => name === "pane.close");
@@ -2462,7 +2465,7 @@ test("a long text is written in the pane", async () => {
   host.missing = false;
   panel.stale = true;
   await settle();
-  assert.equal(panel.notes.value(), `${long} 12`, "and nothing is lost");
+  assert.equal(full().value(), `${long} 12`, "and nothing is lost");
   assert.ok(drawn("whole"));
   panel.leave(now());
   await settle();
@@ -2970,13 +2973,13 @@ test("files dropped while writing land where the cursor is", async () => {
   await reread();
   panel.select(id);
   await press("o", "e");
-  panel.notes.set_selected_range({ start: 3, end: 3 });
+  full().set_selected_range({ start: 3, end: 3 });
   await dropHere(given("shot.png", png));
-  assert.match(panel.notes.value(), like("One\n", SHOT, "\n two"));
+  assert.match(full().value(), like("One\n", SHOT, "\n two"));
   assert.ok(panel.edit, "it goes on");
   assert.equal(task(id).body, "One two", "and is saved with the rest");
   assert.ok(drawn("preview-0"), "the field shows the picture");
-  panel.notes.type("!");
+  full().type("!");
   panel.commit(now(), false);
   await settle();
   assert.match(task(id).body, like("One\n", SHOT, "\n two!"));
@@ -3004,8 +3007,8 @@ test("going to get a file saves the text, and the file lands where the cursor wa
   await reread();
   panel.select(id);
   await press("o", "e");
-  panel.notes.type(" three  ");
-  panel.notes.set_selected_range({ start: 4, end: 4 });
+  full().type(" three  ");
+  full().set_selected_range({ start: 4, end: 4 });
   panel.list.focus(); // as when another app comes to the front
   await settle();
   assert.equal(panel.edit, null);
@@ -3063,7 +3066,7 @@ test("the Attach button asks for files, and the field stays open", async () => {
   assert.equal(asked, 1, "one window at a time");
   assert.ok(there, "the system's window takes the keyboard, and that isn't leaving");
   assert.equal(host.asked.multiple, true);
-  assert.match(panel.notes.value(), like("See\n", LINK("notes.txt"), "\n", LINK("log.txt"), "\n"));
+  assert.match(full().value(), like("See\n", LINK("notes.txt"), "\n", LINK("log.txt"), "\n"));
   assert.ok(!panel.list.is_focused(), "one can go on writing");
   host.pick = () => null;
   await click("attach");
@@ -3104,9 +3107,9 @@ test("pasting a picture attaches it", { skip: process.platform !== "darwin" }, a
     await reread();
     panel.select(id);
     await press("o", "e");
-    panel.notes.handlers.paste_other({}, now());
+    full().handlers.paste_other({}, now());
     await arrived();
-    assert.match(panel.notes.value(), /^See\n!\[Pasted picture\]\([0-9a-f]{16}-80x40\.png\)\n$/);
+    assert.match(full().value(), /^See\n!\[Pasted picture\]\([0-9a-f]{16}-80x40\.png\)\n$/);
     panel.list.focus();
     await settle();
     panel.go(now(), { task: asked, open: asked });
@@ -3836,6 +3839,299 @@ test("drawing the history again costs what is in view", async () => {
 });
 
 // ---- the list as text
+
+// ---- all of a task's text, in the Markdown editor
+
+const setBody = (id, text) => execFileSync(BIN, ["--dir", DIR, "body", id], { input: text });
+const changes = () => JSON.parse(cli("history")).length;
+// A task with this text, open and being written.
+const writing = async (text, title = "Rotate") => {
+  const id = added(title);
+  if (text) setBody(id, text);
+  await reread();
+  panel.select(id);
+  await press("o", "e");
+  return id;
+};
+const held = (id) => host.shared["herdbook.held"]?.[id];
+const height = () => { let h; const walk = (el) => { if (typeof el !== "object") return; if (el.kids.some((k) => k.id_ === "editor")) h = el.$h; el.kids.forEach(walk); }; walk(drawn("whole")); return h; };
+const submit = async () => { full().handlers.submit({ secondary: true }, now()); await settle(); };
+
+test("a text with all it can hold opens as Markdown, and opening it changes not a byte", async () => {
+  const id = added("Rotate");
+  await reread();
+  await drop(`task-${id}`, given("shot.png", png), given("notes.txt"));
+  const dropped = task(id).body;
+  for (const copy of ["0123456789abcdef-80x40.png", "0123456789abcdef.mp4"]) writeFileSync(join(DIR, "herdbook", copy), png);
+  setBody(id, ["", "", "# Heading", "", "**bold** *italic* _also_ `code` ~~gone~~ <b>html</b> &amp;  ", "a hard break above", "", "> quote", "", "- [ ] box", "  - nested\twith a tab", "1. one", "", "```sh", "  indented   ", "", "", "```", "", "| a | b |", "|---|---|", "| 1 | 2 |", "",
+    "[site](https://tokens.example/a_(b)) and <https://tokens.example/x>", "", dropped, "", "![Tür – 中文 🎉 «quoted»](0123456789abcdef-80x40.png) מימין", "![moving](0123456789abcdef.mp4){still=0123456789abcdef-80x40.png}", "", "a non-breaking\u00a0space\r", "and a line that ends as on Windows", "\\*not italic\\*"].join("\n"));
+  const text = task(id).body;
+  assert.ok(text.startsWith("\n\n# Heading") && text.includes(dropped) && text.includes("\r\n"), "the command keeps it so");
+  await reread();
+  const before = changes();
+  panel.select(id);
+  await press("o", "e");
+  assert.equal(full().value(), text);
+  assert.equal((full().tokens ?? []).length, 0, "no chips");
+  await press("escape");
+  await press("e");
+  panel.list.focus(); // as a press on the button does first
+  await settle();
+  await press("e");
+  await click("save");
+  await press("e");
+  await writeFull("\n", { secondary: true });
+  await press("e");
+  full().paste("\n    "); // an editor indents the line that ⌘↩ starts
+  full().set_selected_range({ start: text.length + 5, end: text.length + 5 });
+  await submit();
+  await press("e");
+  await press("cmd-enter");
+  await press("e");
+  await writeFull("x");
+  full().put(text); // taken back
+  await settle();
+  await press("escape");
+  assert.equal(task(id).body, text);
+  assert.equal(changes(), before, "nothing was saved");
+});
+
+test("⌘↩ saves without the line it has started", async () => {
+  const id = await writing();
+  await writeFull("- a\n  - b");
+  full().paste("\n  ");
+  full().set_selected_range({ start: full().value().length, end: full().value().length });
+  await submit();
+  assert.equal(task(id).body, "- a\n  - b");
+  await press("e");
+  await writeFull("!");
+  await press("cmd-enter"); // where the editor passes the key on
+  assert.equal(task(id).body, "- a\n  - b!");
+  assert.ok(!drawn("whole"));
+});
+
+test("from the line under a title to the whole text and back, nothing is lost", async () => {
+  const id = added("Rotate", "--text", "See");
+  await reread();
+  panel.select(id);
+  panel.rename(now(), id);
+  panel.turnTo(now(), "text");
+  panel.notes.type(" this");
+  await drop("rows", given("notes.txt"));
+  const typed = panel.notes.value();
+  assert.match(typed, like("See this ", LINK("notes.txt")));
+  assert.equal(panel.notes.tokens.length, 1);
+  // "Edit text", before what was typed has been saved.
+  panel.place.open = id;
+  panel.compose(now(), id);
+  assert.equal(full().value(), typed, "as plain Markdown");
+  await settle();
+  assert.equal(task(id).body, typed);
+  await writeFull(" and more");
+  await writeFull("\n", { secondary: true });
+  assert.equal(task(id).body, `${typed} and more`, "and its own save is nobody else's change");
+  await press("escape");
+  panel.rename(now(), id);
+  panel.turnTo(now(), "text");
+  assert.equal(panel.notes.value(), `${typed} and more`);
+  assert.deepEqual(panel.notes.tokens.map(({ token }) => token.label), ["notes.txt"], "the chip is back");
+  panel.list.focus();
+  await settle();
+  assert.equal(task(id).body, `${typed} and more`);
+});
+
+test("what is on its way is in the field that is opened next", async () => {
+  const id = await writing("Old");
+  await writeFull(" x");
+  host.slow = 100;
+  panel.commit(now(), false);
+  panel.compose(now(), id);
+  assert.equal(full().value(), "Old x");
+  full().type("y");
+  await settle();
+  host.slow = 0;
+  await writeFull("\n", { secondary: true });
+  assert.equal(task(id).body, "Old xy");
+  await press("e");
+  await writeFull("z");
+  panel.commit(now(), false);
+  panel.rename(now(), id);
+  assert.equal(panel.notes.value(), "Old xyz", "and in the line under the title");
+});
+
+test("a field nobody has typed in shows the text as it is by now", async () => {
+  const id = await writing("Old");
+  cli("edit", id, "--text", "Theirs");
+  await reread();
+  assert.equal(full().value(), "Theirs");
+  const before = changes();
+  await press("escape");
+  assert.equal(task(id).body, "Theirs");
+  assert.equal(changes(), before);
+  await press("e");
+  await writeFull(" mine");
+  cli("edit", id, "--text", "Newer");
+  await reread();
+  assert.equal(full().value(), "Theirs mine", "one that was typed in stays");
+});
+
+test("a title changed meanwhile isn't changed back by its text", async () => {
+  const id = await writing("Old");
+  cli("edit", id, "Renamed");
+  await reread();
+  await writeFull("!");
+  await press("escape");
+  assert.deepEqual([task(id).title, task(id).body], ["Renamed", "Old!"]);
+});
+
+test("what somebody else wrote meanwhile is not saved over", async () => {
+  const id = await writing("Old");
+  await writeFull(" and mine");
+  cli("edit", id, "--text", "Theirs"); // the panel hasn't heard of it
+  await writeFull("\n", { secondary: true });
+  assert.equal(task(id).body, "Theirs");
+  assert.match(words(), /Not saved, as the text has changed/);
+  assert.match(words(), /Saving replaces a newer text/);
+  assert.equal(full().value(), "Old and mine", "what was written is still there");
+  assert.equal(focus.now, full(), "to go on with");
+  // Looking elsewhere saves nothing.
+  panel.list.focus();
+  await settle();
+  assert.equal(task(id).body, "Theirs");
+  assert.ok(drawn("whole"));
+  panel.note = null; // as it goes by itself
+  assert.match(words(), /⌘↩ save esc keep as a draft/);
+  // Escape keeps it, and shows theirs.
+  await press("escape");
+  assert.equal(task(id).body, "Theirs");
+  assert.ok(!drawn("whole"));
+  assert.match(words(), /A draft is kept Go on Throw away/);
+  await click("held-open");
+  assert.equal(full().value(), "Old and mine");
+  assert.match(words(), /Saving replaces a newer text/, "still");
+  // Saying to save puts it in their place, as one change that can be taken back.
+  panel.list.focus();
+  await click("save");
+  assert.equal(task(id).body, "Old and mine");
+  assert.ok(!drawn("held") && !drawn("whole"));
+  assert.equal(held(id), undefined);
+  await press("cmd-z");
+  assert.equal(task(id).body, "Theirs");
+});
+
+test("a text that was refused can be thrown away, and is kept when its page is left", async () => {
+  const id = await writing("Old");
+  await writeFull(" mine");
+  cli("edit", id, "--text", "Theirs");
+  await writeFull("\n", { secondary: true });
+  panel.go(now(), { open: null });
+  await settle();
+  assert.equal(panel.edit, null, "the keys of the list work again");
+  assert.equal(held(id).value, "Old mine");
+  await press("o");
+  await click("held-drop");
+  assert.equal(held(id), undefined);
+  assert.ok(!drawn("held"));
+  assert.equal(task(id).body, "Theirs");
+});
+
+test("a save that fails after the page was left keeps a draft", async () => {
+  const id = await writing("Old");
+  await writeFull(" mine");
+  host.missing = true;
+  panel.list.focus();
+  panel.go(now(), { open: null });
+  await settle();
+  host.missing = false;
+  assert.equal(panel.edit, null);
+  assert.equal(task(id).body, "Old");
+  assert.equal(held(id).value, "Old mine");
+  await press("o", "e");
+  assert.match(words(), /A draft is kept|Markdown works here/);
+  assert.equal(full().value(), "Old mine");
+  await press("escape");
+  assert.equal(task(id).body, "Old mine", "made from what is still there, it is saved as any other");
+  assert.equal(held(id), undefined);
+});
+
+test("a pane that is closed while a text is written keeps it for any panel", async () => {
+  const id = await writing("Old");
+  await writeFull(" half");
+  panel.close();
+  focus.now = null; // and its view is gone
+  assert.equal(held(id).value, "Old half");
+  assert.equal(task(id).body, "Old");
+  panel = new Panel();
+  panel.init(null, now());
+  panel.list.focus();
+  await settle();
+  panel.select(id);
+  await press("o");
+  assert.match(words(), /A draft is kept/);
+  await click("held-open");
+  assert.equal(full().value(), "Old half");
+});
+
+test("a draft made from an older text says so, and is saved only on purpose", async () => {
+  const id = await writing("Old");
+  await writeFull(" mine");
+  panel.close();
+  focus.now = null;
+  cli("edit", id, "--text", "Theirs");
+  panel = new Panel();
+  panel.init(null, now());
+  panel.list.focus();
+  await settle();
+  panel.select(id);
+  await press("o");
+  await click("held-open");
+  assert.match(words(), /Saving replaces a newer text/);
+  await press("escape");
+  assert.deepEqual([task(id).body, held(id).value], ["Theirs", "Old mine"]);
+  await click("held-open");
+  panel.list.focus();
+  await click("save");
+  assert.equal(task(id).body, "Old mine");
+  assert.equal(held(id), undefined);
+});
+
+test("a task that goes while its text is written keeps the text", async () => {
+  const id = await writing("Old");
+  await writeFull(" mine");
+  cli("remove", id);
+  await reread();
+  assert.equal(panel.edit, null);
+  assert.notEqual(focus.now, full(), "and the field gives the keyboard back");
+  assert.equal(held(id).value, "Old mine");
+});
+
+test("the field is as high as its text, and says what it is for while empty", async () => {
+  await writing();
+  assert.ok(drawn("whole-hint"));
+  assert.equal(height(), 6 * 20, "a few rows");
+  await writeFull("line\n".repeat(9));
+  assert.ok(!drawn("whole-hint"));
+  assert.equal(height(), 11 * 20, "one more than its text, to write on");
+  await writeFull("line\n".repeat(60));
+  assert.equal(height(), 28 * 20, "no higher than the page has room for");
+  full().put("a line of many words that wraps ".repeat(12));
+  await settle();
+  const wide = height();
+  assert.ok(wide > 6 * 20 && wide < 28 * 20, "what wraps counts");
+  panel.width = 280;
+  assert.ok(height() > wide, "and more of it in a narrow panel");
+  full().put("");
+  await settle();
+  assert.ok(drawn("whole-hint"));
+});
+
+test("the text of the editor is not asked for while the panel is drawn", async () => {
+  await writing("A line\n".repeat(400).trim());
+  await writeFull("!");
+  const read = full().read;
+  for (let i = 0; i < 20; i++) panel.render(now());
+  assert.equal(full().read, read);
+});
 
 const sleep = (ms) => new Promise((go) => setTimeout(go, ms));
 const editor = () => panel.txt.editor;
