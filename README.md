@@ -92,10 +92,12 @@ Undid 3 changes
 | `plan [ROW]`, `add --plan ROW` | the [plan](docs/design.md#the-plan) in git, and tasks made from it |
 | `undo`, `redo`, each with `--run` or `--only N,...`; `undo --from N`, `redo --to N` | take back, bring back |
 | `backups`, `restore DAY [--yes]` | the [daily backups](docs/design.md#backups), and going back to one |
+| `markdown` | write the [copy of the lists as Markdown](docs/design.md#as-markdown) anew |
+| `files [--clean]` | how much was copied beside the list, and removing what [no text uses](docs/design.md#unused-files) |
 | `spaces [--add NAME [--under SPACE]]` | spaces and projects |
 | `skill install`, `skill show`, `skill uninstall` | teach your agents |
 
-A question can be named by its number as well, as in `herdbook answer 12 -o 2`. Everything takes `--json`. The list is an SQLite file, `~/.config/herdr-app/memory/herdbook.db`. Set `HERDBOOK_DIR` to keep it somewhere else.
+A question can be named by its number as well, as in `herdbook answer 12 -o 2`. Everything takes `--json`. The list is an SQLite file, `~/.config/herdr-app/memory/herdbook.db`. Set `HERDBOOK_DIR` to keep it somewhere else. Beside it, each project's list is kept [as Markdown](docs/design.md#as-markdown) to read, in `memory/<project>/tasks.md`.
 
 A text can show [pictures](docs/design.md#pictures): `![What it shows](shot.png)`, PNG or JPEG, is copied beside the list. So is a [movie](docs/design.md#movies), `![What it shows](steps.mp4)`, which plays in the browser. Its last picture stands for it in the list, and taking that needs [ffmpeg](https://ffmpeg.org), or `{still=last.png}` after it. An [HTML page](docs/design.md#pages), `![What it shows](page.html){still=page.png}`, opens in a box there that can load nothing. When a text is saved, the pages it [links to](docs/design.md#links) are asked for their title and picture. Set `HERDBOOK_PREVIEWS=off` if nothing should be asked.
 

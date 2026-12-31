@@ -20,21 +20,33 @@ One SQLite file for all projects, `~/.config/herdr-app/memory/herdbook.db`.
 
 **Why not both?** Two stores mean every feature twice, and a sync between them that can go wrong.
 
-The list can still be edited as text, see [Editing as text](#editing-as-text). Planned, so that it can be read as text too:
-
-- After each change, a copy per project: `memory/<project>/tasks.md`, with bodies in `notes/`. Edits to the copy are not picked up, and its first line says so.
+The list can still be edited as text, see [Editing as text](#editing-as-text), and read as text, see [As Markdown](#as-markdown).
 
 The database must not sit in a synced folder such as iCloud.
 
+### As Markdown
+
+So that agents and people can read a list without the command, each project has a copy of it: `memory/<project>/tasks.md`, with what a task says in `memory/<project>/notes/`. It is written after every change. **Edits to it are not picked up,** and its first line says so: the next change writes over them.
+
+- **One format.** `tasks.md` has what `herdbook list` prints, each space under its name. A task with a text or a question has a note, named after its ID, with what `herdbook show` prints.
+- **Only what a change touched is written,** and only a file that would read otherwise. So a long list costs little more than a short one.
+- **Never an old copy over a newer one.** One command at a time writes, and it reads the list when it is its turn. Each file is written aside and then renamed, so a reader finds all of it.
+- **Nobody waits long for a turn.** If another command still has it after a second, say one that was stopped with `ctrl-z`, the change goes through without the copy, says so, and the next one that has its turn writes all of it.
+- **A copy that can't be written never fails the change.** The command and the panel say why, as with backups, and the next change writes all of it again.
+- **The folder is shared** with Herdr and other tools. Only a file whose first line says it is Herdbook's is ever replaced or removed, and no link is followed. Somebody else's `tasks.md` stays, and the copy goes to `<project>-<id>` instead, which is said once.
+- **The folder is named after the project,** with `-` for slashes and colons, and no dot at the start. Where two projects have the same name, or one would be `herdbook`, the later one has its ID after it. A project with another name takes its copy along, and one without tasks has none.
+- **Only you can read it,** like the backups.
+- `herdbook markdown` writes all of it anew, to repair it, and removes copies of ours that no project has.
+
 ### Backups
 
-The first change of a day, whoever makes it, first copies the whole database to `memory/herdbook/backups`, one file per day. The last 14 are kept, in a folder that only you can read. A new version of Herdbook that keeps the list in another way also makes one first, if the day has none. Nothing has to run by itself for it. The copy is made with `VACUUM INTO`, so it is whole while others write, and of two commands at once one makes it while the other waits. If it can't be made, say on a full disk, the change still goes through, and the command and the panel say why. Once a day it makes one change slower: by 30 ms with 5,000 tasks and 20,000 changes in the history, and by 70 ms with four times that, measured on a busy computer.
+The first change of a day, whoever makes it, first copies the whole database to `memory/herdbook/backups`, one file per day. The last 14 are kept, in a folder that only you can read. A new version of Herdbook that keeps the list in another way also makes one first, if the day has none. Nothing has to run by itself for it. The copy is made with `VACUUM INTO`, so it is whole while others write, and of two commands at once one makes it while the other waits, a second at most: one that was stopped mustn't hold up the rest. If it can't be made, say on a full disk, or is still being made after that second, the change still goes through, and the command and the panel say why. Once a day it makes one change slower: by 30 ms with 5,000 tasks and 20,000 changes in the history, and by 70 ms with four times that, measured on a busy computer.
 
 `herdbook backups` lists them with how many tasks each has. `herdbook restore 2026-12-29` says what going back would change, and with `--yes` does it, as one change that undo takes back.
 
 - **What goes back:** the tasks, with their titles, texts, statuses, places, plan rows, questions and answers.
 - **What stays:** the history, the spaces, the IDs and question numbers already given out, and what agents were told. So no agent hears an old answer again. One whose answer is taken back hears that, as after an undo.
-- **Not in them:** the copies of pictures and files that texts name. Those are beside the list, and none is ever deleted.
+- **Not in them:** the copies of pictures and files that texts name. Those are beside the list, and none is removed while a backup names it, see [Unused files](#unused-files).
 
 **How far it goes.** One action, from starting the program to its answer, on an M-series Mac with every task in one space:
 
@@ -259,6 +271,18 @@ What an option says and what a note says is Markdown too. A new line in a note s
 - **It lands where the cursor is.** Going to get a file from another app takes the keyboard away, and that saves the text. So the place is remembered for ten minutes. If somebody has changed the text since, the file goes to its end.
 - **While you write, a copy is one small piece** with its caption, and one press of `⌫` takes it away. The text itself keeps the Markdown, so agents and the command read what they always did. In the editor for [all of a text](#writing-them), a copy is its line of Markdown.
 - A copy stays when the text no longer names it, or undo would bring back a link to nothing.
+
+### Unused files
+
+Nothing removes a copy by itself. What no text uses is mostly what was dropped into a text that was then not saved. `herdbook files` says how much is beside the list and what could go, and `herdbook files --clean` removes that.
+
+- **A copy can go only if nothing names it:** not the list or its history, no backup, no unsaved text, no link preview, and no other file in the list's folder. The command looks in all of them for the 16 digits that each copy's name starts with. A database is read by its rows, since a long text is split up in the file.
+- **Nor what the panel has kept unsaved.** Texts and answers that were left without saving stay in the app's `shared.json` for as long as you like. It is read too, beside the list's folder and, for a list that is elsewhere, in `~/.config/herdr-app`.
+- **And only a week after it came.** A text that is being written right now may not be kept anywhere yet. Dropping a file again makes it new again.
+- **When in doubt, nothing goes.** If something can't be read, such as a broken backup or a half written `shared.json`, or the folder of the copies is a link, it says so and removes none.
+- **Links are not followed** out of the list's folder, but for those that Herdbook reads through itself, such as backups kept on another disk.
+- **Nothing else counts.** A file that is named only somewhere else on the computer can go.
+- Pictures of link previews stay, as the previews name them.
 
 ### Links
 

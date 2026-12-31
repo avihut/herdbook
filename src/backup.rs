@@ -11,6 +11,7 @@
 use crate::book::{Book, Id, Status, Task};
 use crate::diff::Diff;
 use crate::store::{Result, Store};
+use crate::turn;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use serde_json::json;
@@ -44,6 +45,15 @@ pub fn keep(db: &Connection, list: &Path, now: i64) -> Option<String> {
             let said = format!("no backup of the list: {e}");
             let _ = fs::create_dir_all(list.join("herdbook"));
             let _ = fs::write(note(list), &said);
+            // One that only took its time may have made it by now.
+            let made = day(db, now).is_ok_and(|day| {
+                let file = folder(list).join(format!("{day}.db"));
+                file.is_file()
+            });
+            if made {
+                let _ = fs::remove_file(note(list));
+                return None;
+            }
             Some(said)
         }
     }
@@ -81,9 +91,9 @@ fn today(db: &Connection, folder: &Path, now: i64) -> Result<bool> {
     }
     only_yours(folder, 0o700)?;
     // Of two commands at once one makes it, and the other waits until it is
-    // there, so that neither changes the list before.
-    let turn = File::create(folder.join(".lock"))?;
-    turn.lock()?;
+    // there, so that neither changes the list before. It doesn't wait for one
+    // that is stopped, see `turn`.
+    let _turn = turn::take(&folder.join(".lock"))?;
     if file.exists() {
         return Ok(false);
     }

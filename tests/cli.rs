@@ -11,6 +11,8 @@ fn command(dir: &TempDir, args: &[&str]) -> Command {
     c.args(args).env("HERDBOOK_DIR", dir.path());
     // No test asks a site for anything.
     c.env("HERDBOOK_PREVIEWS", "off");
+    // Nor reads what the real app has left unsaved, see `files`.
+    c.env("HERDR_APP_HOME", "/nowhere/app");
     for var in ["HC_TERMINAL_ID", "HERDBOOK_AS", "HERDBOOK_SPACE"] {
         c.env_remove(var);
     }
@@ -841,7 +843,9 @@ fn an_agent_can_wait_for_the_answer() {
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert_eq!(herdr.sent(), "", "it has it already");
     let left = std::fs::read_dir(&ear).unwrap().flatten();
-    let left = left.filter(|f| f.file_name() != "backups");
+    // The backups and what the copy as Markdown keeps are there to stay.
+    let stays = ["backups", "markdown.json", "markdown.lock"];
+    let left = left.filter(|f| !stays.iter().any(|name| f.file_name() == *name));
     assert_eq!(left.count(), 0, "nothing stays behind");
 }
 
@@ -2623,6 +2627,8 @@ fn of_several_changes_at_once_one_makes_the_copy() {
         .map(|i| {
             let title = format!("Task {i}");
             (command(&dir, &["--space", "auth", "add", &title]))
+                // Who waits for the copy of the day gives up after a second.
+                .env("HERDBOOK_TURN_MS", "60000")
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -3624,4 +3630,1159 @@ fn a_long_checklist_can_be_pasted_and_changed() {
     assert_eq!(checklist(&dir).lines().count(), 901);
     // Far from what a person would notice, even on a busy computer.
     assert!(start.elapsed() < std::time::Duration::from_secs(60));
+}
+
+// ---- the copy as Markdown
+
+/// A file in the list's folder, or nothing.
+fn read(dir: &TempDir, file: &str) -> Option<String> {
+    std::fs::read_to_string(dir.path().join(file)).ok()
+}
+
+fn copy(dir: &TempDir, file: &str) -> String {
+    read(dir, file).unwrap_or_else(|| panic!("there is no {file}"))
+}
+
+/// The same, without the line that says what it is.
+fn under(dir: &TempDir, file: &str) -> String {
+    let text = copy(dir, file);
+    let (first, rest) = text.split_once('\n').unwrap();
+    assert!(first.starts_with("<!-- herdbook copy of "), "{first}");
+    assert!(first.contains("Edits here are not picked up"), "{first}");
+    rest.to_string()
+}
+
+/// Which file is at this name: another one after it was written.
+fn file_id(dir: &TempDir, file: &str) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(dir.path().join(file)).unwrap().ino()
+}
+
+fn space_id(dir: &TempDir, name: &str) -> String {
+    let all: Value = serde_json::from_str(&ok(dir, &["--json", "spaces"])).unwrap();
+    let mut all = all.as_array().unwrap().iter();
+    let space = all.find(|s| s["name"] == name).unwrap();
+    space["id"].as_str().unwrap().to_string()
+}
+
+fn add_in(dir: &TempDir, space: &str, title: &str, more: &[&str]) -> String {
+    let args = [&["--space", space, "--json", "add", title], more].concat();
+    let made: Value = serde_json::from_str(&ok(dir, &args)).unwrap();
+    made["id"].as_str().unwrap().to_string()
+}
+
+/// What the change said, if it said that something is wrong.
+fn warned(dir: &TempDir, args: &[&str]) -> String {
+    let args = [&["--json"], args].concat();
+    let done: Value = serde_json::from_str(&ok(dir, &args)).unwrap();
+    done["warning"].as_str().unwrap_or_default().to_string()
+}
+
+#[test]
+fn each_project_has_a_copy_of_its_list_as_markdown() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = desk();
+    ok(&dir, &["spaces", "--add", "api", "--under", "auth"]);
+    ok(&dir, &["spaces", "--add", "web"]);
+    let a = add_in(&dir, "auth", "Rotate tokens", &["--text", "Why\n\n- so"]);
+    let b = add_in(&dir, "auth", "Keep the old one", &["--under", &a]);
+    let c = add_in(&dir, "api", "Refresh route", &["--label", "docs"]);
+    add_in(&dir, "web", "Sign-in page", &[]);
+    let asked = ok(
+        &dir,
+        &[
+            "--space",
+            "api",
+            "--as",
+            "api/builder",
+            "--json",
+            "ask",
+            "How long may it live?",
+            "-o",
+            "A week: simple",
+            "-o",
+            "A day",
+            "--recommend",
+            "2",
+        ],
+    );
+    let asked: Value = serde_json::from_str(&asked).unwrap();
+    let q = asked["id"].as_str().unwrap();
+    ok(&dir, &["assign", &b, "auth/builder"]);
+    ok(&dir, &["status", &b, "waiting"]);
+    ok(&dir, &["wait-for", &c, &a]);
+
+    // As `list` prints them, and each space under its name. The project's own
+    // space is first.
+    let listed = |space: &str| ok(&dir, &["--space", space, "list"]);
+    let want = format!("\n{}\n{}", listed("auth"), listed("api"));
+    assert_eq!(under(&dir, "auth/tasks.md"), want);
+    assert_eq!(under(&dir, "web/tasks.md"), format!("\n{}", listed("web")));
+    assert!(copy(&dir, "auth/tasks.md").contains(&format!("waits:{a}")));
+    // What a task says, and what a question asks, as `show` prints it.
+    for id in [&a, q] {
+        let shown = ok(&dir, &["show", id]);
+        assert_eq!(
+            under(&dir, &format!("auth/notes/{id}.md")),
+            format!("\n{shown}")
+        );
+    }
+    assert!(copy(&dir, &format!("auth/notes/{a}.md")).contains("Holds up:"));
+    assert!(copy(&dir, &format!("auth/notes/{q}.md")).contains("2. A day (recommended)"));
+    ok(&dir, &["answer", q, "-o", "1", "Longer later"]);
+    let answered = copy(&dir, &format!("auth/notes/{q}.md"));
+    assert!(answered.contains("Note: Longer later"), "{answered}");
+    // A line says it all of one without a text.
+    assert_eq!(read(&dir, &format!("auth/notes/{b}.md")), None);
+    assert_eq!(read(&dir, &format!("auth/notes/{c}.md")), None);
+
+    // Only you read it, as the backups.
+    let mode = |path: &str| {
+        let of = std::fs::metadata(dir.path().join(path)).unwrap();
+        of.permissions().mode() & 0o777
+    };
+    assert_eq!(mode("auth"), 0o700);
+    assert_eq!(mode("auth/notes"), 0o700);
+    assert_eq!(mode("auth/tasks.md"), 0o600);
+    assert_eq!(mode(&format!("auth/notes/{a}.md")), 0o600);
+    // Nothing half done is left.
+    let names: Vec<_> = (std::fs::read_dir(dir.path().join("auth")).unwrap())
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+}
+
+#[test]
+fn only_what_reads_otherwise_is_written() {
+    let dir = desk();
+    ok(&dir, &["spaces", "--add", "web"]);
+    let a = add_in(&dir, "auth", "Rotate tokens", &["--text", "One"]);
+    let b = add_in(&dir, "auth", "Write it down", &["--text", "Two"]);
+    add_in(&dir, "web", "Sign-in page", &[]);
+    let note = |id: &str| format!("auth/notes/{id}.md");
+    let now = |dir: &TempDir| {
+        ["auth/tasks.md", "web/tasks.md", &note(&a), &note(&b)].map(|f| file_id(dir, f))
+    };
+
+    // A text changes, and no line: only its note.
+    let was = now(&dir);
+    ok(&dir, &["edit", &a, "--text", "Another"]);
+    let is = now(&dir);
+    assert_eq!([is[0], is[1], is[3]], [was[0], was[1], was[3]]);
+    assert_ne!(is[2], was[2]);
+    assert!(copy(&dir, &note(&a)).ends_with("Another\n"));
+
+    // A status is on the line, and on the line in the note.
+    let was = now(&dir);
+    ok(&dir, &["start", &b]);
+    let is = now(&dir);
+    assert_eq!([is[1], is[2]], [was[1], was[2]]);
+    assert_ne!([is[0], is[3]], [was[0], was[3]]);
+
+    // Nothing else is even looked at, or a list of thousands would be written
+    // with every change. What is lost there stays lost until its task changes.
+    std::fs::remove_file(dir.path().join("web/tasks.md")).unwrap();
+    std::fs::remove_file(dir.path().join(note(&a))).unwrap();
+    ok(&dir, &["done", &b]);
+    assert_eq!(read(&dir, "web/tasks.md"), None);
+    assert_eq!(read(&dir, &note(&a)), None);
+    ok(&dir, &["undo"]);
+    add_in(&dir, "web", "Another page", &[]);
+    ok(&dir, &["start", &a]);
+    assert!(read(&dir, "web/tasks.md").is_some() && read(&dir, &note(&a)).is_some());
+
+    // What isn't in the list isn't in the copy.
+    let was = now(&dir);
+    ok(&dir, &["seen", "--all"]);
+    ok(&dir, &["spaces", "--add", "empty"]);
+    assert_eq!(now(&dir), was);
+    assert_eq!(read(&dir, "empty/tasks.md"), None);
+}
+
+#[test]
+fn the_copy_follows_what_a_change_does_elsewhere() {
+    let dir = desk();
+    ok(&dir, &["spaces", "--add", "web"]);
+    let a = add_in(&dir, "auth", "Rotate tokens", &[]);
+    let b = add_in(&dir, "web", "Sign-in page", &["--text", "Later"]);
+    ok(&dir, &["wait-for", &b, &a]);
+    let web = |dir: &TempDir| copy(dir, "web/tasks.md");
+    let note = |dir: &TempDir| copy(dir, &format!("web/notes/{b}.md"));
+    assert!(web(&dir).contains("waits:"));
+    assert!(note(&dir).contains("Waits for:\n- [ ] Rotate"));
+
+    // Finishing it in the other project lets this one go, and a new title is on
+    // the line that this one's note has of it.
+    ok(&dir, &["edit", &a, "Rotate all tokens"]);
+    assert!(
+        note(&dir).contains("Waits for:\n- [ ] Rotate all"),
+        "{}",
+        note(&dir)
+    );
+    // A note has the lines of others, and they say what those wait for.
+    let c = add_in(&dir, "auth", "Ship it", &["--text", "Last"]);
+    ok(&dir, &["wait-for", &c, &b]);
+    let of_b = |dir: &TempDir| {
+        let note = copy(dir, &format!("auth/notes/{c}.md"));
+        let line = note.lines().find(|l| l.ends_with(&format!("^{b}")));
+        line.unwrap().to_string()
+    };
+    assert!(of_b(&dir).contains(&format!("waits:{a}")), "{}", of_b(&dir));
+
+    ok(&dir, &["done", &a]);
+    assert!(!web(&dir).contains("waits:") && !note(&dir).contains("Waits for"));
+    assert!(!of_b(&dir).contains("waits:"), "{}", of_b(&dir));
+    ok(&dir, &["undo"]);
+    ok(&dir, &["undo"]);
+    ok(&dir, &["undo"]);
+    assert!(web(&dir).contains("waits:") && note(&dir).contains("Waits for"));
+    ok(&dir, &["rm", &a]);
+    assert!(!note(&dir).contains("Waits for"));
+    assert_eq!(read(&dir, "auth/tasks.md"), None, "it has no tasks now");
+    assert!(!dir.path().join("auth").exists());
+    ok(&dir, &["undo"]);
+    assert!(web(&dir).contains("waits:"));
+    assert!(copy(&dir, "auth/tasks.md").contains("Rotate all tokens"));
+
+    // One that moves to another project takes its note along, and what is under
+    // it too.
+    let kid = add_in(&dir, "web", "The form", &["--under", &b, "--text", "Small"]);
+    ok(&dir, &["--space", "auth", "move", &b]);
+    for id in [&b, &kid] {
+        assert!(read(&dir, &format!("auth/notes/{id}.md")).is_some(), "{id}");
+        assert_eq!(read(&dir, &format!("web/notes/{id}.md")), None, "{id}");
+    }
+    assert!(copy(&dir, "auth/tasks.md").contains("  - [ ] The form"));
+    assert!(!dir.path().join("web").exists());
+    ok(&dir, &["undo"]);
+    assert!(read(&dir, &format!("web/notes/{kid}.md")).is_some());
+    assert_eq!(read(&dir, &format!("auth/notes/{kid}.md")), None);
+}
+
+/// Spaces as Herdr says they are, by its ids: name and parent.
+fn sync(dir: &TempDir, spaces: &[(&str, &str, &str)]) {
+    let all: Vec<_> = (spaces.iter())
+        .map(|(id, name, parent)| json!({ "id": id, "name": name, "parent": parent }))
+        .collect();
+    ok(dir, &["spaces", "--sync", &json!(all).to_string()]);
+}
+
+#[test]
+fn a_copy_goes_where_its_project_goes() {
+    let dir = TempDir::new().unwrap();
+    sync(&dir, &[("h1", "tide", ""), ("h2", "quay", "")]);
+    let a = add_in(&dir, "h1", "Rotate tokens", &["--text", "One"]);
+    add_in(&dir, "h2", "Paint it", &[]);
+    assert!(read(&dir, "tide/tasks.md").is_some());
+
+    // Another name, and the folder has another one. What isn't ours stays.
+    std::fs::write(dir.path().join("tide/keep.txt"), "mine").unwrap();
+    std::fs::write(dir.path().join("tide/notes/mine.md"), "mine").unwrap();
+    let kept = file_id(&dir, "quay/tasks.md");
+    sync(&dir, &[("h1", "ebb", "")]);
+    assert!(copy(&dir, "ebb/tasks.md").contains("# ebb\n- [ ] Rotate"));
+    assert!(copy(&dir, &format!("ebb/notes/{a}.md")).contains("One"));
+    assert_eq!(read(&dir, "tide/tasks.md"), None);
+    assert_eq!(read(&dir, &format!("tide/notes/{a}.md")), None);
+    assert_eq!(copy(&dir, "tide/keep.txt"), "mine");
+    assert_eq!(copy(&dir, "tide/notes/mine.md"), "mine");
+    assert_eq!(file_id(&dir, "quay/tasks.md"), kept, "it didn't change");
+
+    // A project that becomes a part of another has no copy of its own.
+    sync(&dir, &[("h1", "ebb", "h2")]);
+    assert!(!dir.path().join("ebb").exists());
+    let quay = copy(&dir, "quay/tasks.md");
+    assert!(
+        quay.contains("# quay\n") && quay.contains("\n# ebb\n"),
+        "{quay}"
+    );
+    assert!(read(&dir, &format!("quay/notes/{a}.md")).is_some());
+    // And back out it has one again, and the other one none of its notes.
+    sync(&dir, &[("h1", "ebb", "")]);
+    assert!(read(&dir, &format!("ebb/notes/{a}.md")).is_some());
+    assert_eq!(read(&dir, &format!("quay/notes/{a}.md")), None);
+    assert!(!copy(&dir, "quay/tasks.md").contains("# ebb"));
+
+    // The spaces as before write nothing.
+    let was = ["ebb/tasks.md", "quay/tasks.md"].map(|f| file_id(&dir, f));
+    sync(&dir, &[("h1", "ebb", ""), ("h2", "quay", "")]);
+    assert_eq!(
+        ["ebb/tasks.md", "quay/tasks.md"].map(|f| file_id(&dir, f)),
+        was
+    );
+}
+
+#[test]
+fn somebody_elses_files_are_left_as_they_are() {
+    let dir = desk();
+    ok(&dir, &["spaces", "--add", "web"]);
+    let auth = space_id(&dir, "auth");
+    let outside = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("auth")).unwrap();
+    std::fs::write(dir.path().join("auth/tasks.md"), "# Mine\n- [ ] by hand\n").unwrap();
+    // A link leads out of the folder, so nothing goes through it.
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("web")).unwrap();
+
+    let args = ["--space", "auth", "add", "Rotate tokens", "--text", "One"];
+    let said = warned(&dir, &args);
+    assert!(said.contains("auth/tasks.md isn't Herdbook's"), "{said}");
+    assert_eq!(copy(&dir, "auth/tasks.md"), "# Mine\n- [ ] by hand\n");
+    let ours = format!("auth-{auth}");
+    assert!(said.contains(&ours), "{said}");
+    assert!(copy(&dir, &format!("{ours}/tasks.md")).contains("Rotate tokens"));
+    assert!(!dir.path().join("auth/notes").exists());
+    // Said when it happens, and not with every change after.
+    assert_eq!(warned(&dir, &["--space", "auth", "add", "Another"]), "");
+
+    let said = warned(&dir, &["--space", "web", "add", "Page"]);
+    assert!(said.contains("web isn't Herdbook's"), "{said}");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+
+    // Nor in place of a note: one that isn't ours stays, also when its task's
+    // text is gone.
+    let id = add_in(&dir, "auth", "Third", &[]);
+    std::fs::write(dir.path().join(format!("{ours}/notes/{id}.md")), "mine").unwrap();
+    let said = warned(&dir, &["edit", &id, "--text", "Ours"]);
+    assert!(
+        said.contains(&format!("{id}.md isn't Herdbook's")),
+        "{said}"
+    );
+    assert_eq!(copy(&dir, &format!("{ours}/notes/{id}.md")), "mine");
+    ok(&dir, &["edit", &id, "--text", ""]);
+    assert_eq!(copy(&dir, &format!("{ours}/notes/{id}.md")), "mine");
+
+    // Nor through a link where the notes would be.
+    let notes = dir.path().join(format!("{ours}/notes"));
+    std::fs::rename(&notes, dir.path().join("set-aside")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &notes).unwrap();
+    let said = warned(&dir, &["--space", "auth", "add", "Fourth", "--text", "x"]);
+    assert!(said.contains("notes isn't Herdbook's"), "{said}");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    std::fs::remove_file(&notes).unwrap();
+    std::fs::rename(dir.path().join("set-aside"), &notes).unwrap();
+
+    // All tasks gone: what is ours goes, theirs stays.
+    ok(&dir, &["undo", "--run"]);
+    assert_eq!(read(&dir, &format!("{ours}/tasks.md")), None);
+    assert_eq!(copy(&dir, "auth/tasks.md"), "# Mine\n- [ ] by hand\n");
+    assert_eq!(copy(&dir, &format!("{ours}/notes/{id}.md")), "mine");
+}
+
+#[test]
+fn a_folder_has_a_name_whatever_the_project_is_called() {
+    let dir = TempDir::new().unwrap();
+    let long = "\u{5de}".repeat(200);
+    let names = [
+        "Sign in / out",
+        "../..",
+        "herdbook",
+        "Herdbook.db",
+        "auth",
+        "AUTH",
+        "auth",
+        "a.b c",
+        "\u{5de}\u{5e9}\u{5d9}\u{5de}\u{5d4}",
+        &long,
+    ];
+    let mut all = Vec::new();
+    for name in names {
+        let said = ok(&dir, &["--json", "spaces", "--add", name]);
+        let said: Value = serde_json::from_str(&said).unwrap();
+        let id = (said.as_array().unwrap().iter())
+            .map(|s| s["id"].as_str().unwrap().to_string())
+            .find(|id| !all.contains(id))
+            .unwrap();
+        add_in(&dir, &id, &format!("Task of {id}"), &[]);
+        all.push(id);
+    }
+    let report: Value = serde_json::from_str(&ok(&dir, &["--json", "markdown"])).unwrap();
+    let copies = report["copies"].as_array().unwrap();
+    assert_eq!(copies.len(), names.len(), "{report}");
+    let mut folders = std::collections::HashSet::new();
+    for copy in copies {
+        let file = std::path::PathBuf::from(copy["file"].as_str().unwrap());
+        let folder = file.parent().unwrap();
+        assert_eq!(folder.parent().unwrap(), dir.path(), "{copy}");
+        let low = folder.file_name().unwrap().to_string_lossy().to_lowercase();
+        assert!(folders.insert(low), "two in one: {copy}");
+        let id = copy["project"].as_str().unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(&format!("Task of {id}")), "{text}");
+    }
+    // Nothing of ours is in Herdbook's own folder.
+    assert_eq!(read(&dir, "herdbook/tasks.md"), None);
+}
+
+#[test]
+fn a_copy_that_cannot_be_written_never_stops_a_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &["--text", "One"]);
+    let lock = |mode| {
+        let of = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(dir.path().join("auth/notes"), of).unwrap();
+    };
+    lock(0o500);
+    let said = warned(&dir, &["edit", &a, "--text", "Two"]);
+    assert!(said.contains("no copy of the list as Markdown"), "{said}");
+    assert!(
+        ok(&dir, &["show", &a]).contains("Two"),
+        "the change is made"
+    );
+    // The panel hears it with the list, whoever made the change.
+    let read = |dir: &TempDir| -> Value {
+        serde_json::from_str(&ok(dir, &["--json", "list", "--all"])).unwrap()
+    };
+    let warning = read(&dir)["warning"].as_str().unwrap().to_string();
+    assert!(warning.contains("no copy of the list"), "{warning}");
+
+    // Once it can be written, all of it is, and nothing more is said.
+    lock(0o700);
+    assert_eq!(warned(&dir, &["--space", "auth", "add", "Another"]), "");
+    assert!(copy(&dir, &format!("auth/notes/{a}.md")).contains("Two"));
+    assert_eq!(read(&dir)["warning"], Value::Null);
+}
+
+#[test]
+fn a_copy_is_never_older_than_the_list() {
+    let dir = desk();
+    let a = add(&dir, "Rotate tokens", &[]);
+    // Another command is writing it, so the next one has to wait with its own.
+    let turn = std::fs::File::create(dir.path().join("herdbook/markdown.lock")).unwrap();
+    turn.lock().unwrap();
+    let mut late = (command(&dir, &["--space", "auth", "add", "Late"]))
+        // However busy the computer is, it must not give up here.
+        .env("HERDBOOK_TURN_MS", "60000")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    while !list(&dir).contains("Late") {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // And meanwhile the list changes again.
+    let db = rusqlite::Connection::open(dir.path().join("herdbook.db")).unwrap();
+    db.execute("update task set title = 'Renamed' where id = ?", [&a])
+        .unwrap();
+    drop(turn);
+    assert!(late.wait().unwrap().success());
+    assert_eq!(under(&dir, "auth/tasks.md"), format!("\n{}", list(&dir)));
+
+    // Many at once leave the newest.
+    let all: Vec<_> = (0..12)
+        .map(|i| {
+            let title = format!("Task {i}");
+            (command(&dir, &["--space", "auth", "add", &title, "--text", "x"]))
+                .env("HERDBOOK_TURN_MS", "60000")
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in all {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    }
+    assert_eq!(under(&dir, "auth/tasks.md"), format!("\n{}", list(&dir)));
+}
+
+#[test]
+fn the_copy_can_be_written_anew() {
+    let dir = TempDir::new().unwrap();
+    assert_eq!(
+        ok(&dir, &["markdown"]),
+        "No project has a task, so there is nothing to copy\n"
+    );
+    sync(&dir, &[("h1", "tide", "")]);
+    let a = add_in(&dir, "h1", "Rotate tokens", &["--text", "One"]);
+    // All of it gets lost, and what was noted about where it was.
+    std::fs::remove_dir_all(dir.path().join("tide")).unwrap();
+    let said = ok(&dir, &["markdown"]);
+    assert_eq!(
+        said,
+        format!("{}\n", dir.path().join("tide/tasks.md").display())
+    );
+    assert!(copy(&dir, &format!("tide/notes/{a}.md")).contains("One"));
+
+    // A note that went astray, and a copy that was left behind.
+    std::fs::remove_file(dir.path().join(format!("tide/notes/{a}.md"))).unwrap();
+    std::fs::write(
+        dir.path().join("tide/notes/gone.md"),
+        "<!-- herdbook copy of task gone. -->\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("old/notes")).unwrap();
+    let old = copy(&dir, "tide/tasks.md");
+    std::fs::write(dir.path().join("old/tasks.md"), &old).unwrap();
+    std::fs::write(dir.path().join("old/notes/gone.md"), "mine").unwrap();
+    std::fs::create_dir_all(dir.path().join("mine")).unwrap();
+    std::fs::write(dir.path().join("mine/tasks.md"), "mine").unwrap();
+    ok(&dir, &["markdown"]);
+    assert!(copy(&dir, &format!("tide/notes/{a}.md")).contains("One"));
+    assert_eq!(read(&dir, "tide/notes/gone.md"), None);
+    assert_eq!(read(&dir, "old/tasks.md"), None);
+    assert_eq!(copy(&dir, "old/notes/gone.md"), "mine");
+    assert_eq!(copy(&dir, "mine/tasks.md"), "mine");
+
+    // The first change of a list that has no copy yet writes every project's.
+    std::fs::remove_dir_all(dir.path().join("tide")).unwrap();
+    std::fs::remove_file(dir.path().join("herdbook/markdown.json")).unwrap();
+    sync(&dir, &[("h2", "quay", "")]);
+    add_in(&dir, "h2", "Paint it", &[]);
+    assert!(read(&dir, &format!("tide/notes/{a}.md")).is_some());
+    assert!(read(&dir, "quay/tasks.md").is_some());
+}
+
+// ---- files that no text uses
+
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+/// Attaches a file that says `content`, and gives the name of its copy.
+fn attached(dir: &TempDir, name: &str, content: &[u8]) -> String {
+    let from = TempDir::new().unwrap();
+    let file = from.path().join(name);
+    std::fs::write(&file, content).unwrap();
+    let text = ok(dir, &["attach", file.to_str().unwrap()]);
+    let name = text.rsplit_once('(').unwrap().1.split_once(')').unwrap().0;
+    assert!(dir.path().join("herdbook").join(name).is_file(), "{text}");
+    name.to_string()
+}
+
+/// Runs `files`, as if it were this many days later.
+fn later(dir: &TempDir, days: u32, args: &[&str]) -> Output {
+    let mut c = command(dir, args);
+    c.env("HERDBOOK_DAYS_LATER", days.to_string());
+    c.output().unwrap()
+}
+
+fn files_after(dir: &TempDir, days: u32, clean: bool) -> Value {
+    let args: &[&str] = if clean {
+        &["--json", "files", "--clean"]
+    } else {
+        &["--json", "files"]
+    };
+    let out = later(dir, days, args);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn names(found: &Value, what: &str) -> Vec<String> {
+    let all = found[what].as_array().unwrap().iter();
+    all.map(|f| f["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A week has passed, somebody asks to clean up, and the file is still there.
+fn stays(dir: &TempDir, name: &str, why: &str) {
+    let found = files_after(dir, 8, false);
+    assert_eq!(names(&found, "unused"), [""; 0], "{why}: {found}");
+    let found = files_after(dir, 8, true);
+    assert_eq!(names(&found, "removed"), [""; 0], "{why}: {found}");
+    assert!(dir.path().join("herdbook").join(name).is_file(), "{why}");
+}
+
+/// Nothing names it any more.
+fn could_go(dir: &TempDir, name: &str) {
+    let found = files_after(dir, 8, false);
+    assert_eq!(names(&found, "unused"), [name], "{found}");
+}
+
+fn database(dir: &TempDir) -> rusqlite::Connection {
+    rusqlite::Connection::open(dir.path().join("herdbook.db")).unwrap()
+}
+
+#[test]
+fn a_file_that_nothing_names_can_go_but_only_on_request() {
+    let dir = desk();
+    let none = ok(&dir, &["files"]);
+    assert_eq!(none, "No files are copied beside the list\n");
+    let name = attached(&dir, "a.pdf", b"dropped, and never saved");
+    let path = dir.path().join("herdbook").join(&name);
+
+    let found = files_after(&dir, 0, false);
+    assert_eq!((&found["files"], &found["new"]), (&json!(1), &json!(1)));
+    assert_eq!(names(&found, "unused"), [""; 0]);
+    let found = files_after(&dir, 8, false);
+    assert_eq!(names(&found, "unused"), std::slice::from_ref(&name));
+    assert_eq!(found["unused"][0]["bytes"], 24);
+    let said = String::from_utf8(later(&dir, 8, &["files"]).stdout).unwrap();
+    for part in ["1 file beside", "Could go: 1, 24 B", &name, "files --clean"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(path.is_file(), "only on request");
+
+    let said = String::from_utf8(later(&dir, 8, &["files", "--clean"]).stdout).unwrap();
+    assert!(
+        said.contains("Removed 1, 24 B") && said.contains(&name),
+        "{said}"
+    );
+    assert!(!path.exists());
+    assert_eq!(ok(&dir, &["files"]), none);
+}
+
+#[test]
+fn what_the_list_names_stays() {
+    let dir = desk();
+    let name = attached(&dir, "a.pdf", b"in a text");
+    add(
+        &dir,
+        "Read it",
+        &["--text", &format!("See [a.pdf]({name}).")],
+    );
+    let found = files_after(&dir, 8, false);
+    assert_eq!(found["named"], 1, "{found}");
+    stays(&dir, &name, "a text names it");
+
+    // And what an option of a question shows.
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x08\0\0\0\x04";
+    let shot = dir.path().join("shot.png");
+    std::fs::write(&shot, png).unwrap();
+    let picture = format!("1={}", shot.display());
+    let ask = [
+        "--space",
+        "auth",
+        "ask",
+        "Which?",
+        "-o",
+        "A",
+        "-o",
+        "B",
+        "--picture",
+        &picture,
+    ];
+    ok(&dir, &ask);
+    let found = files_after(&dir, 8, true);
+    assert_eq!((&found["files"], &found["named"]), (&json!(2), &json!(2)));
+}
+
+#[test]
+fn what_only_the_history_names_stays() {
+    let dir = desk();
+    let name = attached(&dir, "a.pdf", b"taken out again");
+    let id = add(&dir, "Read it", &["--text", &format!("[a.pdf]({name})")]);
+    ok(&dir, &["edit", &id, "--text", "Never mind"]);
+    stays(&dir, &name, "undo brings the text back");
+    ok(&dir, &["remove", &id]);
+    stays(&dir, &name, "undo brings the task back");
+    ok(&dir, &["undo"]);
+    ok(&dir, &["undo"]);
+    assert!(ok(&dir, &["show", &id]).contains(&name));
+
+    // Without the history it could go, so that is what kept it.
+    ok(&dir, &["redo"]);
+    database(&dir).execute("delete from change", []).unwrap();
+    ok(&dir, &["markdown"]);
+    could_go(&dir, &name);
+}
+
+#[test]
+fn what_only_a_backup_names_stays() {
+    let dir = desk();
+    let name = attached(&dir, "a.pdf", b"as it was yesterday");
+    add(&dir, "Read it", &["--text", &format!("[a.pdf]({name})")]);
+    let old = dir.path().join("herdbook/backups/2000-01-01.db");
+    std::fs::copy(dir.path().join("herdbook.db"), &old).unwrap();
+    let db = database(&dir);
+    db.execute_batch("delete from change; update task set body = null")
+        .unwrap();
+    ok(&dir, &["markdown"]);
+    stays(&dir, &name, "a backup has it");
+
+    std::fs::remove_file(old).unwrap();
+    could_go(&dir, &name);
+}
+
+#[test]
+fn what_an_unsaved_text_of_the_panel_names_stays() {
+    let dir = desk();
+    let name = attached(&dir, "a.pdf", b"being written");
+    let drafts = dir.path().join("herdbook/drafts");
+    std::fs::create_dir_all(&drafts).unwrap();
+    let draft = drafts.join("s1.draft");
+    std::fs::write(&draft, format!("- [ ] Read [a.pdf]({name})\n")).unwrap();
+    stays(&dir, &name, "a draft has it");
+
+    std::fs::remove_file(draft).unwrap();
+    could_go(&dir, &name);
+}
+
+#[test]
+fn what_came_in_the_last_week_stays() {
+    let dir = desk();
+    // A panel's text may still be unsaved, and the command can't see it. The
+    // original was written long ago, which its copy may say too.
+    let from = TempDir::new().unwrap();
+    let file = from.path().join("old.pdf");
+    std::fs::write(&file, "written long ago").unwrap();
+    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(946_684_800);
+    let set = |path: &Path| {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(long_ago).unwrap();
+    };
+    set(&file);
+    ok(&dir, &["attach", file.to_str().unwrap()]);
+    for days in [0, 6] {
+        let found = files_after(&dir, days, true);
+        assert_eq!((&found["files"], &found["new"]), (&json!(1), &json!(1)));
+    }
+    assert_eq!(names(&files_after(&dir, 8, false), "unused").len(), 1);
+}
+
+#[test]
+fn a_file_that_is_dropped_again_is_new_again() {
+    let dir = desk();
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x08\0\0\0\x04";
+    for (name, content) in [("a.pdf", &b"the same file"[..]), ("a.png", png)] {
+        let copy = dir
+            .path()
+            .join("herdbook")
+            .join(attached(&dir, name, content));
+        let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(946_684_800);
+        let file = std::fs::File::options().write(true).open(&copy).unwrap();
+        file.set_modified(long_ago).unwrap();
+        // As a file from a place that only lets you read.
+        let mut may = file.metadata().unwrap().permissions();
+        may.set_readonly(true);
+        std::fs::set_permissions(&copy, may).unwrap();
+        attached(&dir, name, content);
+        let now = copy.metadata().unwrap().modified().unwrap();
+        assert!(now.elapsed().unwrap() < Duration::from_secs(60), "{name}");
+    }
+}
+
+#[test]
+fn what_anything_else_in_the_folder_names_stays() {
+    let dir = desk();
+    let name = attached(&dir, "a.pdf", b"named from elsewhere");
+    for place in [
+        "herdbook/links/0.json",
+        "herdbook/play/k3f.html",
+        "herdbook/tasks/k3f-read-it.md",
+        "auth/somebodys notes.md",
+        "a/b/c/notes.txt",
+    ] {
+        let file = dir.path().join(place);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("\"picture\":\"../{name}\"")).unwrap();
+        stays(&dir, &name, place);
+        std::fs::remove_file(file).unwrap();
+        could_go(&dir, &name);
+    }
+    // In a database of anybody's too.
+    let other = rusqlite::Connection::open(dir.path().join("auth/other.sqlite")).unwrap();
+    other
+        .execute_batch(&format!(
+            "create table t (x); insert into t values ('{name}')"
+        ))
+        .unwrap();
+    stays(&dir, &name, "another database");
+}
+
+#[test]
+fn a_name_that_the_database_has_split_up_is_found() {
+    let dir = desk();
+    let name = attached(&dir, "a.pdf", b"at the end of a page");
+    add(&dir, "Read it", &[]);
+    let db = database(&dir);
+    // SQLite keeps the start of a long row on one page, and cuts the rest into
+    // pages from its end. So what comes after the name moves it across a cut.
+    let split = (3500..9000).step_by(7).any(|after| {
+        let body = format!("{}{name}{}", ".".repeat(5000), ".".repeat(after));
+        db.execute("update task set body = ?", [&body]).unwrap();
+        db.execute_batch("delete from change; vacuum").unwrap();
+        let file = std::fs::read(dir.path().join("herdbook.db")).unwrap();
+        !file.windows(name.len()).any(|w| w == name.as_bytes())
+    });
+    assert!(split, "no length splits it, so this tests nothing");
+    stays(&dir, &name, "it is in a text");
+}
+
+#[test]
+fn a_text_saved_while_cleaning_keeps_its_file() {
+    let dir = desk();
+    let name = attached(&dir, "a.pdf", b"saved just in time");
+    add(&dir, "Read it", &[]);
+    // Somebody is saving. Cleaning reads the folder, and waits for its turn.
+    let db = database(&dir);
+    db.execute_batch("begin immediate").unwrap();
+    let mut c = command(&dir, &["--json", "files", "--clean"]);
+    c.env("HERDBOOK_DAYS_LATER", "8").stdout(Stdio::piped());
+    let cleaning = c.spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    db.execute("update task set body = ?", [&name]).unwrap();
+    db.execute_batch("commit").unwrap();
+    let out = cleaning.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let found: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(names(&found, "removed"), [""; 0], "{found}");
+    assert!(dir.path().join("herdbook").join(name).is_file());
+}
+
+#[test]
+fn only_copies_are_removed() {
+    let dir = desk();
+    let shelf = dir.path().join("herdbook");
+    std::fs::create_dir_all(shelf.join("0123456789abcdef_a folder")).unwrap();
+    let others = [
+        "notes.txt",
+        "focus.json",
+        ".copy.1.ThreadId(1)",
+        "0123456789abcde_short.pdf",
+        "0123456789abcdef.txt",
+        "0123456789abcdef-8x4.gif",
+    ];
+    for other in others {
+        std::fs::write(shelf.join(other), "stays").unwrap();
+    }
+    // A movie and a page are copies too.
+    let copies = ["fedcba9876543210.mp4", "0011223344556677.page"];
+    for copy in copies {
+        std::fs::write(shelf.join(copy), "goes").unwrap();
+    }
+    let found = files_after(&dir, 8, true);
+    let mut removed = names(&found, "removed");
+    removed.sort();
+    assert_eq!(removed, [copies[1], copies[0]]);
+    for other in others {
+        assert!(shelf.join(other).is_file(), "{other}");
+    }
+    assert!(shelf.join("0123456789abcdef_a folder").is_dir());
+}
+
+#[test]
+fn links_are_not_followed_out_of_the_folder() {
+    let dir = desk();
+    let outside = TempDir::new().unwrap();
+    let target = outside.path().join("kept.pdf");
+    std::fs::write(&target, "somebody's").unwrap();
+    let shelf = dir.path().join("herdbook");
+    std::fs::create_dir_all(&shelf).unwrap();
+    // It has the name of a copy, and leads elsewhere.
+    let link = shelf.join("0123456789abcdef_kept.pdf");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("elsewhere")).unwrap();
+    let found = files_after(&dir, 8, true);
+    assert_eq!(
+        (&found["files"], names(&found, "removed").len()),
+        (&json!(0), 0)
+    );
+    assert!(target.is_file() && link.is_symlink());
+
+    // But backups on another disk are read, as `restore` reads them there.
+    let name = attached(&dir, "a.pdf", b"in a backup elsewhere");
+    let backups = outside.path().join("backups");
+    std::fs::create_dir(&backups).unwrap();
+    let db = rusqlite::Connection::open(backups.join("2000-01-01.db")).unwrap();
+    db.execute_batch(&format!(
+        "create table t (x); insert into t values ('{name}')"
+    ))
+    .unwrap();
+    std::os::unix::fs::symlink(&backups, shelf.join("backups")).unwrap();
+    stays(&dir, &name, "a backup behind a link");
+
+    // While it isn't there, nothing goes.
+    std::fs::rename(&backups, outside.path().join("away")).unwrap();
+    let out = later(&dir, 8, &["files", "--clean"]);
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success() && err.contains("backups"), "{err}");
+    assert!(shelf.join(&name).is_file());
+}
+
+#[test]
+fn nothing_is_removed_through_a_link_to_the_copies() {
+    let dir = desk();
+    let name = attached(&dir, "a.pdf", b"on another disk");
+    let outside = TempDir::new().unwrap();
+    let moved = outside.path().join("herdbook");
+    std::fs::rename(dir.path().join("herdbook"), &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, dir.path().join("herdbook")).unwrap();
+    let found = files_after(&dir, 8, false);
+    assert_eq!(names(&found, "unused"), std::slice::from_ref(&name));
+    assert_eq!(found["doubts"].as_array().unwrap().len(), 1, "{found}");
+    let out = later(&dir, 8, &["files", "--clean"]);
+    assert!(!out.status.success() && moved.join(name).is_file());
+}
+
+#[test]
+fn nothing_is_removed_when_something_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = desk();
+    let name = attached(&dir, "a.pdf", b"who knows");
+    let shelf = dir.path().join("herdbook");
+    let no = |why: &str, about: &str| {
+        let said = String::from_utf8(later(&dir, 8, &["files"]).stdout).unwrap();
+        assert!(
+            said.contains("Nothing is removed") && said.contains(about),
+            "{said}"
+        );
+        let out = later(&dir, 8, &["files", "--clean"]);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(!out.status.success() && err.contains(about), "{why}: {err}");
+        assert!(shelf.join(&name).is_file(), "{why}");
+    };
+
+    let backups = shelf.join("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    let broken = backups.join("2000-01-01.db");
+    std::fs::write(&broken, "no database").unwrap();
+    no("a broken backup", "2000-01-01.db");
+    std::fs::remove_file(broken).unwrap();
+
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, "x").unwrap();
+    let may = |mode| std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(mode));
+    may(0).unwrap();
+    no("a file that is locked", "secret");
+    may(0o600).unwrap();
+    could_go(&dir, &name);
+}
+
+// ---- nobody waits long for a turn
+
+/// Runs a command that has to end by itself, whatever the test holds.
+fn soon(dir: &TempDir, args: &[&str]) -> Output {
+    let mut c = command(dir, args);
+    let mut child = (c.stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .spawn()
+        .unwrap();
+    let since = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if since.elapsed() > Duration::from_secs(30) {
+            child.kill().unwrap();
+            panic!("{args:?} hangs");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// The turn at a file, as a command has it that was stopped with it.
+fn taken(dir: &TempDir, lock: &str) -> std::fs::File {
+    let file = std::fs::File::create(dir.path().join(lock)).unwrap();
+    file.lock().unwrap();
+    file
+}
+
+fn warning(dir: &TempDir) -> Value {
+    let list: Value = serde_json::from_str(&ok(dir, &["--json", "list", "--all"])).unwrap();
+    list["warning"].clone()
+}
+
+#[test]
+fn a_change_never_waits_long_for_the_copy() {
+    let dir = desk();
+    add(&dir, "Rotate tokens", &[]);
+    ok(&dir, &["spaces", "--add", "web"]);
+    let turn = taken(&dir, "herdbook/markdown.lock");
+
+    let out = soon(&dir, &["--space", "auth", "add", "Late"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("no copy of the list as Markdown"), "{said}");
+    assert!(list(&dir).contains("Late"));
+    assert!(!copy(&dir, "auth/tasks.md").contains("Late"));
+    // The panel hears it with the list.
+    let said = warning(&dir);
+    assert!(
+        said.as_str().is_some_and(|w| w.contains("no copy")),
+        "{said}"
+    );
+    assert!(!soon(&dir, &["markdown"]).status.success());
+
+    // The next change that has its turn writes all of it, not only what it
+    // touched itself.
+    drop(turn);
+    add_in(&dir, "web", "A page", &[]);
+    assert!(copy(&dir, "auth/tasks.md").contains("Late"));
+    assert_eq!(warning(&dir), Value::Null);
+}
+
+#[test]
+fn a_change_never_waits_long_for_the_daily_backup() {
+    let dir = desk();
+    std::fs::create_dir_all(backups(&dir)).unwrap();
+    let turn = taken(&dir, "herdbook/backups/.lock");
+
+    let out = soon(&dir, &["--space", "auth", "add", "Late"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("no backup of the list"), "{said}");
+    assert!(said.contains("still at it"), "{said}");
+    assert!(list(&dir).contains("Late"));
+    assert_eq!(copies(&dir).len(), 0);
+
+    drop(turn);
+    add(&dir, "Next", &[]);
+    assert_eq!(copies(&dir).len(), 1);
+    assert_eq!(warning(&dir), Value::Null);
+
+    // One that only takes long and gets there is no failure.
+    forget(&dir);
+    std::fs::create_dir_all(backups(&dir)).unwrap();
+    let turn = taken(&dir, "herdbook/backups/.lock");
+    let mut c = command(&dir, &["--space", "auth", "add", "Meanwhile"]);
+    c.env("HERDBOOK_TURN_MS", "3000");
+    let child = (c.stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let day: String = database(&dir)
+        .query_row("select date('now', 'localtime')", [], |r| r.get(0))
+        .unwrap();
+    std::fs::write(backups(&dir).join(format!("{day}.db")), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    drop(turn);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(warning(&dir), Value::Null);
+}
+
+// ---- what the panel keeps unsaved
+
+/// The app's folder with the list in it, and the app's usual folder, for when
+/// the list is somewhere else.
+struct App {
+    own: TempDir,
+    usual: TempDir,
+}
+
+impl App {
+    fn new() -> Self {
+        let app = Self {
+            own: TempDir::new().unwrap(),
+            usual: TempDir::new().unwrap(),
+        };
+        app.ok(&["spaces", "--add", "auth"]);
+        app
+    }
+
+    fn list(&self) -> std::path::PathBuf {
+        self.own.path().join("memory")
+    }
+
+    /// As if it were eight days later.
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = command(&self.usual, args);
+        c.env("HERDBOOK_DIR", self.list())
+            .env("HERDR_APP_HOME", self.usual.path())
+            .env("HERDBOOK_DAYS_LATER", "8");
+        c
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {err}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        serde_json::from_str(&self.ok(args)).unwrap()
+    }
+
+    /// A file that was dropped and never saved, as the name of its copy.
+    fn dropped(&self) -> String {
+        let from = TempDir::new().unwrap();
+        let file = from.path().join("a.pdf");
+        std::fs::write(&file, "left without saving").unwrap();
+        let text = self.ok(&["attach", file.to_str().unwrap()]);
+        let name = text.rsplit_once('(').unwrap().1.split_once(')').unwrap().0;
+        name.to_string()
+    }
+
+    fn could_go(&self, name: &str) {
+        let found = self.json(&["--json", "files"]);
+        assert_eq!(names(&found, "unused"), [name], "{found}");
+    }
+
+    fn stays(&self, name: &str, why: &str) {
+        let found = self.json(&["--json", "files"]);
+        assert_eq!(names(&found, "unused"), [""; 0], "{why}: {found}");
+        let found = self.json(&["--json", "files", "--clean"]);
+        assert_eq!(names(&found, "removed"), [""; 0], "{why}: {found}");
+        assert!(self.list().join("herdbook").join(name).is_file(), "{why}");
+    }
+}
+
+/// What the panel writes for a text or an answer that was left.
+fn unsaved(key: &str, name: &str) -> String {
+    json!({ key: { "k3f": { "text": format!("See [a.pdf]({name})") } } }).to_string()
+}
+
+#[test]
+fn what_the_panel_keeps_unsaved_stays() {
+    let app = App::new();
+    let name = app.dropped();
+    app.could_go(&name);
+    for key in ["herdbook.unsent", "herdbook.held"] {
+        // Beside the list, and where the app usually is.
+        for folder in [app.own.path(), app.usual.path()] {
+            let file = folder.join("shared.json");
+            std::fs::write(&file, unsaved(key, &name)).unwrap();
+            app.stays(&name, key);
+            std::fs::remove_file(file).unwrap();
+            app.could_go(&name);
+        }
+    }
+}
+
+#[test]
+fn nothing_is_removed_when_what_the_panel_keeps_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = App::new();
+    let name = app.dropped();
+    let copy = app.list().join("herdbook").join(&name);
+    let no = |why: &str| {
+        let said = app.ok(&["files"]);
+        let doubt = said.contains("Nothing is removed") && said.contains("shared.json");
+        assert!(doubt, "{why}: {said}");
+        let out = app.run(&["files", "--clean"]);
+        let err = String::from_utf8(out.stderr).unwrap();
+        let failed = !out.status.success() && err.contains("shared.json");
+        assert!(failed && copy.is_file(), "{why}: {err}");
+    };
+    for folder in [app.own.path(), app.usual.path()] {
+        let file = folder.join("shared.json");
+        // Half written, it may lack a name.
+        std::fs::write(&file, "{\"herdbook.unsent\": {").unwrap();
+        no("half written");
+        std::fs::write(&file, "{}").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o0)).unwrap();
+        no("locked");
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(folder.join("gone"), &file).unwrap();
+        no("a link that leads nowhere");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        no("no file");
+        std::fs::remove_dir(&file).unwrap();
+        app.could_go(&name);
+    }
+}
+
+#[test]
+fn a_text_left_unsaved_while_cleaning_keeps_its_file() {
+    let app = App::new();
+    let name = app.dropped();
+    // Cleaning reads the folder, and then waits for whoever is saving.
+    let db = rusqlite::Connection::open(app.list().join("herdbook.db")).unwrap();
+    db.execute_batch("begin immediate").unwrap();
+    let mut c = app.command(&["--json", "files", "--clean"]);
+    let cleaning = c.stdout(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let file = app.own.path().join("shared.json");
+    std::fs::write(file, unsaved("herdbook.held", &name)).unwrap();
+    db.execute_batch("commit").unwrap();
+    let out = cleaning.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let found: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(names(&found, "removed"), [""; 0], "{found}");
+    assert!(app.list().join("herdbook").join(name).is_file());
 }

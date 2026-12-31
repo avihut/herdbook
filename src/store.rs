@@ -6,6 +6,7 @@ mod marks;
 
 use crate::book::{Book, Id, Importance, Slot, Status, Task};
 use crate::diff::{Diff, Outcome};
+use crate::markdown;
 use crate::tell::{self, Fate, Heard, Message, Sent};
 pub use marks::Mark;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -257,9 +258,40 @@ impl Store {
         backup::read(folder, day)
     }
 
-    /// Why the last try to make a backup failed, until one works.
+    /// Why the last try to make a backup or a copy failed, until one works.
     pub fn trouble(&self) -> Option<String> {
-        backup::trouble(self.folder.as_deref()?)
+        let folder = self.folder.as_deref()?;
+        let all = [backup::trouble(folder), markdown::trouble(folder)];
+        let all: Vec<_> = all.into_iter().flatten().collect();
+        (!all.is_empty()).then(|| all.join("; "))
+    }
+
+    /// Writes the copy of every list as Markdown anew, see [`markdown`].
+    pub fn markdown(&self) -> Result<markdown::Report> {
+        let folder = self.folder.as_deref().ok_or("this list has no folder")?;
+        let current = || Ok((self.book()?, self.spaces()?));
+        Ok(markdown::write(folder, markdown::Why::All, current))
+    }
+
+    /// Brings the copies up to date. `after` is the list as a change just left
+    /// it, with the version of the database it then had: unless somebody else
+    /// has written since, it need not be read again. That copies can't be
+    /// written never fails a change. It is told, as with backups.
+    fn copy(&mut self, why: markdown::Why, after: Option<(Book, i64)>) {
+        let Some(folder) = &self.folder else { return };
+        let current = || {
+            let book = match after {
+                Some((book, seen)) if self.version()? == seen => book,
+                _ => self.book()?,
+            };
+            Ok((book, self.spaces()?))
+        };
+        if let Some(said) = markdown::write(folder, why, current).said() {
+            self.warning = Some(match self.warning.take() {
+                Some(before) => format!("{before}; {said}"),
+                None => said,
+            });
+        }
     }
 
     pub fn spaces(&self) -> Result<Vec<Space>> {
@@ -288,9 +320,18 @@ impl Store {
         Ok(id)
     }
 
+    /// Runs `then` while nobody can change the list.
+    pub fn locked(&mut self, then: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
+        let tx = self.write()?;
+        then(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Takes over Herdr's spaces: adds the ones that are missing, and follows
     /// new names and parents. Spaces that aren't mentioned stay as they are.
     pub fn sync_spaces(&mut self, spaces: &[HerdrSpace]) -> Result<()> {
+        let was = self.spaces()?;
         let tx = self.write()?;
         for space in spaces {
             // Two programs can meet here on their first use of a space.
@@ -312,6 +353,9 @@ impl Store {
             )?;
         }
         tx.commit()?;
+        if self.spaces()? != was {
+            self.copy(markdown::Why::Spaces(was), None);
+        }
         Ok(())
     }
 
@@ -373,8 +417,11 @@ impl Store {
             ],
         )?;
         let n = tx.last_insert_rowid();
+        let seen = tx.query_row("pragma data_version", [], |r| r.get(0))?;
         tx.commit()?;
         self.owes |= owes;
+        let touched = markdown::Touched::of(&before, &after, &diff.touched());
+        self.copy(markdown::Why::Change(touched), Some((after, seen)));
         Ok(Some((n, label)))
     }
 
@@ -463,9 +510,15 @@ impl Store {
             marks::restore(&tx, first - GAP, latest + GAP)?;
         }
         let owes = owe(&tx, &before, &after, by, now)?;
+        let seen = tx.query_row("pragma data_version", [], |r| r.get(0))?;
         tx.commit()?;
         self.owes |= owes;
+        // Also of those that are gone now.
+        let touched = markdown::Touched::of(&before, &after, &done.ids);
         done.ids.retain(|id| after.get(id).is_some());
+        if !done.labels.is_empty() {
+            self.copy(markdown::Why::Change(touched), Some((after, seen)));
+        }
         Ok(done)
     }
 

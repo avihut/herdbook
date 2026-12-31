@@ -84,6 +84,7 @@ herdbook answer k3f -o 2 "But show it in the settings"   # with --many: -o 1,3 o
 ## Work on tasks
 
 - `herdbook list` before you add, so nothing is in it twice.
+- `~/.config/herdr-app/memory/<project>/tasks.md` is a copy of each list, only to read: what you change there is lost. `herdbook files --clean` removes files for good, so only when the person asks.
 - Use the commands for single tasks. Only for many at once: save what `herdbook edit --print` gives as `was.md`, change a copy, look with `herdbook edit --preview new.md --base was.md`, then `--apply` it the same way. `herdbook edit` alone opens an editor, and fails in a shell without a terminal such as yours. A heading there isn't a task.
 - `herdbook start k3f` when you begin and `herdbook done k3f` when it is finished and checked, not before. What is left to do then is a task of its own.
 - A title says what will be true, in a few words: "Keep the old token valid for 30 seconds". No status, date, name or number in it. The list has those.

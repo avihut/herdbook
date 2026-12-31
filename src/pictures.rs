@@ -136,7 +136,9 @@ impl Shelf {
             let to = self.0.join(&name);
             if !to.exists() {
                 std::fs::rename(&part, &to)?;
-            } else if !same(&part, &to)? {
+            } else if same(&part, &to)? {
+                touch(&to);
+            } else {
                 return Err("another file has its name".into());
             }
             Ok(name)
@@ -155,7 +157,10 @@ impl Shelf {
     fn put(&self, name: &str, bytes: &[u8]) -> Result<()> {
         let to = self.0.join(name);
         match std::fs::read(&to) {
-            Ok(there) if there == bytes => return Ok(()),
+            Ok(there) if there == bytes => {
+                touch(&to);
+                return Ok(());
+            }
             Ok(_) => return Err("another file has its name".into()),
             Err(_) => std::fs::create_dir_all(&self.0)?,
         }
@@ -263,6 +268,13 @@ impl Shelf {
     pub fn has(&self, name: &str) -> bool {
         (is_name(name) || plays(name) || files::is_file(name)) && self.0.join(name).is_file()
     }
+}
+
+/// A copy that is kept once more counts as new again, or it could be taken for
+/// one that nothing has used in a long time: see `unused`.
+fn touch(copy: &Path) {
+    // Its owner may, though the file may be read only.
+    let _ = File::open(copy).and_then(|f| f.set_modified(std::time::SystemTime::now()));
 }
 
 /// The first bytes, which tell what kind of file it is.

@@ -7,6 +7,7 @@ mod files;
 mod herdr;
 mod labels;
 mod links;
+mod markdown;
 mod movies;
 mod ops;
 mod pages;
@@ -16,6 +17,8 @@ mod plan;
 mod skill;
 mod store;
 mod tell;
+mod turn;
+mod unused;
 mod wait;
 mod waits;
 
@@ -371,6 +374,25 @@ enum Cmd {
         /// Only the ones before this change
         #[arg(long, value_name = "N")]
         before: Option<i64>,
+    },
+    /// Write the copy of the lists as Markdown anew
+    ///
+    /// Each project's list is kept as <project>/tasks.md beside the database, as
+    /// `list` prints it, with what a task says in <project>/notes/. Every change
+    /// writes what it touched. This writes all of it, for the first time and to
+    /// repair it. Edits to the copy are not picked up.
+    Markdown,
+    /// Show the files that were dropped into texts, and which no text uses
+    ///
+    /// What you drop into a text is copied beside the list and stays there.
+    /// This says how much that is, and which files could go: those that came
+    /// more than a week ago and that nothing names. Not the list or its history,
+    /// no backup, and no unsaved text, also none that the panel has kept. Only
+    /// --clean removes them.
+    Files {
+        /// Remove what nothing uses
+        #[arg(long)]
+        clean: bool,
     },
     /// Show the daily backups of the list
     ///
@@ -787,19 +809,8 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             if cli.json {
                 writeln!(out, "{}", serde_json::to_string(task)?)?;
             } else {
-                writeln!(out, "{}", line(&book, &id))?;
-                out += &text(task, shelf);
-                for (what, others) in [
-                    ("Waits for", waits::blocked_by(&book, &id)),
-                    ("Holds up", waits::holds_up(&book, &id)),
-                ] {
-                    if !others.is_empty() {
-                        writeln!(out, "\n{what}:")?;
-                        for other in others {
-                            writeln!(out, "{}", line(&book, &other))?;
-                        }
-                    }
-                }
+                let held = waits::blocked_by(&book, &id);
+                out = about(&book, shelf, task, &held, &waits::holds_up(&book, &id));
             }
             return Ok(out);
         }
@@ -986,6 +997,47 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                         e.label
                     )?;
                 }
+            }
+            return Ok(out);
+        }
+        Cmd::Markdown => {
+            let report = store.markdown()?;
+            if !report.failed.is_empty() {
+                return Err(report.said().unwrap_or_default().into());
+            }
+            if cli.json {
+                writeln!(out, "{}", serde_json::to_string(&report)?)?;
+            } else {
+                for copy in &report.copies {
+                    writeln!(out, "{}", copy.file.display())?;
+                }
+                for left in &report.left {
+                    writeln!(out, "{left}")?;
+                }
+                if out.is_empty() {
+                    writeln!(out, "No project has a task, so there is nothing to copy")?;
+                }
+            }
+            return Ok(out);
+        }
+        Cmd::Files { clean } => {
+            let list = shelf.folder().parent().ok_or("this list has no folder")?;
+            let now = now + unused::later();
+            let panel = unused::panel(list, app().ok());
+            let found = match clean {
+                true => unused::clean(list, &panel, store, now)?,
+                false => unused::look(list, &panel, now)?,
+            };
+            if clean && !found.doubts.is_empty() {
+                let why = found.doubts.join("; ");
+                return Err(
+                    format!("nothing is removed, since this could name any file: {why}").into(),
+                );
+            }
+            if cli.json {
+                writeln!(out, "{}", serde_json::to_string(&found)?)?;
+            } else {
+                out = found.shown(clean, now);
             }
             return Ok(out);
         }
@@ -1506,6 +1558,22 @@ fn file_name(task: &book::Task) -> String {
     format!("{}-{}.md", task.id, plan::slug(&task.title))
 }
 
+/// What `show` prints: a task's line, what it says, and what it waits for and
+/// holds up.
+fn about(book: &Book, shelf: &Shelf, task: &book::Task, waits: &[Id], holds: &[Id]) -> String {
+    let mut out = line(book, &task.id) + "\n";
+    out += &text(task, shelf);
+    for (what, others) in [("Waits for", waits), ("Holds up", holds)] {
+        if !others.is_empty() {
+            out += &format!("\n{what}:\n");
+            for other in others {
+                out += &(line(book, other) + "\n");
+            }
+        }
+    }
+    out
+}
+
 /// What there is to read about a task, below its title.
 fn text(task: &book::Task, shelf: &Shelf) -> String {
     let body = (task.body.as_ref()).map_or(String::new(), |body| {
@@ -1641,17 +1709,21 @@ fn next(task: &book::Task, ask: &book::Ask) -> String {
     }
 }
 
-fn dir(given: Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(dir) = given {
-        return Ok(dir);
-    }
-    let herdr = match std::env::var_os("HERDR_APP_HOME") {
+/// The app's folder, where the list is unless told otherwise.
+fn app() -> Result<PathBuf> {
+    Ok(match std::env::var_os("HERDR_APP_HOME") {
         Some(dir) => PathBuf::from(dir),
         None => std::env::home_dir()
             .ok_or("no home folder to keep the list in")?
             .join(".config/herdr-app"),
-    };
-    Ok(herdr.join("memory"))
+    })
+}
+
+fn dir(given: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(dir) = given {
+        return Ok(dir);
+    }
+    Ok(app()?.join("memory"))
 }
 
 /// Where a move goes. The index counts without the task that is moving.
