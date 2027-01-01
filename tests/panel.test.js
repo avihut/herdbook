@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, previewOf, progress, project, projects, prose, readable, ringed, rowsIn, rowsOf, short, spaceIn, STATUSES, statusRows, taskChoices, titleEnd, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isDark, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, previewOf, progress, project, projects, prose, readable, ringed, rowsIn, rowsOf, short, spaceIn, STATUSES, statusRows, taskChoices, titleEnd, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -853,4 +853,8 @@ test("a space is told from its agent, whatever slashes their names hold", () => 
   ]) assert.deepEqual([spaceIn(who), short(who), local(who, space)], [space, agent, agent]);
   assert.deepEqual([short("you"), short("reviewer"), spaceIn("reviewer")], ["You", "reviewer", "reviewer"]);
   assert.equal(initial("tide / web/sign-in / tests"), "S");
+});
+
+test("a theme is dark if its background is", () => {
+  assert.deepEqual(["#000", "#000000", "#1e1e2e", "#221b14ff", "#ffffff", "#fff9e9", "#c0c0c0"].map(isDark), [true, true, true, true, false, false, false]);
 });

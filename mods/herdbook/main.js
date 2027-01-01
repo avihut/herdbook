@@ -9,7 +9,7 @@ import { BIN, DIR } from "./config.js";
 import { HISTORY, historyMethods, historyState } from "./history.js";
 import { textMethods, textState } from "./text.js";
 import { wholeMethods, wholeState } from "./whole.js";
-import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, GONE, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, LOST, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, numberWidth, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, STOPPED, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, GONE, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isDark, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, LOST, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, numberWidth, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, STOPPED, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -74,9 +74,9 @@ const load = (key, other) => { try { return JSON.parse(localStorage.getItem(key)
 // elsewhere has none to show.
 const shelf = () => (DIR ? (DIR.startsWith(`${appHome()}/`) ? `${DIR.slice(appHome().length + 1)}/herdbook` : null) : "memory/herdbook");
 const folder = () => DIR ?? `${appHome()}/memory`; // where the list is
-const amber = (t) => (t.is_dark ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
-const marker = (t) => (t.is_dark ? "#4da3ff" : "#1f7ae0"); // what an agent highlights
-const blue = (t) => (t.is_dark ? "#5d9ff2" : "#2463b8"); // what is new
+const amber = (t) => (isDark(t.background) ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
+const marker = (t) => (isDark(t.background) ? "#4da3ff" : "#1f7ae0"); // what an agent highlights
+const blue = (t) => (isDark(t.background) ? "#5d9ff2" : "#2463b8"); // what is new
 const REST = 800; // ms: a task that was selected this long has been looked at
 const stop = (_e, cx) => cx.stop_propagation();
 // Over the still of a movie or a page: a click plays or opens it.
@@ -2569,7 +2569,7 @@ export default class Herdbook extends View {
   glow(row, t) {
     const { id } = row;
     const on = this.lit.has(id);
-    return div().id(`glow-${id}`).absolute().top(-1).bottom(-1).left(-1).right(-1).rounded(8).when(this.inPane(row), (el) => el.rounded_l(0)).bg(fade(marker(t), t.is_dark ? "38" : "2b")).opacity(on ? 1 : 0).transition("opacity", on ? GLOW.in : GLOW.out);
+    return div().id(`glow-${id}`).absolute().top(-1).bottom(-1).left(-1).right(-1).rounded(8).when(this.inPane(row), (el) => el.rounded_l(0)).bg(fade(marker(t), isDark(t.background) ? "38" : "2b")).opacity(on ? 1 : 0).transition("opacity", on ? GLOW.in : GLOW.out);
   }
 
   measured(id, size) { this.heights.set(id, size.height); }

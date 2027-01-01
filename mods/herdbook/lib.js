@@ -894,6 +894,9 @@ export const fade = (color, alpha) => solid(color) + alpha;
 const light = (hex) => [1, 3, 5].map((i) => parseInt(solid(hex).slice(i, i + 2), 16) / 255)
   .reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4), 0);
 const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+// A theme says itself whether it is dark, but one of a person's own may say no
+// with a black background. So this goes by the color.
+export const isDark = (back) => contrast(back, "#ffffff") > contrast(back, "#000000");
 // The one of these colors that reads best on `back`.
 export const readable = (back, ...colors) => colors.reduce((best, c) => (contrast(back, c) > contrast(back, best) ? c : best));
 
