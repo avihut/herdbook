@@ -195,6 +195,23 @@ const everyStatus = (view, more = {}) => {
   view.spaces = view.spaces.map((s) => (s.id === "auth" ? { ...s, tasks: [...s.tasks.filter((t) => ![went, answered, drawnOptions, reading].includes(t)), ...each] } : s));
   Object.assign(view.place, { task: phone.id }, more);
 };
+// Every kind of row at once: numbers of one to three digits and none, with and
+// without an arrow, new or not, on every level, and all that can be at the right.
+const numbered = (num, title, options, more = {}) => { const t = ask(title, options, more); t.ask.num = num; return t; };
+const isNew = { created_by: "auth/builder", new: { by: "auth/builder", at: now - 3 * MIN } };
+const yes = [["Yes"], ["Not yet"]];
+const short3 = numbered(7, "Should a refused token say why it was refused, or only that it was?", [["Say why"], ["Only that"]], { ...isNew, importance: "low", body: "Both are easy." });
+const long3 = numbered(128, "May the old servers go once the new ones have run for a week?", yes, { ...isNew, importance: "high", body: "They cost more." });
+const under3 = numbered(64, "Who hears about it first?", yes, { ...isNew, assignee: "you" });
+const holds = task("Show where somebody is signed in", [task("List the devices", [], { ...isNew, status: "doing", assignee: "auth/builder" }), task("Sign out one of them, and say when it was last used", [task("Ask before it is the last one", [], isNew)], { ...isNew, importance: "high" })], { assignee: "auth/builder" });
+const shut = task("Refuse a token that was already used, and end the session it belongs to", [task("Tell people why", [], isNew)], { importance: "low" });
+const mixed = task("Sessions that end when they should", [under3, holds, shut, task("Write down what was decided", [], { body: "In the guide." })], { ...isNew, status: "doing", assignee: "auth/builder", body: "What is left of phase 1." });
+const everyRow = (view, more = {}) => {
+  view.spaces = book.map((s) => (s.id === "auth" ? { ...s, tasks: [short3, mixed, long3, decision, task("Rate-limit the sign-in route")] } : s));
+  view.folded = new Set([shut.id]);
+  view.lift = false;
+  Object.assign(view.place, { task: holds.id }, more);
+};
 // An agent highlighted some of them, the selected one too.
 export const four = [open.id, question.id, long.id, "t2"];
 const highlighted = (view, more = {}) => {
@@ -353,6 +370,15 @@ export const states = {
   "by status, dragging": (v) => { byStatus(v); v.drag = { id: decision.id, on: true, moving: new Set([decision.id]), at: { x: 80, y: 120, width: 360, height: 500 }, over: null, to: { mode: "group", group: "by:doing" } }; },
   "by status, nothing yet": (v) => { v.byStatus = true; v.place.space = "docs"; },
   "by status, filtering": (v) => { byStatus(v); v.finding = true; v.query.set_value("token"); },
+  "every kind of row": (v) => everyRow(v),
+  "every kind of row, some highlighted": (v) => { everyRow(v, { task: short3.id }); live.shared["herdbook.marks"] = { t2: { by: "auth-rewrite/builder", ids: [short3.id, holds.id, long3.id] } }; },
+  "every kind of row, in a project": (v) => { everyRow(v, { scope: "project", task: "auth" }); v.lift = true; },
+  "every kind of row, by status": (v) => { everyRow(v, { scope: "project", task: long3.id }); v.byStatus = true; v.sort = "changed"; },
+  "every kind of row, in a narrow panel": (v) => { everyRow(v); v.width = 280; },
+  "every kind of row, by status in a narrow panel": (v) => { everyRow(v, { scope: "project", task: short3.id }); v.byStatus = true; v.width = 280; },
+  "every kind of row, one is in the pane": (v) => { everyRow(v, { task: mixed.id }); v.pair = "here"; },
+  "every kind of row, by status, one is in the pane": (v) => { everyRow(v, { scope: "project", task: long3.id }); v.byStatus = true; v.pair = "here"; live.shared["herdbook.marks"] = { t2: { by: "auth-rewrite/builder", ids: [short3.id, long3.id] } }; },
+  "every kind of row, editing a title": (v) => { everyRow(v, { task: short3.id }); v.edit = { id: short3.id, on: "title", text: null }; v.field.set_value(short3.title); },
   "every status": (v) => everyStatus(v),
   "every status, by status": (v) => { everyStatus(v); v.byStatus = true; },
   "every status, what is put aside": (v) => { everyStatus(v, { task: parked.id }); v.byStatus = true; v.folded = new Set(["asks", "by:doing", "by:todo"]); },

@@ -1,4 +1,6 @@
 // Stands in for gpui-kit and gpui-base: elements remember what they were given.
+// As in the app, each can be put in one place only.
+const placed = new WeakSet();
 class Element {
   constructor(id) { this.id_ = id; this.kids = []; this.on = {}; this.text = ""; this.card = null; }
   id(id) { this.id_ = id; return this; }
@@ -7,6 +9,8 @@ class Element {
   children(list) {
     for (const c of list) {
       if (c === null || c === undefined) throw new Error("not a child");
+      if (typeof c === "object" && placed.has(c)) throw new Error("already added to a parent");
+      if (typeof c === "object") placed.add(c);
       this.kids.push(c);
     }
     return this;

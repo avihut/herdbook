@@ -754,11 +754,14 @@ export function inView(heights, offset, view, extra) {
   return { from, to, above, below: sum(to, heights.length) };
 }
 
+// What a decision's number takes of the first line of its title.
+export const numberWidth = (task) => (task?.ask ? `#${task.ask.num}`.length * 6.5 + 12 : 0);
+
 // How tall a row will be, until it has been measured. `room`: for its title.
 export const guess = (row, room) => {
   const it = row.task ?? row.item;
   if (!it || isHead(row)) return 38;
-  const lines = Math.max(1, Math.ceil((it.title.length * 6.7) / Math.max(60, room - (row.task?.ask ? 30 : 0))));
+  const lines = Math.max(1, Math.ceil((it.title.length * 6.7 + numberWidth(row.task)) / Math.max(60, room)));
   const second = row.task ? row.where || it.body || it.plan || it.ask || it.labels?.length || blocked(it) : it.id || it.gist || it.labels.length || it.needs.length;
   return 14 + lines * 18 + (second ? 17 : 0);
 };

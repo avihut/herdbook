@@ -164,7 +164,7 @@ Not there yet: plans on other machines, files in other places than `docs/plan.md
   - Your keyboard stays where it is. While you type or drag in the list, it waits.
   - Your tab never changes. If you are in another one, the task is there when you come back within the hour.
   - The agent hears what became of it, so it can name the task in words if nothing could be shown. Nothing in the list changes, and there is nothing to undo.
-- **You find what an agent speaks of.** A decision has its number in front of its title in the list, as agents say it: "#12". The filter finds a decision by its number and any task by its ID, next to words of the title, its labels and who has it.
+- **You find what an agent speaks of.** A decision has its number in the list, in front of its title and as agents say it: "#12". The filter finds a decision by its number and any task by its ID, next to words of the title, its labels and who has it.
 - **An agent can highlight tasks**, such as the four it wants you to go over: `herdbook highlight ID...`. A bluish tint fades in behind their rows, without a frame: a frame is what the selected task has. None of them opens, and your selection and your keyboard stay where they are.
   - What hides one of them is opened first: a folded parent, a filter, another tab of the panel. So you see all of them, or as many as fit, and they fade in where you can see it. It waits while you type or drag.
   - They stay until somebody takes them away. The foot of the list says how many there are and who highlighted them, and brings them into view when you click it. "Clear" or `x` ends it, and so does the agent with `herdbook highlight --off`. Then they fade out. One that still waits for you, because you type or look at another tab, is taken back too.
@@ -193,7 +193,7 @@ Agents tend to add tasks as headings, such as "Waiting on you" or "Can wait", an
 
 A task's text opens in a pane beside the agent, not in a dialog. The list stays in reach, and the pane follows the selection.
 
-- The open task has a blue bar at its left edge, and the pane has the same bar.
+- The open task has a blue bar as its left edge, and the pane has the same bar. The row has no rounded corners there, so bar and row are one shape.
 - The pane is split off the terminal, to its right. If that has fewer than 145 columns, or there is none, the text takes the place of the list instead.
 - `o` opens and closes it. So does `esc`, in either of the two. The keyboard stays in the list, and keys that are about the list work in the pane as well.
 - At the top is where the task is: `■ project / space / task above it`. Below that is its title, in full however long it is, and nowhere else. Both stay while the text scrolls.
@@ -366,7 +366,7 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 ## What is new
 
 - **What an agent adds is new until you have looked at it,** a question too, also one on a task that was there. What you add never is, and nothing that was there when this came: nobody wants 300 dots. Nothing has to guess when you are away.
-- A new task has a blue dot. If it isn't listed, because it is folded away, filtered out or in a folded space, the nearest row above it has a ring. By status that is the heading of its group. The dot takes no room, so no line moves when it comes or goes, and it fades out.
+- A new task has a blue dot. If it isn't listed, because it is folded away, filtered out or in a folded space, the nearest row above it has a ring. By status that is the heading of its group. The dot has a place of its own between a row's arrow and its checkbox, on every level, so nothing moves when it comes or goes, and it fades out.
 - "3 new" at the head of the list counts them, in every project. A click says which, who added each, where and when. `u` goes to the next one, across folds, spaces and tabs.
 - **Looked at** means clicked, opened, changed, or rested on for about a second with the keyboard in the list. Passing by with an arrow key doesn't count, and neither does being on screen. The dot goes when you move on. A question an agent shows you with `herdbook focus` counts too.
 - **It is yours, not history.** `⌘Z` doesn't step through it. `⇧U` marks all as seen, and its message has an Undo of its own.
@@ -409,6 +409,10 @@ Two views of the same list. The View menu, which opens below its button in the h
 
 ## Look
 
+- **All rows are built alike,** in the outline, by status and in the plan: arrow, mark, checkbox, title, buttons, facts. A selected or highlighted row reaches from edge to edge on every level, so its arrow is in it. An arrow is below the checkbox of the task it belongs to, on the line that comes from there.
+- **Titles start at the same place,** and so do the names of headings, with or without a mark in front of them (a space's letter, the "?" of "Waiting on you"). What isn't as wide in every row is behind the title or below it.
+- **A decision's number is in the title's own line,** as its first word: a small gray tag in the letters of code, so it isn't read as a part of the title, nor as a count. The title's other lines start below it, and a task without a number keeps no place free. Only while such a title is written do its other lines start behind the number, because a field can't flow around it: there, and nowhere else, editing can wrap a title anew. The number of a finished decision isn't struck through, so it can still be read.
+- **Facts are at the right edge:** importance, who has it, how much of it is done, and the time last, so that all times are in one column. In a narrow panel they go to the end of the line below, where the row gets shorter by it.
 - Nothing that appears on hover may make a line wrap differently, and neither may editing a title. The buttons of a row (edit it, new subtask) fade in where the pointer is, in a place that is always kept for them.
 - **Whatever waits, shows it.** Before the first list there are placeholder rows and counts. A change that takes longer than 200 ms turns its checkbox into a spinner. A new task is in the list at once and is saved behind it, so the next one can be typed right away.
 - Counts sit on a small surface of their own, so they don't read as part of the name.

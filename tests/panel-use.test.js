@@ -82,7 +82,8 @@ async function click(id, event = {}) {
   el.on.on_click({ click_count: 1, modifiers: {}, ...event }, now());
   await settle();
 }
-const words = () => { let out = ""; const walk = (el) => (typeof el === "object" ? el.kids.forEach(walk) : (out += `${el} `)); walk(panel.render(now())); return out; };
+// A title with a number in front is drawn word by word, each with its blank.
+const words = () => { let out = ""; const walk = (el) => (typeof el === "object" ? el.kids.forEach(walk) : (out += `${String(el).replace(/(?<=\S) $/, "")} `)); walk(panel.render(now())); return out; };
 // The list as text: "a (b (c)) d*" where * is the selected one.
 const picture = (scope = "auth") => {
   const draw = (tasks) => tasks.map((t) => `${t.status === "done" ? "x" : t.status === "doing" ? "/" : ""}${t.title}${t.id === panel.place.task ? "*" : ""}${t.kids.length ? ` (${draw(t.kids)})` : ""}`).join(" ");
@@ -518,47 +519,156 @@ test("{ and } go from heading to heading in the plan, also from the pane", async
   panel = list;
 });
 
-test("the selection of a heading has its arrow in it", async () => {
-  const seen = (outer) => {
-    const { kind, id } = panel.rows().find((r) => ["space", "group", "head"].includes(r.kind) && r.id === panel.place.task);
-    const [row, arrow] = [drawn(`row-${id}`), drawn(`fold-${id}`)];
-    const left = drawn(`${outer}-${id}`).$pl + row.$ml;
-    assert.ok(left > 0 && left < arrow.$left, `${kind}: it starts at ${left}, the arrow at ${arrow.$left}`);
-    assert.equal(left + row.$border_1 + row.$pl, 23, "and what it says stays where it was");
-    assert.ok(arrow.$left + arrow.$size <= 23, "beside the arrow");
-    return kind;
+// Where a row's surface starts, its arrow, and what it says. Each in px from the
+// left edge of the panel.
+const measure = (outer, id, depth = 0) => {
+  const [row, arrow] = [drawn(`row-${id}`), drawn(`fold-${id}`)];
+  const left = drawn(`${outer}-${id}`).$px;
+  const first = row.kids.find((el) => !("$absolute" in el));
+  return { left, says: left + 1 + row.$pl - depth * 24, mark: "$w" in first ? first.$w : first.$size + ("$mx" in first ? 2 * first.$mx : 0), ...(arrow && { arrow: arrow.$left - depth * 24, end: arrow.$left + arrow.$size - depth * 24 }) };
+};
+
+test("every row starts at the same place, and has its arrow in it", async () => {
+  const seen = [];
+  const look = () => {
+    for (const { kind, id, depth } of panel.rows()) {
+      const outer = { task: "task", plan: "plan", space: "space", asks: "head", group: "head", head: "head" }[kind];
+      if (!outer) continue;
+      const at = measure(outer, id, depth);
+      assert.equal(at.left, 5, `${kind} ${id}`);
+      assert.equal(at.says, 30, `${kind} ${id}: what it says`);
+      assert.equal(at.mark, 14, `${kind} ${id}: the place of its mark, so names start where titles do`);
+      if (at.arrow === undefined) continue;
+      assert.ok(at.arrow > at.left && at.end < at.says, `${kind} ${id}: the arrow is from ${at.arrow} to ${at.end}`);
+      seen.push(`${kind} ${depth}`);
+    }
   };
   for (const [space, title] of [["s1", "Top"], ["s2", "One"]]) cli("--space", space, "add", title);
+  const top = yours("--space", "s2", "add", "Uploads");
+  const under = yours("add", "Large ones", "--under", top);
+  yours("add", "Movies", "--under", under);
+  ask("Which hash?");
   await reread();
   await press(".", ".");
-  panel.select(id("auth"));
-  assert.equal(seen("space"), "space");
+  look();
   await press("v");
-  panel.select("by:todo");
-  assert.equal(seen("head"), "group");
+  look();
   await press("v");
-  await withPlan(async () => {
-    await press(".");
-    panel.select(panel.rows().find((r) => r.kind === "head").id);
-    assert.equal(seen("head"), "head");
-  });
+  await withPlan(async () => { await press("."); look(); });
+  for (const kind of ["space 0", "task 0", "task 1", "asks 0", "group 0", "head 0"]) assert.ok(seen.includes(kind), `${kind}: ${seen}`);
+});
+
+// What a row says, from left to right and then the line below. A button by what
+// it does, and a fact by its id or its words.
+const parts = (id) => {
+  const all = (el) => (typeof el === "object" ? [...(el.id_ ? [el.id_] : []), ...el.kids.flatMap(all)] : [el]);
+  return all(drawn(`row-${id}`)).filter((x) => x && !String(x).startsWith("svg")).map((x) => String(x).replace(/(?<=\S) $/, ""));
+};
+
+test("a number is in the first line of its title, and takes no place in other rows", async () => {
+  const question = ask("Which hash?");
+  const plain = yours("--space", "s2", "add", "Rotate tokens");
+  cli("importance", plain, "low");
+  await reread();
+  const at = (id, what) => parts(id).findIndex((x) => x === what);
+  const number = `#${task(question).ask.num}`;
+  const tag = () => drawn(`number-${question}`);
+  // What is beside the checkbox: in every row only what it says.
+  const beside = (id) => drawn(`row-${id}`).kids.filter((el) => !("$absolute" in el)).length;
+  assert.deepEqual([beside(question), beside(plain)], [2, 2]);
+  // They wrap together, number first, so a line below starts where the number does.
+  const line = (id) => drawn(`row-${id}`).kids.flatMap(function all(el) { return typeof el === "object" ? [el, ...el.kids.flatMap(all)] : []; }).find((el) => el.kids[0]?.id_ === `number-${id}`);
+  assert.ok("$flex_wrap" in line(question));
+  assert.deepEqual(line(question).kids.slice(1).map((el) => el.kids.join("")), ["Which ", "hash?"]);
+  assert.ok(at(question, number) < at(question, `text-${question}`), "it isn't in the line below");
+  assert.ok(at(plain, "Rotate tokens") > 0);
+  const short = tag().$w;
+  panel.get(question).task.ask.num = 128;
+  assert.equal(tag().$w, short + 6.5 * (4 - number.length));
+  await reread();
+  // The buttons are beside the title, and what is always there is at the edge.
+  assert.ok(at(plain, "Rotate tokens") < at(plain, `tools-${plain}`));
+  // While the title is written, the number stays where it was.
+  panel.select(question);
+  await press("e");
+  assert.equal(parts(question).filter((x) => x === number).length, 1);
+  assert.ok(at(question, number) < at(question, `tools-${question}`), "in front of the field");
+  await press("escape");
+  // A finished title is struck through, and its number isn't.
+  yours("answer", question, "sha256");
+  await reread();
+  assert.deepEqual(line(question).kids.map((el) => "$line_through" in el), [false, true, true]);
+});
+
+test("the row that is open in the pane has a straight left edge, which is its bar", async () => {
+  const [one, two] = ["One", "Two"].map((title) => yours("--space", "s2", "add", title));
+  await reread();
+  panel.select(one);
+  const shape = (id, outer = "task") => {
+    const row = drawn(`row-${id}`);
+    const bar = drawn(`${outer}-${id}`).kids.find((el) => el.$absolute && el.$w === 3);
+    return { round: !("$rounded_l" in row), glow: outer === "task" ? !("$rounded_l" in drawn(`glow-${id}`)) : true, bar: bar ? [bar.$left, bar.$top, bar.$bottom] : null };
+  };
+  const plain = { round: true, glow: true, bar: null };
+  assert.deepEqual([shape(one), shape(two)], [plain, plain], "nothing is open");
+  panel.pair = "here";
+  try {
+    const { left } = measure("task", one);
+    assert.deepEqual(shape(one), { round: false, glow: false, bar: [left, 0, 0] });
+    assert.deepEqual(shape(two), plain);
+    // A heading is never open there.
+    await press("v");
+    const head = panel.rows().find((r) => r.kind === "group").id;
+    panel.select(head);
+    assert.deepEqual(shape(head, "head"), plain);
+    await press("v");
+  } finally {
+    panel.pair = undefined;
+  }
+});
+
+test("in a narrow panel the facts of a row make room for its title", async () => {
+  const long = yours("--space", "s2", "add", "Sign out one of the devices, and say when it was last used");
+  const brief = yours("--space", "s2", "add", "Log it");
+  for (const id of [long, brief]) { cli("assign", id, "builder"); yours("add", "Step", "--under", id); }
+  await reread();
+  // Where the count is: beside the buttons, or in the line below.
+  const under = (id) => { const all = parts(id); const line = all.findIndex((x) => x === `text-${id}` || x === "to-text"); return line >= 0 && all.indexOf("0/1") > line; };
+  panel.sized({ width: 368, height: 600 });
+  assert.deepEqual([under(long), under(brief)], [false, false]);
+  panel.sized({ width: 250, height: 600 });
+  assert.deepEqual([under(long), under(brief)], [true, false], "only where the row gets shorter by it");
+  assert.equal(parts(long).filter((x) => x === "who").length, 1);
+  // While it is written, what is there stays where it is.
+  panel.select(long);
+  await press("e");
+  panel.field.set_value("Short");
+  assert.equal(under(long), true);
+  await press("escape");
+  panel.sized({ width: 368, height: 600 });
 });
 
 test("the mark of something new isn't on an arrow", async () => {
-  const clear = (id) => {
-    const [dot, arrow] = [drawn(`new-${id}`), drawn(`fold-${id}`)];
-    // The arrow is 11 px, in the middle of what can be clicked.
-    assert.ok(dot.$left >= arrow.$left + (arrow.$size + 11) / 2, `${id}: it starts at ${dot.$left}`);
+  // The arrow is drawn in the middle half of its icon of 11 px.
+  const clear = (id, depth = 0) => {
+    const dot = drawn(`new-${id}`);
+    const { arrow, end, says } = measure("task", id, depth);
+    const left = dot.$left - depth * 24;
+    if (arrow !== undefined) assert.ok(left >= (arrow + end) / 2 + 11 / 4 + 1, `${id}: it starts at ${left}`);
+    assert.ok(left + dot.$size <= says - 3, `${id}: it isn't on the box either`);
+    return [left, dot.$top];
   };
   const top = yours("--space", "s2", "add", "Uploads");
-  theirs("Deep", "--under", top);
+  const deep = theirs("Deep", "--under", top);
   const plain = theirs("Plain");
   await reread();
   panel.fold(top, true);
   await settle();
   assert.equal(mark(top), "ring");
-  clear(top);
-  assert.equal(drawn(`new-${plain}`).$top, 12, "without an arrow it is beside the box");
+  assert.deepEqual(clear(top), clear(plain), "with an arrow or without, it is at the same place");
+  panel.fold(top, false);
+  await settle();
+  assert.deepEqual(clear(deep, 1), clear(plain), "and as deep as its row");
   // In a heading it follows the name, where nothing moves for it.
   await press(".", ".");
   panel.fold(id("auth"), true);
@@ -1468,7 +1578,7 @@ test("the cursor stays in view while a title or a text grows", async () => {
 test("keeping or changing what an agent went on with", async () => {
   const id = ask("Which hash?", "-o", "SHA-256", "-o", "Argon2", "--assume", "1");
   await reread();
-  assert.match(words(), /Which hash\? builder went with “SHA-256”/);
+  assert.match(words(), /#\d+ Which hash\? builder went with “SHA-256”/);
   panel.select(id);
   await press("o");
   assert.match(words(), /builder went with “SHA-256” and kept working.*Keep “SHA-256”/);
@@ -1519,7 +1629,7 @@ test("what waits on you is at the top until it is answered", async () => {
   await reread();
   const order = () => panel.rows().map((r) => r.task?.title ?? r.name ?? r.id).join(", ");
   assert.equal(order(), "Waiting on you, Which hash?, How long?, Tasks, Sign-in, Other");
-  assert.match(words(), /Waiting on you 2 .*Which hash\? .*How long\? Sign-in {2}· {2}builder asks, 2 options .*Tasks 2 /);
+  assert.match(words(), /Waiting on you 2 .*Which hash\? .*#\d+ How long\? Sign-in {2}· {2}builder asks, 2 options .*Tasks 2 /);
 
   // It sorts itself, so its rows stay and nothing goes between them.
   panel.select(nested);
@@ -2247,7 +2357,7 @@ test("a movie plays in the browser", async () => {
 test("ticking several options", async () => {
   const id = ask("What next?", "--many", "-o", "One", "-o", "Two, and more", "-o", "Three", "--recommend", "1,3");
   await reread();
-  assert.match(words(), /What next\? builder asks, pick any of 3/);
+  assert.match(words(), /#\d+ What next\? builder asks, pick any of 3/);
   panel.select(id);
   await press("o");
   assert.match(words(), /Pick any number All Recommended None One Recommended 1 Two, and more 2 Three Recommended 3/);
@@ -2581,7 +2691,7 @@ test("the list by status, from the menu or with a key", async () => {
   assert.equal(panel.menu, null);
   // Of what is in progress only the deepest, and nothing that waits for what is under it.
   assert.equal(listed(), "Waiting on you 1: How long? Assumed 1: Which hash? In progress 1: Rotate To do 2: Drop cookies Log + Done 1: Issue");
-  assert.match(words(), /Rotate Sign-in .*now/, "each says where it is kept, and since when");
+  assert.match(words(), /Rotate 0\/1 now Sign-in /, "each says where it is kept, and since when");
   await press("shift-v");
   assert.deepEqual(ticked(), ["By status", "Sort by importance", "Outline: waiting on you at the top", "Finished tasks"]);
   await press("escape");
@@ -2969,7 +3079,7 @@ test("a filter finds everything by status too", async () => {
   await press(".", ".");
   assert.equal(panel.place.scope, "all");
   assert.match(words(), /New task in auth/, "elsewhere it says in which space");
-  assert.match(words(), /Other auth /);
+  assert.match(words(), /Other now auth /);
 });
 
 // Herdr stops a drawing that takes too long, and a busy computer makes any of
@@ -3424,7 +3534,7 @@ test("as many labels as fit, and a count", async () => {
   const id = added("Rotate tokens", "--label", "server", "--label", "security", "--label", "release blocker");
   await reread();
   panel.sized({ width: 280, height: 600 });
-  assert.match(words(), /server \+2 /);
+  assert.match(words(), /server security \+1 /);
   panel.sized({ width: 900, height: 600 });
   assert.match(words(), /server security release blocker /);
   assert.equal(drawn(`labels-${id}`), null);

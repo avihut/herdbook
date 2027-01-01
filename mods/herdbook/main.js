@@ -9,16 +9,20 @@ import { BIN, DIR } from "./config.js";
 import { HISTORY, historyMethods, historyState } from "./history.js";
 import { textMethods, textState } from "./text.js";
 import { wholeMethods, wholeState } from "./whole.js";
-import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, numberWidth, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
 export const READER = `${NAME}-read`; // the pane beside an agent that shows one task: mods/herdbook-read
 export const LOOK = `${NAME}-look`; // a task's pictures, large: mods/herdbook-look
 export { HISTORY };
-const STEP = 22; // how far each level moves in
-const LEAD = 20; // room for the arrow of the first level
-const ARROW = 12; // how much further left a heading starts, so that its arrow is in it
+const STEP = 24; // how far each level moves in
+const EDGE = 5; // beside a row
+const LEAD = 30; // where the first level starts, after its arrow and the dot of something new
+const BOX = 14; // a checkbox
+const GAP = 8; // from one part of a row to the next
+const TOOLS = 42; // the buttons of a task's row
+const TIGHT = 150; // a title with less room than this may send the facts beside it to the line below
 const WIDTH = 368; // what a pane of its own needs
 const COLUMNS = 145; // what a terminal needs, so that 80 are left beside the pane
 const TALL = 420; // a picture in a text is no higher than this
@@ -37,8 +41,8 @@ const LATE = 3_600_000; // ms: after this, nobody wonders any more which task an
 const FRESH = 10_000; // ms: how often a plan on screen is looked at for changes
 const PASTED = "--pasted"; // instead of a file: what was copied
 const attaching = ({ n, at }) => (n > 1 ? `Attaching ${Math.min(at + 1, n)} of ${n}` : "Attaching");
-const gutter = (depth) => LEAD + depth * STEP; // where a row's own surface starts
-const center = (depth) => gutter(depth) + 10; // the middle of its checkbox
+const gutter = (depth) => LEAD + depth * STEP; // where a row's checkbox starts
+const center = (depth) => gutter(depth) + BOX / 2; // its middle, which is where the arrows of the next level are
 const SCOPES = { space: "This space", project: "Project", all: "All", plan: "Plan" };
 const COLORS = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
@@ -453,15 +457,15 @@ export default class Herdbook extends View {
   }
 
   // The dot of something new, or the ring of what hides some. No line moves for
-  // it, and it fades out. In a heading it is after the name. A task has it left
-  // of its box, or on the corner of the box if the arrow is there.
+  // it, and it fades out. In a heading it is after the name. A task has it
+  // between its arrow and its box, whether there is an arrow or not.
   newMark(row, t, named = false) {
     const kind = this.fresh.has(row.id) ? "dot" : this.rings.has(row.id) ? "ring" : null;
     if (kind) this.dotted.set(row.id, kind);
     const had = this.dotted.get(row.id);
     if (!had) return [];
     const mark = div().id(`new-${row.id}`).size(7).flex_none().rounded(3.5).opacity(kind ? 1 : 0).transition("opacity", FADE)
-      .when(!named, (el) => el.absolute().left(gutter(row.depth) - (row.kids > 0 ? 1 : 5)).top(row.kids > 0 ? 4 : 12));
+      .when(!named, (el) => el.absolute().size(6).left(gutter(row.depth) - 11).top(12));
     return [had === "dot" ? mark.bg(blue(t)) : mark.border(1.5).border_color(blue(t)).bg(t.background)];
   }
 
@@ -2247,21 +2251,22 @@ export default class Herdbook extends View {
   }
 
   // A title being typed, and below it the text. Only one of them has a field:
-  // the other says what it is so far, and a click goes there. `below`: what else
-  // is there, if the text can't be written here.
-  fields(t, below = []) {
+  // the other says what it is so far, and a click goes there. `line`: what is
+  // below the title instead, if the text can't be written here. `facts`: those
+  // that aren't beside the title. A number stays in front of the field.
+  fields(t, { task = null, side = [], line = () => [], facts = [] } = {}) {
     const { on, text } = this.edit;
     const here = on === "text";
     const title = this.field.value();
     const first = gist({ body: this.notes.value() });
     const to = (on) => (_e, cx) => { cx.stop_propagation(); this.turnTo(cx, on); };
-    return v_flex().flex_1().min_w(0).py(5)
-      .child(here ? div().id("to-title").w_full().min_w(0).line_height("18px").cursor_text().text_color(title ? t.foreground : t.muted).on_mouse_down("left", to("title")).child(title || "What needs doing?") : this.input())
-      .children(text === null ? below : [h_flex().id("to-text").w_full().min_w(0).gap(5).items_start().text_size(11.5).line_height("17px").text_color(t.muted).cursor_text().on_mouse_down("left", to("text"))
+    const field = () => v_flex().child(this.input());
+    return this.says(here ? div().id("to-title").cursor_text().text_color(title ? t.foreground : t.muted).on_mouse_down("left", to("title")).child(title || "What needs doing?") : task?.ask ? h_flex().items_start().child(div().w(numberWidth(task)).flex_none().pt(1.5).child(this.number(task, t))).child(field().flex_1().min_w(0)) : field(), side,
+      text === null ? line() : [h_flex().id("to-text").w_full().min_w(0).gap(5).items_start().text_size(11.5).line_height("17px").text_color(t.muted).cursor_text().on_mouse_down("left", to("text"))
         .child(div().h(17).flex_none().flex().items_center().child(icon("text", 11, t.muted)))
         .child(here ? div().flex_1().min_w(0).text_color(t.foreground).child(Textarea.new(this.notes).token((one) => this.chip(one, t)).w_full().text_size(11.5).line_height("17px")) : div().flex_1().min_w(0).truncate().child(first || "Add a description"))
         .when(here, (el) => el.child(this.clip(this.edit.id ?? "draft", this.notes, t)))
-        .child(div().flex_none().child(here ? "⌘↩" : "⇧↩"))]);
+        .child(div().flex_none().child(here ? "⌘↩" : "⇧↩")).children(facts)]);
   }
 
   checkbox(task, t, { busy, fresh } = {}) {
@@ -2446,27 +2451,29 @@ export default class Herdbook extends View {
     if (from < this.range.from || to > this.range.to) cx.notify();
   }
 
-  // The lines that tie a task to its parent. Each stretch is drawn once.
+  // The lines that tie a task to its parent. Each stretch is drawn once. They
+  // are in front of the row's surface, and an arrow has a gap in its line.
   lines(row, t) {
     const line = (x) => div().absolute().left(x).w(1).bg(t.border);
     const out = [];
     for (let k = 1; k < row.depth; k++) if (row.through[k]) out.push(line(center(k - 1)).top(0).bottom(0));
     if (row.depth) {
       const x = center(row.depth - 1);
-      if (!row.last) {
-        out.push(line(x).top(0).bottom(0));
-        if (!row.kids) out.push(div().absolute().left(x).top(15).w(11).h(1).bg(t.border));
-      } else if (row.kids) out.push(line(x).top(0).h(16));
-      else out.push(div().absolute().left(x).top(0).w(11).h(16).border_l(1).border_b(1).border_color(t.border).rounded_bl(6));
+      if (row.kids) out.push(line(x).top(0).h(8), ...(row.last ? [] : [line(x).top(23).bottom(0)]));
+      else if (!row.last) out.push(line(x).top(0).bottom(0), div().absolute().left(x).top(15).w(STEP - BOX / 2 - 4).h(1).bg(t.border));
+      else out.push(div().absolute().left(x).top(0).w(STEP - BOX / 2 - 4).h(16).border_l(1).border_b(1).border_color(t.border).rounded_bl(6));
     }
     if (row.kids && row.open) out.push(line(center(row.depth)).top(24).bottom(0));
-    // This one is open in the pane, which has the same bar.
-    if (row.id === this.place.task && this.beside() && !this.hist.pane) out.push(div().absolute().left(0).top(3).bottom(3).w(3).rounded_r(2).bg(t.accent));
+    if (this.inPane(row)) out.push(div().absolute().left(EDGE).top(0).bottom(0).w(3).bg(t.accent));
     return out;
   }
 
+  // The one that is open in the pane has a bar as its left edge, as the pane has.
+  // So its corners aren't rounded there.
+  inPane(row) { return Boolean(row.task || row.item) && !isHead(row) && row.id === this.place.task && this.beside() && !this.hist.pane; }
+
   arrow(row, t) {
-    return div().id(`fold-${row.id}`).absolute().top(8).left(gutter(row.depth) - 15).size(14).flex().items_center().justify_center().cursor_pointer().on_mouse_down("left", stop)
+    return div().id(`fold-${row.id}`).absolute().top(8).left(center(row.depth - 1) - 7).size(14).flex().items_center().justify_center().cursor_pointer().on_mouse_down("left", stop)
       .on_click((e, cx) => {
         if (e.modifiers.alt && row.kind === "task") this.foldAll(row.id);
         else this.fold(row.id);
@@ -2478,28 +2485,69 @@ export default class Herdbook extends View {
 
   // Where a dragged task will land: a line below this row, as deep as it will be.
   mark(to, t, top) {
-    return div().absolute().left(gutter(to.depth) + 3).right(4).h(2).rounded(1).bg(t.accent).when(Boolean(top), (el) => el.top(0)).when(!top, (el) => el.bottom(-1))
+    return div().absolute().left(gutter(to.depth)).right(EDGE).h(2).rounded(1).bg(t.accent).when(Boolean(top), (el) => el.top(0)).when(!top, (el) => el.bottom(-1))
       .child(div().absolute().left(-5).top(-3).size(8).rounded(4).border_2().border_color(t.accent).bg(t.background));
   }
 
-  // It starts left of where its content does, so that the checkbox has as much
-  // room beside it as above it.
-  surface(row, t, wider = 0) {
+  // A row is as wide as the panel however deep it is, so what is selected has
+  // its arrow in it, and all of them start and end at the same place.
+  outer(id, ...parts) { return h_flex().id(id).relative().w_full().flex_none().items_start().px(EDGE).children(parts); }
+
+  surface(row, t) {
     const on = this.place.task === row.id && !this.edit?.draft;
     const keyboard = on && (this.list.is_focused() || this.edit?.id === row.id);
     const { to } = this.drag ?? {};
     const into = (to?.mode === "into" && to.parent === row.id) || (to?.mode === "group" && to.group === row.id);
-    return h_flex().id(`row-${row.id}`).flex_1().min_w(0).min_h(30).items_start().ml(-5 - wider).mr(-3).pl(7 + wider).pr(7).gap(8).rounded(8).border_1()
+    return h_flex().id(`row-${row.id}`).relative().flex_1().min_w(0).min_h(30).items_start().pl(gutter(row.depth) - EDGE - 1).pr(6).gap(GAP).rounded(8).when(this.inPane(row), (el) => el.rounded_l(0)).border_1()
       .border_color(into ? t.accent : keyboard ? fade(t.accent, "99") : fade(t.accent, "00"))
       .bg(into ? fade(t.accent, "44") : keyboard ? fade(t.accent, "2e") : on ? t.selected : fade(t.hover, "00"))
       .when(!on && !this.drag?.on && !this.menu, (el) => el.hover((s) => s.bg(t.hover))).on_hover((over, cx) => this.hovered(over, cx, row.id));
   }
 
+  // What a row says: its title, with the row's buttons and facts beside it up to
+  // the right edge, and whatever is below that, in the whole width.
+  says(title, side, below = []) {
+    return v_flex().flex_1().min_w(0).py(5)
+      .child(h_flex().w_full().min_w(0).items_start().gap(GAP).line_height("18px").child(title.flex_1().min_w(0)).when(side.length > 0, (el) => el.child(h_flex().h(18).flex_none().gap(6).items_center().children(side))))
+      .children(below);
+  }
+
+  // A decision has its number in front of its title, as agents say it, and its
+  // other lines start below the number. A text can't have a box in it, and how
+  // wide a blank is depends on the font. So such a title is drawn word by word.
+  titled(task, title, style, t) {
+    if (!task?.ask) return style(div()).child(title);
+    const words = title.split(" ");
+    return h_flex().flex_wrap().items_start().child(this.number(task, t).my(1.5).mr(5))
+      .children(words.map((word, i) => style(div()).max_w("100%").child(i < words.length - 1 ? `${word} ` : word)));
+  }
+
+  number(task, t) {
+    return div().id(`number-${task.id}`).w(numberWidth(task) - 5).h(15).flex_none().flex().items_center().justify_center().rounded(4).bg(fade(t.foreground, "1c"))
+      .font_family(settings().font ?? "Menlo").text_size(10.5).line_height("15px").text_color(t.muted).child(`#${task.ask.num}`);
+  }
+
+  // From where a title starts to the right edge.
+  across(row) { return this.width / this.zoom() - gutter(row.depth) - BOX - GAP - EDGE - 7; }
+
+  // The facts of a row, each with about how wide it is, are beside its title.
+  // Where that is tight they go to the end of the line below, if the row gets
+  // shorter by it. `lined`: that line is there anyway. This goes by the title as
+  // it was saved, so nothing moves while it is written.
+  spread(row, title, lined, tools, facts) {
+    const wide = facts.reduce((sum, [w]) => sum + w + 6, 0);
+    const room = Math.max(40, this.across(row) - tools - GAP - wide);
+    const lines = (room) => Math.ceil((title.length * 7 + numberWidth(row.task)) / room); // a letter, and its share of what lines leave empty
+    const under = facts.length > 0 && room < TIGHT && lines(room) > lines(room + wide) + (lined ? 0 : 1);
+    return { wide: under ? wide : 0, [under ? "below" : "beside"]: facts.map(([, el]) => el) };
+  }
+
   // Behind what a row says. It is always there, or it couldn't fade in, and it
   // takes no room and no clicks. It has the shape of the surface and its border.
-  glow({ id }, t) {
+  glow(row, t) {
+    const { id } = row;
     const on = this.lit.has(id);
-    return div().id(`glow-${id}`).absolute().top(-1).bottom(-1).left(-1).right(-1).rounded(8).bg(fade(marker(t), t.is_dark ? "38" : "2b")).opacity(on ? 1 : 0).transition("opacity", on ? GLOW.in : GLOW.out);
+    return div().id(`glow-${id}`).absolute().top(-1).bottom(-1).left(-1).right(-1).rounded(8).when(this.inPane(row), (el) => el.rounded_l(0)).bg(fade(marker(t), t.is_dark ? "38" : "2b")).opacity(on ? 1 : 0).transition("opacity", on ? GLOW.in : GLOW.out);
   }
 
   measured(id, size) { this.heights.set(id, size.height); }
@@ -2516,31 +2564,32 @@ export default class Herdbook extends View {
     const labels = this.labelsOf(task);
     const held = !done && blocked(task);
     const hold = held ? [this.holdLine(task.blocked_by.map((other) => this.called(other)), t)] : [];
-    const line = !text && !labels.length && !held ? [] : [h_flex().id(`text-${id}`).min_w(0).gap(5).items_center().overflow_hidden().cursor_pointer().text_size(11.5).line_height("17px").text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
-      .on_click((_e, cx) => { this.list.focus(); this.show(cx, id); }).when(Boolean(task.body), (el) => el.child(icon("text", 11, t.muted))).children(this.rowLabels(row, labels, (text ? 50 : 0) + (held ? 90 : 0), t)).children(hold).child(div().flex_1().min_w(0).truncate().child(text))];
-    return h_flex().id(`task-${id}`).relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).on_size_change((size) => this.measured(id, size))
+    const lined = Boolean(text || labels.length || held);
+    const { wide, beside = [], below = [] } = this.spread(row, task.title, lined, TOOLS, [
+      ...(task.importance !== "normal" ? [[12, icon(task.importance, 12, task.importance === "high" ? t.blocked : t.dim)]] : []),
+      // Paler: what it is under has it.
+      ...(row.got ? [[12, div().id(`got-${id}`).tooltip(`${row.got === "high" ? "High" : "Low"} importance, from the task above it`).opacity(0.5).child(icon(row.got, 12, row.got === "high" ? t.blocked : t.dim))]] : []),
+      ...(task.assignee ? [[16, this.who(task.assignee, t)]] : []),
+      ...(all > 0 ? [[26, this.pill(`${finished}/${all}`, t)]] : []),
+      ...(row.when && (this.sort !== "importance" || this.width / this.zoom() >= NARROW) ? [[22, this.when(row, t)]] : []), // last, so all of them are in one column
+    ]);
+    const side = [this.tools(row, this.tool(`edit-${id}`, "edit", "Edit", t, (cx) => this.rename(cx, id)),
+      row.gone ? div().size(20).flex_none() : this.tool(`sub-${id}`, "plus", "New subtask", t, (cx) => this.draft(cx, { space: row.space, parent: id, after: null }))), ...beside];
+    // Only where it is shown: an element has one place, and `below` may be needed for the fields.
+    const line = () => !lined && !below.length ? [] : [h_flex().id(`text-${id}`).min_w(0).gap(5).items_center().overflow_hidden().cursor_pointer().text_size(11.5).line_height("17px").text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
+      .on_click((_e, cx) => { this.list.focus(); this.show(cx, id); }).when(Boolean(task.body), (el) => el.child(icon("text", 11, t.muted))).children(this.rowLabels(row, labels, (text ? 50 : 0) + (held ? 90 : 0) + wide, t)).children(hold).child(div().flex_1().min_w(0).truncate().child(text)).children(below)];
+    return this.outer(`task-${id}`).on_size_change((size) => this.measured(id, size))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
       .on_mouse_down("left", (e, cx) => { if (!editing) this.press(e, cx, row); })
       .when(!editing && Boolean(task.file), (el) => el.drag_paths(this.mention(id))).on_drop((e, cx) => this.dropped(e, cx, id))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.actions(id); cx.notify(); })
-      .children(this.lines(row, t))
-      .child(this.surface(row, t).relative().when(row.gone, (el) => el.opacity(0.55)).when(Boolean(moving?.has(id)), (el) => el.opacity(0.4))
+      .child(this.surface(row, t).when(row.gone, (el) => el.opacity(0.55)).when(Boolean(moving?.has(id)), (el) => el.opacity(0.4))
         .child(this.glow(row, t))
-        .child(div().id(`tick-${id}`).h(28).flex_none().flex().items_center().cursor_pointer().accessibility_label(isAsked(task) ? "Answer" : done ? "Reopen" : "Finish").on_mouse_down("left", stop)
+        .child(div().id(`tick-${id}`).w(BOX).h(28).flex_none().flex().items_center().cursor_pointer().accessibility_label(isAsked(task) ? "Answer" : done ? "Reopen" : "Finish").on_mouse_down("left", stop)
           .when(!isAsked(task) && Boolean(STATUSES[task.status][1]), (el) => el.tooltip(STATUSES[task.status].slice(0, 2).join(": ")))
           .on_click((_e, cx) => { this.place.task = id; this.list.focus(); this.finish(cx, id); cx.notify(); }).child(this.checkbox(task, t, { busy, fresh: this.fresh.has(id) })))
-        .child(editing ? this.fields(t, line) : v_flex().flex_1().min_w(0).py(5)
-          .child(h_flex().w_full().min_w(0).items_start().gap(6).line_height("18px").children(task.ask ? [div().flex_none().text_color(done ? t.dim : t.muted).child(`#${task.ask.num}`)] : []) // what agents call it
-            .child(div().flex_1().min_w(0).text_color(done ? t.dim : task.status === "parked" || held ? t.muted : t.foreground).when(done, (el) => el.line_through()).child(task.title))).children(line))
-        .child(h_flex().h(28).flex_none().gap(6).items_center()
-          .when(task.importance !== "normal", (el) => el.child(icon(task.importance, 12, task.importance === "high" ? t.blocked : t.dim)))
-          // Paler: what it is under has it.
-          .when(Boolean(row.got), (el) => el.child(div().id(`got-${id}`).tooltip(`${row.got === "high" ? "High" : "Low"} importance, from the task above it`).opacity(0.5).child(icon(row.got ?? "low", 12, row.got === "high" ? t.blocked : t.dim))))
-          .when(Boolean(row.when) && (this.sort !== "importance" || this.width / this.zoom() >= NARROW), (el) => el.child(this.when(row, t)))
-          .when(Boolean(task.assignee), (el) => el.child(this.who(task.assignee, t)))
-          .when(all > 0, (el) => el.child(this.pill(`${finished}/${all}`, t)))
-          .child(this.tools(row, this.tool(`edit-${id}`, "edit", "Edit", t, (cx) => this.rename(cx, id)),
-            row.gone ? div().size(20).flex_none() : this.tool(`sub-${id}`, "plus", "New subtask", t, (cx) => this.draft(cx, { space: row.space, parent: id, after: null }))))))
+        .child(editing ? this.fields(t, { task, side, line, facts: below }) : this.says(this.titled(task, task.title, (el) => el.text_color(done ? t.dim : task.status === "parked" || held ? t.muted : t.foreground).when(done, (el) => el.line_through()), t), side, line())))
+      .children(this.lines(row, t))
       .when(row.kids > 0, (el) => el.child(this.arrow(row, t)))
       .children(this.newMark(row, t))
       .when(this.picking?.at === "row" && this.menu?.picking === this.picking && this.picking.id === this.real(id), (el) => el.child(this.pickPopup(row, t)))
@@ -2561,11 +2610,12 @@ export default class Herdbook extends View {
 
   head(row, t, first) {
     const { item, id } = row;
-    return h_flex().id(`head-${id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8)).on_size_change((size) => this.measured(id, size))
+    return this.outer(`head-${id}`).when(!first, (el) => el.mt(8)).on_size_change((size) => this.measured(id, size))
       .on_mouse_down("left", (e, cx) => { this.place.task = id; this.list.focus(); if (e.click_count === 2) this.fold(id); cx.notify(); })
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.planActions(id); cx.notify(); })
-      .child(this.surface(row, t, ARROW).items_center()
-        .child(div().id(`title-${id}`).flex_1().min_w(0).truncate().pl(5).font_semibold().tooltip([...item.above, item.title].join(" › ")).child(item.title))
+      .child(this.surface(row, t).items_center()
+        .child(this.unmarked())
+        .child(div().id(`title-${id}`).flex_1().min_w(0).truncate().font_semibold().tooltip([...item.above, item.title].join(" › ")).child(item.title))
         .child(this.pill(row.count, t)))
       .child(this.arrow(row, t));
   }
@@ -2584,26 +2634,29 @@ export default class Herdbook extends View {
     const mine = this.links().get(item.key);
     const waits = waitsFor(this.plan(), item);
     const { open, finished } = planCount(item.kids);
+    const { wide, beside = [], below = [] } = this.spread(row, item.title, Boolean(item.id || item.labels.length || waits.length || item.gist), mine ? 0 : 20, [
+      ...(item.kids.length ? [[26, this.pill(`${finished}/${open + finished}`, t)]] : []),
+      ...(mine ? [[18, this.letter(`mine-${id}`, mine.space, t).mx(0).tooltip(`A task in ${mine.space.name}. Go to it`).cursor_pointer().hover((s) => s.opacity(0.75)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.adopt(cx, id); })]] : []),
+    ]);
+    const side = [
+      ...(mine ? [] : [this.tools(row, item.done ? div().size(20).flex_none() : this.tool(`make-${id}`, "plus", "Make it a task", t, (cx) => { this.place.task = id; this.list.focus(); this.adopt(cx, id); cx.notify(); }))]),
+      ...beside,
+    ];
     const facts = [
       ...(item.id ? [div().flex_none().text_color(item.done ? t.muted : t.foreground).child(item.id)] : []),
-      ...this.rowLabels(row, item.labels, (item.id ? 40 : 0) + (waits.length ? 90 : 0), t),
+      ...this.rowLabels(row, item.labels, (item.id ? 40 : 0) + (waits.length ? 90 : 0) + wide, t),
       ...(waits.length ? [this.holdLine(waits, t)] : []),
-      ...(item.gist ? [div().flex_1().min_w(0).truncate().child(item.gist)] : []),
+      ...(item.gist || below.length ? [div().flex_1().min_w(0).truncate().child(item.gist)] : []),
+      ...below,
     ];
-    return h_flex().id(`plan-${id}`).relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).on_size_change((size) => this.measured(id, size))
+    return this.outer(`plan-${id}`).on_size_change((size) => this.measured(id, size))
       .on_mouse_down("left", (e, cx) => { this.place.task = id; this.list.focus(); this.menu = null; if (e.click_count === 2) this.show(cx, id); cx.notify(); })
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.planActions(id); cx.notify(); })
-      .children(this.lines(row, t))
       .child(this.surface(row, t)
-        .child(div().id(`dot-${id}`).w(14).h(28).flex_none().flex().items_center().justify_center().tooltip(item.done ? "Finished in the plan" : "Open in the plan").child(this.dot(item, t, { mine, busy: this.slow && this.acting.has(id) })))
-        .child(v_flex().flex_1().min_w(0).py(5)
-          .child(div().w_full().min_w(0).line_height("18px").text_color(item.done ? t.dim : t.foreground).child(item.title))
-          .when(facts.length > 0, (el) => el.child(h_flex().id(`text-${id}`).min_w(0).gap(7).items_center().overflow_hidden().cursor_pointer().text_size(11.5).line_height("17px").text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
-            .on_click((_e, cx) => { this.list.focus(); this.show(cx, id); }).children(facts))))
-        .child(h_flex().h(28).flex_none().gap(6).items_center()
-          .when(item.kids.length > 0, (el) => el.child(this.pill(`${finished}/${open + finished}`, t)))
-          .child(mine ? this.letter(`mine-${id}`, mine.space, t).tooltip(`A task in ${mine.space.name}. Go to it`).cursor_pointer().hover((s) => s.opacity(0.75)).on_mouse_down("left", stop).on_click((_e, cx) => this.adopt(cx, id))
-            : this.tools(row, item.done ? div().size(20).flex_none() : this.tool(`make-${id}`, "plus", "Make it a task", t, (cx) => { this.place.task = id; this.list.focus(); this.adopt(cx, id); cx.notify(); })))))
+        .child(div().id(`dot-${id}`).w(BOX).h(28).flex_none().flex().items_center().justify_center().tooltip(item.done ? "Finished in the plan" : "Open in the plan").child(this.dot(item, t, { mine, busy: this.slow && this.acting.has(id) })))
+        .child(this.says(div().text_color(item.done ? t.dim : t.foreground).child(item.title), side, facts.length ? [h_flex().id(`text-${id}`).min_w(0).gap(7).items_center().overflow_hidden().cursor_pointer().text_size(11.5).line_height("17px").text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
+          .on_click((_e, cx) => { this.list.focus(); this.show(cx, id); }).children(facts)] : [])))
+      .children(this.lines(row, t))
       .when(row.kids > 0, (el) => el.child(this.arrow(row, t)));
   }
 
@@ -2615,8 +2668,14 @@ export default class Herdbook extends View {
       .child(div().min_w(0).truncate().child(`waits for ${more ? others[0] : others.join(", ")}${more}`));
   }
 
+  // Wider than a checkbox, and in the middle of where one would be. So the name
+  // after it starts where a title does.
+  badge() { return div().size(18).mx((BOX - 18) / 2).flex_none().flex().items_center().justify_center().rounded(5); }
+
+  // The same place where there is no mark: names start where titles do.
+  unmarked() { return div().size(BOX).flex_none(); }
   letter(id, space, t) {
-    return div().id(id).size(18).flex_none().flex().items_center().justify_center().rounded(5).bg(this.color(space) ?? t.dim).text_size(10.5).font_semibold().text_color("#ffffff").child(initial(space.name));
+    return this.badge().id(id).bg(this.color(space) ?? t.dim).text_size(10.5).font_semibold().text_color("#ffffff").child(initial(space.name));
   }
 
   // What a row offers where the pointer is. Its place is always kept, so
@@ -2642,14 +2701,14 @@ export default class Herdbook extends View {
   group(row, t, first) {
     const { id } = row;
     const { space } = this.place;
-    return h_flex().id(`head-${id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8)).on_size_change((size) => this.measured(id, size))
+    return this.outer(`head-${id}`).when(!first, (el) => el.mt(8)).on_size_change((size) => this.measured(id, size))
       .when(Boolean(this.drag?.on), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
       .on_mouse_down("left", (e, cx) => { this.place.task = id; this.list.focus(); if (e.click_count === 2) this.fold(id); cx.notify(); })
-      .child(this.surface(row, t, ARROW).items_center()
-        .children(id === ASKS ? [div().size(18).flex_none().flex().items_center().justify_center().rounded(5).bg(fade(amber(t), "26")).text_size(11.5).font_bold().text_color(amber(t)).child("?")] : [])
-        .child(h_flex().flex_1().min_w(0).gap(7).items_center().when(id !== ASKS, (el) => el.pl(5)).child(div().min_w(0).truncate().font_semibold().child(row.name)).children(this.newMark(row, t, true)))
-        .child(this.pill(row.count, t))
-        .when(id === TODO && !this.closed().has(space), (el) => el.child(this.tool("add-todo", "plus", "New task", t, (cx) => this.draft(cx, { space, parent: null, after: null })))))
+      .child(this.surface(row, t).items_center()
+        .children(id === ASKS ? [this.badge().bg(fade(amber(t), "26")).text_size(11.5).font_bold().text_color(amber(t)).child("?")] : [this.unmarked()])
+        .child(h_flex().flex_1().min_w(0).gap(7).items_center().child(div().min_w(0).truncate().font_semibold().child(row.name)).children(this.newMark(row, t, true)))
+        .when(id === TODO && !this.closed().has(space), (el) => el.child(this.tool("add-todo", "plus", "New task", t, (cx) => this.draft(cx, { space, parent: null, after: null }))))
+        .child(this.pill(row.count, t)))
       .when(row.kids > 0, (el) => el.child(this.arrow(row, t)));
   }
 
@@ -2662,20 +2721,20 @@ export default class Herdbook extends View {
   }
 
   more(row, t) {
-    return h_flex().id("more").w_full().flex_none().pl(gutter(0)).pr(6).on_size_change((size) => this.measured(row.id, size))
+    return this.outer("more").on_size_change((size) => this.measured(row.id, size))
       .when(Boolean(this.drag?.on), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, row.id)))
       .child(this.surface(row, t).items_center().cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => { this.list.focus(); this.moreDone(); cx.notify(); })
-        .child(div().pl(24).text_color(t.muted).child(`Show ${row.count} more`)));
+        .child(div().pl(BOX + GAP).text_color(t.muted).child(`Show ${row.count} more`)));
   }
 
   space(row, t, first) {
     const { to, on: dragging } = this.drag ?? {};
     const space = this.spaces.find((s) => s.id === row.id);
-    return h_flex().id(`space-${row.id}`).relative().w_full().flex_none().items_center().pl(LEAD).pr(6).when(!first, (el) => el.mt(8))
+    return this.outer(`space-${row.id}`).when(!first, (el) => el.mt(8))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, row.id)))
       .on_mouse_down("left", (_e, cx) => { if (!row.only) this.place.task = row.id; this.list.focus(); cx.notify(); })
-      .child(this.surface(row, t, row.only ? 0 : ARROW).items_center().when(row.gone, (el) => el.opacity(0.55))
-        .children(row.only ? [div().pl(5).font_semibold().child(row.name)] : [
+      .child(this.surface(row, t).items_center().when(row.gone, (el) => el.opacity(0.55))
+        .children(row.only ? [this.unmarked(), div().font_semibold().child(row.name)] : [
           this.letter(`letter-${row.id}`, space, t),
           div().id(`go-${row.id}`).min_w(0).truncate().font_semibold().cursor_pointer().hover((s) => s.opacity(0.75)).tooltip(`Only ${row.name}`).on_mouse_down("left", stop)
             .on_click((_e, cx) => { this.list.focus(); this.go(cx, { scope: "space", space: row.id }); }).child(row.name),
@@ -2683,8 +2742,8 @@ export default class Herdbook extends View {
         .children(this.newMark(row, t, true))
         .when(row.gone, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child("closed")))
         .child(div().flex_1())
-        .child(this.pill(row.count, t))
-        .when(!row.gone, (el) => el.child(this.tool(`add-${row.id}`, "plus", "New task", t, (cx) => this.draft(cx, { space: row.id, parent: null, after: null })))))
+        .when(!row.gone, (el) => el.child(this.tool(`add-${row.id}`, "plus", "New task", t, (cx) => this.draft(cx, { space: row.id, parent: null, after: null }))))
+        .child(this.pill(row.count, t)))
       .when(!row.only, (el) => el.child(this.arrow(row, t)))
       .when(to?.mode === "line" && this.drawn[to.after]?.id === row.id, (el) => el.child(this.mark(to, t)));
   }
@@ -2694,10 +2753,11 @@ export default class Herdbook extends View {
     // By status, nothing around it says where it goes.
     const parent = this.flat() && draft.parent && this.get(draft.parent)?.task.title;
     const where = !this.flat() ? null : parent ? `Under ${parent}` : this.place.scope !== "space" ? `In ${this.spaces.find((s) => s.id === draft.space)?.name}` : null;
-    return h_flex().id("draft").relative().w_full().flex_none().items_start().pl(gutter(row.depth)).pr(6).children(this.lines(row, t))
-      .child(h_flex().flex_1().min_w(0).min_h(30).items_start().ml(-5).mr(-3).pl(7).pr(7).gap(8).rounded(8).border_1().border_color(fade(t.accent, "99")).bg(fade(t.accent, "2e"))
+    return this.outer("draft")
+      .child(h_flex().flex_1().min_w(0).min_h(30).items_start().pl(gutter(row.depth) - EDGE - 1).pr(6).gap(GAP).rounded(8).border_1().border_color(fade(t.accent, "99")).bg(fade(t.accent, "2e"))
         .child(div().h(28).flex_none().flex().items_center().child(this.checkbox({ status: "todo" }, t)))
-        .child(v_flex().flex_1().min_w(0).child(this.fields(t)).when(Boolean(where), (el) => el.child(div().pb(5).truncate().text_size(11.5).line_height("17px").text_color(t.muted).child(where ?? "")))));
+        .child(v_flex().flex_1().min_w(0).child(this.fields(t)).when(Boolean(where), (el) => el.child(div().pb(5).truncate().text_size(11.5).line_height("17px").text_color(t.muted).child(where ?? "")))))
+      .children(this.lines(row, t));
   }
 
   // Below the last task, where the next one goes. Its field opens in this
@@ -2709,8 +2769,8 @@ export default class Herdbook extends View {
   }
 
   newLine(space, label, t) {
-    return h_flex().id("new-line").w_full().flex_none().pl(gutter(0)).pr(6).on_size_change((size) => this.measured("add", size))
-      .child(h_flex().id("another").flex_1().min_w(0).h(30).items_center().ml(-5).mr(-3).pl(8).pr(8).gap(8).rounded(8).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+    return this.outer("new-line").on_size_change((size) => this.measured("add", size))
+      .child(h_flex().id("another").flex_1().min_w(0).h(30).items_center().pl(gutter(0) - EDGE).pr(7).gap(GAP).rounded(8).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", stop).on_click((_e, cx) => this.draft(cx, { space, parent: null, after: null }))
         .child(icon("plus", 14, t.muted)).child(div().flex_1().min_w(0).truncate().child(label)));
   }
@@ -2720,7 +2780,7 @@ export default class Herdbook extends View {
   waiting(t) {
     const rows = [[0, 170], [1, 130], [1, 190], [2, 110], [0, 150], [0, 200], [1, 120]];
     return v_flex().id("waiting").flex_1().accessibility_label("Loading tasks").pt(6)
-      .children(rows.map(([depth, width]) => h_flex().h(30).flex_none().pl(gutter(depth) + 3).gap(8).items_center().child(this.bar(14, t, 14)).child(this.bar(width, t, 10))));
+      .children(rows.map(([depth, width]) => h_flex().h(30).flex_none().pl(gutter(depth)).gap(GAP).items_center().child(this.bar(BOX, t, BOX)).child(this.bar(width, t, 10))));
   }
 
   message(t, title, lines, ...buttons) {
@@ -3158,7 +3218,7 @@ export default class Herdbook extends View {
     let before = this.range.above; // it is in view, so only those in view are added up
     for (let i = this.range.from; i < this.range.to && this.drawn[i] !== row; i++) before += this.range.heights[i];
     const up = before - this.scroll.offset().y > (this.height || 600) / 2;
-    return Popup.new(`${by}-menu`, div().w(1).h(0)).absolute().left(gutter(row.depth) + 16).when(up, (el) => el.top(2)).when(!up, (el) => el.bottom(2)).anchor(up ? "bottom_left" : "top_left")
+    return Popup.new(`${by}-menu`, div().w(1).h(0)).absolute().left(gutter(row.depth) + BOX).when(up, (el) => el.top(2)).when(!up, (el) => el.bottom(2)).anchor(up ? "bottom_left" : "top_left")
       .content(this.menuBox(by, up, t, this.pickBox(t)));
   }
 
@@ -3175,7 +3235,7 @@ export default class Herdbook extends View {
   // `used`: what else is on it.
   rowLabels(row, labels, used, t) {
     if (!labels.length) return [];
-    const { shown, rest } = fitLabels(labels, this.width / this.zoom() - gutter(row.depth) - 150 - used);
+    const { shown, rest } = fitLabels(labels, this.across(row) - 16 - used);
     return [
       ...shown.map((name, i) => this.labelPill(`label-${row.id}-${i}`, name, t)),
       ...(rest.length ? [div().id(`labels-${row.id}`).flex_none().text_color(t.muted).tooltip(rest.join(", ")).child(`+${rest.length}`)] : []),
@@ -3260,7 +3320,7 @@ export default class Herdbook extends View {
           cx.notify();
         })
         .children([this.another(rows, t)].filter(Boolean))
-        .when(plan && !this.finding, (el) => el.child(h_flex().pl(LEAD + 9).py(10).text_size(12).child(this.link("finished", `${this.planDone ? "Hide" : "Show"} finished rows`, t, () => this.toggleDone(true))))));
+        .when(plan && !this.finding, (el) => el.child(h_flex().pl(LEAD + BOX + GAP).py(10).text_size(12).child(this.link("finished", `${this.planDone ? "Hide" : "Show"} finished rows`, t, () => this.toggleDone(true))))));
   }
 
   // Where the plan on screen comes from.
