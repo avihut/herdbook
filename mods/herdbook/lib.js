@@ -2,6 +2,15 @@
 // tests/panel.test.js can check it. `spaces` is what `herdbook list --all`
 // prints; `live` is what Herdr says about its own spaces.
 
+// How long the panel waits for what may never come, in ms. Herdr ends a command
+// after 30 s, so by LOST it has forgotten one that hasn't come back.
+export const LOST = 40_000;
+// Herdr stops what keeps it busy for about a second, and then nothing after it
+// runs: no catch, no finally, and not what waited for it. Work that waits for
+// nothing is through at once, so if it isn't by then, it was stopped.
+export const STOPPED = 10_000;
+export const GONE = LOST + STOPPED;
+
 // ---- Herdr's spaces
 
 // What `herdbook spaces --sync` takes. Herdr keeps which space is inside which

@@ -739,6 +739,158 @@ test("what Herdr forgets holds nothing up", async () => {
   assert.ok(await until(/After/, 1000), "the list is read again, as it may have been done");
 });
 
+// As Herdr does on a busy computer: the command comes back, but what waited for
+// it is stopped, and nothing after that runs.
+function stopNext() {
+  let back = false;
+  panel.call = async (...args) => {
+    delete panel.call;
+    await panel.call(...args);
+    back = true;
+    return new Promise(() => {});
+  };
+  return () => back;
+}
+
+test("what Herdr stops halfway holds nothing up either", async () => {
+  const sleep = setTimeout; // stays real: so does the command
+  const wait = async (what) => {
+    for (let i = 0; i < 2000 && !what(); i++) await new Promise((go) => sleep(go, 2));
+    assert.ok(what(), String(what));
+  };
+  const [first, second] = ["First", "Second"].map((title) => JSON.parse(cli("--space", "s2", "add", title)).id);
+  await reread();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  try {
+    const back = stopNext();
+    panel.act(now(), () => ["done", first], { id: first });
+    panel.act(now(), () => ["done", second], { id: second });
+    await wait(back);
+    mock.timers.tick(9000);
+    await new Promise((go) => setImmediate(go));
+    assert.equal(panel.busy, 2, "it gets its time");
+    assert.equal(task(second).status, "todo");
+    mock.timers.tick(1000);
+    assert.match(panel.note.text, /^Herdr stopped this halfway/);
+    assert.ok(!panel.acting.has(first), "its box isn't busy any more");
+    await wait(() => !panel.busy);
+    assert.equal(panel.slow, false);
+    assert.equal(task(second).status, "done", "the next one was waiting");
+  } finally { mock.timers.reset(); }
+  panel.render(now());
+  await settle();
+  assert.equal(panel.get(first).task.status, "done", "and the list is read again");
+});
+
+test("what is read beside it doesn't keep stopped work alive", async () => {
+  const sleep = setTimeout;
+  await withPlan(async () => {
+    await press(".", ".", ".");
+    assert.equal(panel.place.scope, "plan");
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    try {
+      const back = stopNext();
+      panel.act(now(), () => ["--space", "s2", "add", "Beside the plan"]);
+      for (let i = 0; i < 2000 && !back(); i++) await new Promise((go) => sleep(go, 2));
+      const asked = new Set();
+      for (let s = 0; s < 12 && panel.busy; s++) {
+        mock.timers.tick(1000);
+        for (const p of panel.plans.values()) p.at = 0; // it is looked at again and again
+        panel.render(now());
+        const reading = () => [...panel.plans.values()].some((p) => p.reading);
+        for (let i = 0; i < 2000 && reading(); i++) await new Promise((go) => sleep(go, 2));
+        asked.add(host.calls.filter((c) => c.includes("plan")).length);
+      }
+      assert.ok(asked.size > 5, "the plan was read all the while");
+      for (let i = 0; i < 2000 && panel.busy; i++) await new Promise((go) => sleep(go, 2));
+      assert.equal(panel.busy, 0);
+    } finally { mock.timers.reset(); }
+    await settle();
+  });
+});
+
+test("a draft that takes long to write isn't taken for stopped work", async () => {
+  const sleep = setTimeout;
+  await tasks();
+  await open();
+  editor().put(`${editor().value()}- [ ] Kept\n`);
+  const { doc, host: files } = panel.txt;
+  const { write } = files;
+  let go;
+  files.write = async (...args) => { await new Promise((done) => (go = done)); return write(...args); };
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  try {
+    panel.leaveText(now());
+    panel.act(now(), () => ["--space", "s2", "add", "After it"]);
+    for (let i = 0; i < 500 && !go; i++) await new Promise((next) => sleep(next, 2));
+    for (let i = 0; i < 3; i++) {
+      mock.timers.tick(10_000);
+      await new Promise((next) => sleep(next, 2));
+    }
+    assert.equal(panel.busy, 2, "what comes next waits for it");
+    go();
+    for (let i = 0; i < 2000 && panel.busy; i++) await new Promise((next) => sleep(next, 2));
+    assert.equal(panel.busy, 0);
+  } finally { mock.timers.reset(); files.write = write; go?.(); }
+  await settle();
+  assert.match(readFileSync(doc.draft, "utf8"), /Kept/);
+  assert.match(picture(), /After it/);
+});
+
+test("a command that takes its time isn't taken for stopped", async () => {
+  const sleep = setTimeout;
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  try {
+    host.deaf = true;
+    panel.act(now(), () => ["add", "Slow"]);
+    await new Promise((go) => sleep(go, 1));
+    for (let i = 0; i < 3; i++) {
+      mock.timers.tick(10_000);
+      await new Promise((go) => sleep(go, 1));
+      assert.equal(panel.busy, 1);
+    }
+    mock.timers.tick(10_000);
+    await new Promise((go) => sleep(go, 1));
+    assert.match(panel.note.text, /didn't say what became of it/, "the limit for commands is another one");
+  } finally { mock.timers.reset(); host.deaf = false; }
+});
+
+test("a new task is there once if Herdr stops what saves it", async () => {
+  const sleep = setTimeout;
+  await press("enter");
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  try {
+    const back = stopNext();
+    panel.field.type("Only once\n");
+    for (let i = 0; i < 2000 && !back(); i++) await new Promise((go) => sleep(go, 2));
+    mock.timers.tick(10_000);
+  } finally { mock.timers.reset(); }
+  await settle();
+  assert.equal(panel.rows().filter((r) => r.task?.title === "Only once").length, 1);
+  assert.deepEqual(panel.adding, []);
+});
+
+test("a plan and a history that Herdr stopped reading are read again", async () => {
+  await withPlan(async () => {
+    cli("--space", "s2", "add", "Mine");
+    await reread();
+    const plan = [...panel.plans.values()][0];
+    Object.assign(plan, { reading: true, at: Date.now() - 49_000 });
+    panel.render(now());
+    await new Promise((go) => setImmediate(go));
+    assert.ok([...panel.plans.values()].includes(plan), "it gets its time");
+    plan.at -= 2000;
+    await settle();
+    assert.ok([...panel.plans.values()].every((p) => !p.reading && p.groups.length));
+    fence();
+    await press("z");
+    assert.equal(panel.place.open, "history");
+    Object.assign(panel.hist, { reading: true, asked: Date.now() - 51_000, entries: null, stale: false });
+    await settle();
+    assert.match(words(), /Add “Mine”/);
+  });
+});
+
 test("a list that Herdr forgets to read is read again", async () => {
   const passed = async (ms) => {
     for (let i = 0; i < 5; i++) await new Promise((go) => setImmediate(go));
@@ -4348,6 +4500,16 @@ async function tasks() {
   return { a, b, b1 };
 }
 const open = async () => { await press("shift-e"); await previewed(); };
+
+test("a list as text can be saved after Herdr stopped its preview", async () => {
+  await tasks();
+  await open();
+  Object.assign(panel.txt.doc, { asking: true, asked: Date.now() - 51_000, again: false });
+  await put((text) => text.replace("] A ", "] A, renamed "));
+  assert.match(preview(), /1 renamed/);
+  await press("cmd-enter");
+  assert.match(picture(), /^A, renamed\*? /);
+});
 
 test("⇧E shows the list as a checklist, and saving it is one change that ⌘Z takes back", async () => {
   const { a, b1 } = await tasks();

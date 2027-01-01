@@ -3,7 +3,7 @@
 // a task's text is, in the pane or in place of the list.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { initial, spaceIn } from "./lib.js";
+import { GONE, initial, spaceIn } from "./lib.js";
 
 export const HISTORY = "history"; // where a task's id goes, for what is open
 
@@ -161,7 +161,10 @@ export const historyMethods = {
 
   historyTick(cx) {
     const h = this.hist;
-    if (h.reading) return;
+    if (h.reading) {
+      if (Date.now() - h.asked < GONE) return;
+      h.stale = true;
+    }
     if (h.stale) return this.readHistory(cx);
     if (h.done || h.error || !h.entries) return;
     // The older ones are read before the end is reached.
@@ -173,6 +176,7 @@ export const historyMethods = {
   readHistory(cx, more = false) {
     const h = this.hist;
     h.reading = true;
+    h.asked = Date.now();
     if (!more) h.stale = false;
     cx.spawn(async (cx) => {
       try {

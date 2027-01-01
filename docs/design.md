@@ -62,6 +62,8 @@ Called by a mod inside Herdr, an action on a short list takes 20 ms, and the pan
 
 On a very busy computer, Herdr can start a command and never say what became of it. After 40 seconds the panel stops waiting for that one, says so, and reads the list, as it may have been done. Without this, everything after it would wait forever.
 
+Herdr also stops a mod that keeps it busy for about a second, which a busy computer makes more likely. Then nothing after that runs, no `catch` and no `finally`, and what waited for it waits forever. So work that waits for no command and no file has 10 seconds. After that the panel goes on with what comes next, and reads the list again. What only reads, such as the plan, the history and the preview of a text, is asked for again after 50 seconds.
+
 ## Tasks
 
 | Field | Values | In the list |

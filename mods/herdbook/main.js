@@ -9,7 +9,7 @@ import { BIN, DIR } from "./config.js";
 import { HISTORY, historyMethods, historyState } from "./history.js";
 import { textMethods, textState } from "./text.js";
 import { wholeMethods, wholeState } from "./whole.js";
-import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, numberWidth, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, GONE, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, LOST, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, numberWidth, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, STOPPED, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -34,7 +34,6 @@ const SLOW = 200; // ms: what takes longer shows that it is going on
 const RECENT = 600_000; // ms: for so long, what is dropped lands where the cursor was
 const RETRY = 3000; // ms: until what failed is tried again
 const MANY = 30; // tasks in the menu of `w`: beyond that, type to find them
-const LOST = 40_000; // ms: Herdr ends a command after 30 s, so by then it has forgotten this one
 const UNHEARD = 60_000; // ms: until the list is read again, should Herdr have forgotten to tell of a change
 const RUN = 10_000; // ms: changes with shorter pauses than this are undone together
 const LATE = 3_600_000; // ms: after this, nobody wonders any more which task an agent meant
@@ -231,8 +230,8 @@ export default class Herdbook extends View {
     this.shut();
     this.commit(cx, false);
     if (this.writing) this.list.focus(); // or a pane that stays would have its keys in a field that is gone
-    this.queue(cx, async () => {
-      await this.writeDraft().catch(() => {});
+    this.queue(cx, async (_cx, wait) => {
+      await wait(this.writeDraft()).catch(() => {});
       if (this.note === note || !this.note?.bad) run("pane.close", { pane });
     });
   }
@@ -544,10 +543,10 @@ export default class Herdbook extends View {
   read(cx, sync) {
     if (sync) this.synced = sync;
     this.stale = false;
-    this.queue(cx, async (cx) => {
+    this.queue(cx, async (cx, wait) => {
       try {
-        if (sync) await this.call(cx, ["spaces", "--sync", sync]);
-        const list = await this.call(cx, ["list", "--all"]);
+        if (sync) await this.call(cx, ["spaces", "--sync", sync], wait);
+        const list = await this.call(cx, ["list", "--all"], wait);
         const can = this.take(list.spaces);
         if (can) this.tell(cx, can);
         this.error = null;
@@ -601,10 +600,11 @@ export default class Herdbook extends View {
     const { top, key } = this.source(place.open) ?? {};
     for (const id of new Set([this.members()[0].id, top ?? this.members()[0].id])) {
       const had = this.plans.get(id);
-      if (had?.reading) continue;
+      const old = Date.now() - had?.at;
+      if (had?.reading && old < GONE) continue;
       const folders = planFolders(project(this.spaces, id), spaces());
       const shown = id === top || place.scope === "plan";
-      if (had && had.folders === folders.join("\n") && Date.now() - had.at < (shown ? FRESH : 6 * FRESH)) continue;
+      if (had && !had.reading && had.folders === folders.join("\n") && old < (shown ? FRESH : 6 * FRESH)) continue;
       this.readPlan(cx, id, folders);
     }
     if (place.scope === "plan" && this.plan()?.groups === null) {
@@ -617,7 +617,7 @@ export default class Herdbook extends View {
 
   readPlan(cx, top, folders) {
     const had = this.plans.get(top);
-    const now = { ...had, folders: folders.join("\n"), from: folders.flatMap((f) => ["--repo", f]), at: Date.now() };
+    const now = { ...had, reading: false, folders: folders.join("\n"), from: folders.flatMap((f) => ["--repo", f]), at: Date.now() };
     this.plans.set(top, { ...now, reading: true });
     cx.spawn(async (cx) => {
       await null; // a draw started this
@@ -903,10 +903,10 @@ export default class Herdbook extends View {
     this.target = this.place.task;
   }
 
-  async call(cx, args) {
+  async call(cx, args, wait = (what) => within(cx, LOST, what)) {
     let r;
     try {
-      r = await within(cx, LOST, exec(BIN, [...(DIR ? ["--dir", DIR] : []), "--as", "you", "--json", ...args]));
+      r = await wait(exec(BIN, [...(DIR ? ["--dir", DIR] : []), "--as", "you", "--json", ...args]));
     } catch (e) {
       if (e?.lost) throw e;
       const text = String(e?.message ?? e);
@@ -918,10 +918,14 @@ export default class Herdbook extends View {
     return out;
   }
 
-  // Runs `work` when everything asked for before it is through.
-  queue(cx, work) {
+  // Runs `work` when everything asked for before it is through. If Herdr stops
+  // it halfway, `stopped` is called, and what comes after it goes on. Whatever
+  // `work` waits for goes through the `wait` it is given, which has a limit too:
+  // only work that waits for nothing can be known to be stopped.
+  queue(cx, work, stopped) {
     const before = this.turn;
-    let done;
+    let done, timer, heard;
+    let waits = 0;
     this.turn = new Promise((go) => (done = go));
     this.busy++;
     this.since ??= Date.now();
@@ -930,17 +934,31 @@ export default class Herdbook extends View {
       this.slow = true;
       cx.notify();
     });
+    const end = (cx) => {
+      if (!done) return;
+      timer.cancel();
+      done();
+      done = null;
+      this.busy--;
+      this.since = this.busy ? Date.now() : null;
+      if (!this.busy) this.slow = false;
+      cx.notify();
+    };
+    const look = (cx) => {
+      if (waits || Date.now() - heard < STOPPED) return void (timer = cx.timer.after(STOPPED, look));
+      this.stale = true; // what it did is in the list
+      stopped?.(cx);
+      end(cx);
+    };
     cx.spawn(async (cx) => {
       await before;
-      try {
-        await work(cx);
-      } finally {
-        done();
-        this.busy--;
-        this.since = this.busy ? Date.now() : null;
-        if (!this.busy) this.slow = false;
-        cx.notify();
-      }
+      heard = Date.now();
+      timer = cx.timer.after(STOPPED, look);
+      const wait = (what) => {
+        waits++;
+        return within(cx, LOST, Promise.resolve(what)).finally(() => { waits--; heard = Date.now(); });
+      };
+      try { await work(cx, wait); } finally { end(cx); }
     });
   }
 
@@ -990,11 +1008,11 @@ export default class Herdbook extends View {
   // before it did. Null: there is nothing to do.
   act(cx, make, { id, saved, done, fail, quiet } = {}) {
     if (id) this.acting.add(id);
-    this.queue(cx, async (cx) => {
+    this.queue(cx, async (cx, wait) => {
       try {
-        const args = await make(cx);
+        const args = await wait(make(cx));
         if (!args) return;
-        const r = await this.call(cx, ["--with-list", ...args.map((a) => this.real(a))]);
+        const r = await this.call(cx, ["--with-list", ...args.map((a) => this.real(a))], wait);
         saved?.(r);
         const can = this.take(r.spaces);
         if (r.change) {
@@ -1011,6 +1029,10 @@ export default class Herdbook extends View {
       } finally {
         this.acting.delete(id);
       }
+    }, (cx) => {
+      this.acting.delete(id);
+      fail?.();
+      this.tell(cx, "Herdr stopped this halfway. Look at the list to see whether it was done", { bad: true });
     });
   }
 

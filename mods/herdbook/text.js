@@ -4,7 +4,7 @@
 // would do. No drawing goes through the whole text or list.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { previewOf, titleEnd } from "./lib.js";
+import { GONE, previewOf, titleEnd } from "./lib.js";
 
 const KEEP = 500; // ms: what is typed is in the draft's file at most this much later
 const REST = 250; // ms: typing has rested, so the preview is asked for
@@ -64,9 +64,9 @@ export const textMethods = {
     this.txt.doc = doc;
     this.menu = this.note = null;
     localStorage.setItem("text", JSON.stringify({ space, at }));
-    this.queue(cx, async (cx) => {
+    this.queue(cx, async (cx, wait) => {
       try {
-        const r = await this.call(cx, ["--space", space, "edit", "--open", ...(this.hideDone ? ["--hide-done"] : [])]);
+        const r = await this.call(cx, ["--space", space, "edit", "--open", ...(this.hideDone ? ["--hide-done"] : [])], wait);
         if (this.txt.doc !== doc) return;
         Object.assign(doc, { draft: r.draft, base: r.base, value: r.text, saved: r.text, given: r.resumed ? null : r.text, loading: false });
         const editor = this.editorFor();
@@ -115,12 +115,12 @@ export const textMethods = {
     if (doc.loading || doc.saving) return;
     const keep = dirty(doc);
     if (keep) this.txt.unsaved.add(doc.space);
-    this.queue(cx, async (cx) => {
+    this.queue(cx, async (cx, wait) => {
       try {
-        await this.writeDraft(doc);
+        await wait(this.writeDraft(doc));
         if (keep) return this.txt.unsaved.add(doc.space);
         doc.gone = true;
-        await this.call(cx, ["--space", doc.space, "edit", "--discard"]);
+        await this.call(cx, ["--space", doc.space, "edit", "--discard"], wait);
       } catch (e) {
         this.tell(cx, `The text can't be kept: ${e.message}`, { bad: true });
       }
@@ -136,10 +136,10 @@ export const textMethods = {
       if (this.writing === editor) this.list.focus();
     }
     this.txt.unsaved.delete(space);
-    this.queue(cx, async (cx) => {
+    this.queue(cx, async (cx, wait) => {
       try {
-        await open?.chain; // or a write on its way would bring the draft back
-        await this.call(cx, ["--space", space, "edit", "--discard"]);
+        await wait(open?.chain); // or a write on its way would bring the draft back
+        await this.call(cx, ["--space", space, "edit", "--discard"], wait);
         if (said) this.tell(cx, "Threw the unsaved text away");
       } catch (e) {
         this.tell(cx, e.message, { bad: true });
@@ -208,8 +208,9 @@ export const textMethods = {
   askText(cx) {
     const { doc } = this.txt;
     if (!doc || doc.loading) return;
-    if (doc.asking) return (doc.again = true);
+    if (doc.asking && Date.now() - doc.asked < GONE) return (doc.again = true);
     doc.asking = true;
+    doc.asked = Date.now();
     cx.spawn(async (cx) => {
       await null; // a draw may have started this
       try {
