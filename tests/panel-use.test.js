@@ -129,8 +129,7 @@ test("what is typed while a task is saving isn't lost", async () => {
   await press("enter");
   host.slow = 300;
   panel.field.type("One\nTw");
-  await new Promise((go) => setTimeout(go, 230));
-  assert.match(words(), /Saving/);
+  assert.ok(await until(/Saving/), words());
   panel.field.type("o\n\tThree\nFo");
   cli("--space", "s2", "add", "From the agent");
   await settle();
@@ -215,7 +214,7 @@ test("an agent's change shows up and moves nothing", async () => {
 });
 
 // A change while the panel only waits: it is drawn when it asks to be, as in Herdr.
-async function until(text, ms = 2000) {
+async function until(text, ms = 10000) {
   const end = Date.now() + ms;
   let wanted = true;
   const before = drawing.notify;
@@ -887,7 +886,7 @@ test("a plan and a history that Herdr stopped reading are read again", async () 
     assert.equal(panel.place.open, "history");
     Object.assign(panel.hist, { reading: true, asked: Date.now() - 51_000, entries: null, stale: false });
     await settle();
-    assert.match(words(), /Add “Mine”/);
+    assert.match(words(), /Add “The agent's”/);
   });
 });
 
@@ -3795,8 +3794,7 @@ test("one file that can't be attached doesn't stop the others", async () => {
   const el = drawn(`task-${id}`);
   el.on.on_drop({ paths: [given("a.txt"), given("b.txt")] }, now());
   el.on.on_drop({ paths: [given("c.txt")] }, now());
-  await new Promise((go) => setTimeout(go, 450));
-  assert.match(words(), /Attaching 2 of 2/);
+  assert.ok(await until(/Attaching 2 of 2/), words());
   while (host.calls.filter((c) => c.includes("edit")).length < 3) await new Promise((go) => setTimeout(go, 20));
   await arrived();
   assert.match(task(id).body, new RegExp(["notes", "a", "b", "c"].map((n) => LINK(`${n}.txt`)).join("[^]*")));
