@@ -920,7 +920,7 @@ export function age(at, now) {
 }
 
 // "Finish “X”" happened: "Finished “X”".
-const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Park: "Parked", Drop: "Dropped", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept", Label: "Labeled", Take: "Took", Go: "Went" };
+const PAST = { Add: "Added", Finish: "Finished", Start: "Started", Stop: "Stopped", Reopen: "Reopened", Park: "Parked", Drop: "Dropped", Edit: "Changed", Assign: "Assigned", Make: "Made", Move: "Moved", Delete: "Deleted", Ask: "Asked", Answer: "Answered", Keep: "Kept", Label: "Labeled", Take: "Took", Go: "Went", Tick: "Ticked", Untick: "Unticked", Remove: "Removed", Clear: "Cleared" };
 export const past = (label) => label.replace(/^Change (the|what)/, "Changed $1").replace(/^\w+/, (w) => PAST[w] ?? w);
 
 // What an agent goes by: its space, "/", and the name of its pane, else of its
@@ -993,6 +993,71 @@ export function pieces(body) {
   return out;
 }
 
+// A line, or several, less the room it has in front as part of a list.
+const outdent = (line, by) => {
+  let i = 0;
+  for (let left = by; left > 0 && /[ \t]/.test(line[i] ?? ""); i++) left -= line[i] === "\t" ? 4 : 1;
+  return line.slice(i);
+};
+
+// Where the check is by now that said this, or -1. The command looks for it in
+// the same way: `find` in src/checks.rs.
+export function checkAt(checks, n, says) {
+  const same = (checks ?? []).flatMap((c, i) => (c.text === says ? [i] : []));
+  return same.length === 1 ? same[0] : same.includes(n) ? n : -1;
+}
+
+// A text in the parts it is drawn in, when it has checks: each check by itself,
+// each heading that has some right below it, and what is written between them.
+// Which lines are checks, only the command says.
+export function portions(body, checks) {
+  if (!checks?.length) return [{ text: body }];
+  const lines = body.split("\n");
+  const heads = new Map();
+  for (const { head } of checks) if (head !== undefined) heads.set(head, null);
+  const out = [];
+  let from = 0;
+  const put = (to) => {
+    let some = lines.slice(from, to);
+    // What goes on below a nested check is still indented, and four blanks would
+    // make code of it.
+    const on = out.at(-1)?.check ? some.findIndex((l) => l.trim() && !/^\s/.test(l)) : 0;
+    const inner = some.slice(0, on < 0 ? undefined : on).filter((l) => l.trim());
+    const by = Math.min(...inner.map((l) => /^\s*/.exec(l)[0].replace(/\t/g, "    ").length));
+    if (inner.length) some = some.map((l, i) => (on < 0 || i < on ? outdent(l, by) : l));
+    const text = some.join("\n").replace(/^(?:\s*\n)+|\s+$/g, "");
+    if (text) out.push({ text });
+    from = to;
+  };
+  const write = (to) => {
+    for (let i = from; i < to; i++) {
+      if (!heads.has(i)) continue;
+      put(i);
+      const under = checks.filter((c) => c.head === i);
+      out.push({ text: lines[i].trim(), head: true, checks: under });
+      from = i + 1;
+    }
+    put(to);
+  };
+  checks.forEach((check, n) => {
+    write(check.line);
+    // A picture in its line comes below it, with its caption left in its place.
+    const own = check.text.match(shown) ?? [];
+    const said = (from, to) => lines.slice(from, to).map((l) => outdent(l, check.inside));
+    const tidy = (some) => some.join("\n").replace(/^(?:\s*\n)+|\s+$/g, "");
+    const { notes = [] } = check;
+    const ends = [...notes.map((note) => note.line), check.end];
+    const rest = [...own, ...(own.length ? [""] : []), ...said(check.line + 1, ends[0])];
+    // Each note, and what the text goes on with after it.
+    const more = notes.map((note, i) => ({ note, text: tidy(said(note.end, ends[i + 1])) }));
+    const says = own.length ? check.text.replace(shown, "").replace(/\s+/g, " ").trim() || check.text.replace(shown, "$1").trim() : check.text;
+    out.push({ check, n, says: says || "Picture", text: rest.join("\n").trimEnd(), ...(more.length ? { more } : {}) });
+    from = check.end;
+  });
+  write(lines.length);
+  return out;
+}
+
 // The size it is drawn in: as large as it is, if there is room.
 export function fitted({ width, height }, room, most) {
   const k = Math.min(1, room / width, most / height);
@@ -1001,7 +1066,7 @@ export function fitted({ width, height }, room, most) {
 
 // The first line of a text, without its Markdown marks.
 export const firstLine = (body) =>
-  (body ?? "").split("\n").map((l) => l.replace(captions, "$1").replace(/\[([^\[\]]+)\]\([^\s()]+\)/g, "$1").replace(/^[\s#>*+-]+|[*_`]+/g, "").trim()).find(Boolean) ?? "";
+  (body ?? "").split("\n").map((l) => l.replace(captions, "$1").replace(/\[([^\[\]]+)\]\([^\s()]+\)/g, "$1").replace(/^[\s#>*+-]+(?:\[[ xX]\]\s)?|[*_`]+/g, "").trim()).find(Boolean) ?? "";
 
 // Takes every image apart into "!" and a link, since showing one may fetch it.
 // Only the two characters that start one matter, not where it leads: whoever

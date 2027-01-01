@@ -123,6 +123,7 @@ const manyGone = { summary: "41 removed", changes: Array.from({ length: 41 }, (_
 export function set(view, name) {
   live.shared["herdbook.held"] = {};
   live.shared["herdbook.unsent"] = {};
+  live.shared["herdbook.remarks"] = {};
   live.shared["herdbook.marks"] = {};
   if (look[name]) return look[name](view);
   Object.assign(view.txt, { doc: null, unsaved: new Set(), restore: null });
@@ -134,9 +135,11 @@ export function set(view, name) {
     lingering: null, dotted: new Map(), // no mark fades out from the state before
     kept: {}, read() {}, checkPlans() {}, // nothing is read while these are drawn
     listening: new Set(),
+    check: null, ticking: new Map(), noting: null, penned: new Map(), over: null,
   });
   view.query.set_value("");
-  Object.assign(view, { pair: undefined, saying: null, writing: false, wanted: null });
+  // The pane is always in a tab, and remembers what it shows there.
+  Object.assign(view, { pair: states[name] ? undefined : "here", saying: null, writing: false, wanted: null });
   (states[name] ?? pane[name])(view);
 }
 
@@ -393,6 +396,7 @@ export const states = {
   "the view menu": (v) => { withNested(v); v.viewMenu(); },
   "the view menu, by status": (v) => { byStatus(v); v.viewMenu(); },
   "the plan's view menu": (v) => { atPlan(v); v.viewMenu(); },
+  "checks, one task in the pane": (v) => { inList(v); v.wanted = toTry.id; v.place.task = toTry.id; v.place.open = null; v.pair = "here"; },
   "questions, one of them in the pane": (v) => { withAsks(v); v.pair = "here"; },
   "answering in the panel": (v) => withAsks(v, { open: question.id }),
   "a text with links": linked,
@@ -427,7 +431,65 @@ export const states = {
 // The same for the pane beside an agent.
 const reads = (id, more) => (v) => { withAsks(v); v.wanted = id; more?.(v); };
 const also = (one, more) => reads(one.id, (v) => { v.spaces = v.spaces.map((s) => (s.id === "auth" ? { ...s, tasks: [...s.tasks, one] } : s)); more?.(v); });
+// A text with checks, and where the command finds them: a line for each, as
+// [depth, sign, done, what it says, lines below it], and what is written between.
+const listed = (title, parts) => {
+  const lines = [];
+  const checks = [];
+  let head;
+  for (const part of parts) {
+    if (typeof part === "string") {
+      if (/^#/.test(part)) head = lines.length;
+      lines.push(...part.split("\n"));
+      continue;
+    }
+    const [depth, mark, done, text, below = []] = part;
+    const line = lines.length;
+    const inside = depth * 2 + mark.length + 1;
+    const notes = below.flatMap((l, i) => {
+      const [, by, text] = /^> \*\*(.+?):\*\* (.*)$/.exec(l) ?? [];
+      return by ? [{ by: by === "You" ? "you" : by, text, line: line + 1 + i, end: line + 2 + i }] : [];
+    });
+    lines.push(`${"  ".repeat(depth)}${mark} [${done ? "x" : " "}] ${text}`, ...below.map((l) => (l ? " ".repeat(inside) + l : l)));
+    checks.push({ line, end: lines.length, depth, inside, done, text, ...(mark.length > 1 ? { mark } : {}), ...(head === undefined ? {} : { head }), ...(notes.length ? { notes } : {}) });
+  }
+  return task(title, [], { assignee: "you", created_by: "auth/builder", body: lines.join("\n"), checks });
+};
+const toTry = listed("Try the new sign-in on your phone", [
+  "The test version is on your phone already. Tick a check when it goes as it says.\n", "## Signing in\n",
+  [0, "-", true, "Signing in takes you to the last page", ["Sign out first, then open any link from a mail."]],
+  [0, "-", true, "The app asks for your face **only once**, as in [the plan](https://tokens.example/plan)"],
+  [0, "-", false, "The session ends after an hour away, and the page says so before anything you wrote there is lost", ["Lock the phone and come back after lunch:", "", "1. Open `Settings`", "2. Look at [the log](https://tokens.example/log)"]],
+  [1, "-", false, "The same on a tablet"], [1, "-", true, "And in a browser"],
+  "", "## Without a network\n", [0, "1.", false, "You can still read what was loaded", ["Turn on airplane mode."]], [0, "2.", false, "It says so, and tries again by itself", [`![The line at the foot](${shot(2, "800x288")})`]],
+  "\nIf something else is odd, write it below.",
+]);
+const withNotes = listed("Try the new sign-in on your phone", [
+  "The test version is on your phone already. Tick a check when it goes as it says.\n", "## Signing in\n",
+  [0, "-", true, "Signing in takes you to the last page", ["Sign out first, then open any link from a mail."]],
+  [0, "-", false, "The session ends after an hour away", ["Lock the phone and come back after lunch.", "> **You:** It asked me after ten minutes already.", "", "> **auth/builder:** Fixed in this morning's version. Please try it again, and look at [the log](https://tokens.example/log) if it still does."]],
+  [1, "-", false, "The same on a tablet", ["> **You:** Here it never asked, not even the next morning, and `Settings` still said that I had signed in just now."]],
+  "", "## Without a network\n", [0, "-", false, "You can still read what was loaded", ["Turn on airplane mode."]], [0, "-", false, "It says so, and tries again by itself"],
+]);
+const noting = (n, text, was = "") => (v) => {
+  v.noting = { id: withNotes.id, n, says: withNotes.checks[n].text, key: v.checkKey(withNotes.id, withNotes.checks[n], n), was };
+  v.remark.set_value(text);
+};
+const atThe = (n) => (v) => { v.check = { id: toTry.id, n }; };
+const inList = (v) => { v.spaces = v.spaces.map((s) => (s.id === "auth" ? { ...s, tasks: [toTry, listed("Go through the list for the next version", Array.from({ length: 12 }, (_, i) => [0, "-", i < 10, `Step ${i + 1}`])), ...s.tasks] } : s)); };
 export const pane = {
+  "pane: checks": also(toTry),
+  "pane: checks, the keys are at one": also(toTry, atThe(2)),
+  "pane: checks, one is on its way": also(toTry, (v) => v.ticking.set(v.checkKey(toTry.id, toTry.checks[2], 2), { on: true })),
+  "pane: checks, all of them ticked": also({ ...toTry, checks: toTry.checks.map((c) => ({ ...c, done: true })) }),
+  "pane: checks, with notes": also(withNotes),
+  "pane: a question with checks": also({ ...question, id: "qck", body: toTry.body, checks: toTry.checks }),
+  "pane: checks, writing a note": also(withNotes, noting(3, "The list was empty at first, and only came back\nafter I had opened it twice.")),
+  "pane: checks, a note to begin": also(withNotes, noting(4, "")),
+  "pane: checks, notes that aren't saved": also(withNotes, () => {
+    live.shared["herdbook.remarks"] = { [`${withNotes.id}/3/${withNotes.checks[3].text}`]: "The list was empty at first", [`${withNotes.id}/9/The app asks for your face only once`]: "Twice, each time" };
+  }),
+  "pane: checks, one's check is gone": also(withNotes, (v) => { noting(3, "It was there when I began to write")(v); v.noting.n = -1; }),
   "pane: loading": (v) => { v.spaces = null; },
   "pane: nothing selected": reads(null),
   "pane: a question": reads(question.id),

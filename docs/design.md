@@ -308,6 +308,29 @@ Nothing removes a copy by itself. What no text uses is mostly what was dropped i
 - Only public addresses are asked, at each step of a redirect: a text must not make this computer ask its own network. No cookies or passwords are sent, and a link that has a password in it is left out. Still, the site sees that somebody asked. `HERDBOOK_PREVIEWS=off` ends all of it.
 - Herdr doesn't tell a mod that the pointer is on a link inside a text. So paragraphs and lists with links are drawn word by word, and can't be selected with the mouse. Links in tables, quotes, headings and rows of the plan open as well, but have no card.
 
+### Checks
+
+A text can have a list to go through, such as what to try by hand: lines that start with `- [ ]`, also with `*`, `+` or `1.`.
+
+- **The text is the only place they are kept in.** A tick turns `[ ]` into `[x]` there and changes nothing else. So whoever reads the text sees what is ticked, also in the copies as Markdown, and a tick is in the history and can be undone like any change.
+- **The command decides what is a check,** and tells the panel on which lines they are. In code, in a quote or without words it isn't one.
+- **A tick goes to the check that somebody saw.** The panel sends what it says along with its place. If the text has changed since, that one is ticked wherever it is now. If it is gone, or can't be told from another, none is.
+- **Ticks outlive a new text.** When an agent replaces a text, they stay at every check that says the same as before, under the same heading if there are several. That only ever adds ticks, and the agent is told how many. In doubt a check stays open: one too few is noticed, one too many isn't. `--untick` starts them anew. What you write yourself stays as you wrote it.
+- **A click ticks it,** on the box or on anything it says. So what it says can't be selected, as with options. The box changes at once, before the command has run.
+- **With the keyboard,** `→` on the task's page goes to the first check that is open, `↑` and `↓` move, `space` ticks and `←` leaves. Until then `space` finishes the whole task, as the button at the foot says, and while you are at a check it doesn't say so.
+- **How many are ticked,** such as 2/5, is at the task's row, at each heading that has some, and at the foot of the page if there is room. A task with subtasks has the count of those at its row. All ticked doesn't finish the task.
+- `herdbook tick k3f 2` ticks the second one, and `--off` opens it again.
+
+What went differently belongs to the check where it did, so each can have a note:
+
+- **"Add a note"** is at the right of a check while the mouse is on it or the keys are at it, and there `↩` does the same. Its room is always kept, or the words would break in another place when it shows. In a narrow panel it is a small pen.
+- **A note is in the text,** as a quote below its check that starts with who says it: `> **You:** It asked me twice`. So an agent reads it right where it belongs, and so does everybody else who reads the text. A quote that starts any other way is only a quote.
+- **Everybody has one at a check,** you and each agent. Yours has your amber at its left, and a click opens it again. What an agent noted only it can change here. With nothing left in it, a note goes away.
+- **Leaving the field saves it,** with a click elsewhere, `⌘↩` or `esc`. That is one change, which undo takes back. Files can be dropped on a check, or attached, and go into its note.
+- **Yours outlives a new text,** just as ticks do and at the same checks. An agent's doesn't: it writes the text, and knows.
+- **What you wrote isn't lost.** If the panel closes, the note is still there as "Not saved", and a click goes on with it. If the check is gone by then, it is at the end of the text until you throw it away.
+- `herdbook note k3f 2 It asked me twice` writes one, and without words removes it.
+
 ### Writing them
 
 - **Below the title.** While you type a title there is a line under it, "Add a description". `⇧↩` or a click goes there, `↩` starts a new line, and `⌘↩` saves both, as one change. Left empty, it goes away. A title is quick to type and most tasks need no more, so the text never stands in the way.

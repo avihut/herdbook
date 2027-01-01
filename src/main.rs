@@ -1,6 +1,7 @@
 mod backup;
 mod book;
 mod checklist;
+mod checks;
 mod diff;
 mod edit;
 mod files;
@@ -281,6 +282,10 @@ enum Cmd {
         /// For a long one there is `herdbook body`
         #[arg(long, value_name = "TEXT", requires = "id")]
         text: Option<String>,
+        /// With --text: leave every check in it as the new text has it. Otherwise
+        /// ticks and the person's notes stay at those that say the same as before
+        #[arg(long, requires = "text")]
+        untick: bool,
         /// Print the list of this space as a checklist, to change and save
         #[arg(long, conflicts_with_all = ["preview", "apply"])]
         print: bool,
@@ -307,8 +312,42 @@ enum Cmd {
         discard: bool,
     },
     /// Replace a task's text with what is piped in, in Markdown. Nothing piped
-    /// in clears it. Pictures in it, ![caption](shot.png), are copied and shown
-    Body { id: Id },
+    /// in clears it. Pictures in it, ![caption](shot.png), are copied and shown.
+    /// Checks in it, - [ ] what to try, can be ticked one by one
+    Body {
+        id: Id,
+        /// Leave every check as the new text has it. Otherwise ticks and the
+        /// person's notes stay at those that say the same as before
+        #[arg(long)]
+        untick: bool,
+    },
+    /// Tick a check in a task's text: a line of it that starts with - [ ]
+    Tick {
+        id: Id,
+        /// Which one, counted from the top of the text
+        #[arg(value_name = "NUMBER")]
+        n: usize,
+        /// Open it again instead
+        #[arg(long)]
+        off: bool,
+        /// What it says, without its box. If the text has changed since, this one
+        /// is ticked wherever it is now, or none
+        #[arg(long, value_name = "WORDS", allow_hyphen_values = true)]
+        says: Option<String>,
+    },
+    /// Write a note at a check in a task's text, such as what went differently.
+    /// It replaces your note there. Without words, that is removed
+    Note {
+        id: Id,
+        /// Which check, counted from the top of the text
+        #[arg(value_name = "NUMBER")]
+        n: usize,
+        /// The note, in Markdown
+        words: Vec<String>,
+        /// What the check says, as for `tick`
+        #[arg(long, value_name = "WORDS", allow_hyphen_values = true)]
+        says: Option<String>,
+    },
     /// Give a task to someone. Without a name, to nobody
     Assign {
         id: Id,
@@ -487,7 +526,9 @@ impl Cmd {
             | Self::Reopen { id }
             | Self::Status { id, .. }
             | Self::Remove { id }
-            | Self::Body { id }
+            | Self::Body { id, .. }
+            | Self::Tick { id, .. }
+            | Self::Note { id, .. }
             | Self::Assign { id, .. }
             | Self::Importance { id, .. }
             | Self::Label { id, .. }
@@ -788,6 +829,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
 
     // Every command below this match changes the list.
     let mut new = None;
+    let mut kept = checks::Kept::default();
     let entry = match cli.command {
         Cmd::List { all, label } => {
             let only = if all { None } else { Some(at.space(store)?) };
@@ -822,7 +864,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             let book = store.book()?;
             let task = book.get(&id).ok_or_else(|| ops::missing(&id))?;
             if cli.json {
-                writeln!(out, "{}", serde_json::to_string(task)?)?;
+                writeln!(out, "{}", with_checks(task)?)?;
             } else {
                 let held = waits::blocked_by(&book, &id);
                 out = about(&book, shelf, task, &held, &waits::holds_up(&book, &id));
@@ -1323,6 +1365,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             id: Some(id),
             title,
             text,
+            untick,
             ..
         } => {
             if title.is_empty() && text.is_none() {
@@ -1337,18 +1380,52 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 if !title.is_empty() {
                     task.title = ops::title(&title.join(" "))?;
                 }
-                if let Some(text) = text {
+                if let Some(mut text) = text {
+                    if at.by() != "you" && !untick {
+                        kept = keep_ticks(task, &mut text);
+                    }
                     task.body = text;
                 }
                 Ok(label)
             })?
         }
-        Cmd::Body { id } => {
-            let text = read("-".into(), shelf)?;
+        Cmd::Body { id, untick } => {
+            let mut text = read("-".into(), shelf)?;
             store.change(&at.by(), now, |book, _| {
                 let word = if text.is_none() { "Clear" } else { "Edit" };
-                ops::task(book, &id)?.body = text;
+                let task = ops::task(book, &id)?;
+                if at.by() != "you" && !untick {
+                    kept = keep_ticks(task, &mut text);
+                }
+                task.body = text;
                 Ok(format!("{word} the text of {}", ops::name(book, &id)))
+            })?
+        }
+        Cmd::Tick { id, n, off, says } => store.change(&at.by(), now, |book, _| {
+            let task = ops::task(book, &id)?;
+            let text = task.body.as_deref().unwrap_or("");
+            let (text, check) = checks::tick(text, n, says.as_deref(), !off)?;
+            task.body = Some(text);
+            let word = if off { "Untick" } else { "Tick" };
+            let what = ops::quoted(&ops::one_line(&check.text));
+            Ok(format!("{word} {what} in {}", ops::name(book, &id)))
+        })?,
+        Cmd::Note { id, n, words, says } => {
+            let words = keep(&words.join(" "), Path::new(""), shelf)?.unwrap_or_default();
+            store.change(&at.by(), now, |book, _| {
+                let by = at.by();
+                let task = ops::task(book, &id)?;
+                let text = task.body.as_deref().unwrap_or("");
+                let (text, check) = checks::note(text, n, says.as_deref(), &by, &words)?;
+                let had = check.notes.iter().any(|note| note.by == by);
+                task.body = Some(text);
+                let word = match (had, words.is_empty()) {
+                    (_, true) => "Remove the",
+                    (true, _) => "Change the",
+                    _ => "Add a",
+                };
+                let what = ops::quoted(&ops::one_line(&check.text));
+                Ok(format!("{word} note at {what} in {}", ops::name(book, &id)))
             })?
         }
         Cmd::Assign { id, name } => store.change(&at.by(), now, |book, _| {
@@ -1407,6 +1484,11 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         if let Some(why) = &store.warning {
             done["warning"] = why.clone().into();
         }
+        for (what, n) in [("kept_ticks", kept.ticks), ("kept_notes", kept.notes)] {
+            if n > 0 {
+                done[what] = n.into();
+            }
+        }
         writeln!(out, "{done}")?;
     } else if let Some(id) = new {
         let book = store.book()?;
@@ -1417,6 +1499,20 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
     } else {
         let label = entry.map_or("Nothing to change".into(), |(_, label)| label);
         writeln!(out, "{label}")?;
+        let some = |n: usize, what: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {what}")),
+            _ => Some(format!("{n} {what}s")),
+        };
+        let all = [some(kept.ticks, "tick"), some(kept.notes, "note")];
+        let all: Vec<_> = all.into_iter().flatten().collect();
+        if !all.is_empty() {
+            writeln!(
+                out,
+                "Kept {}, at checks that say the same as before. With --untick they start anew",
+                all.join(" and ")
+            )?;
+        }
     }
     Ok(out)
 }
@@ -1572,6 +1668,27 @@ fn numbered(text: &str) -> std::result::Result<(usize, PathBuf), String> {
 /// to people which one it is.
 fn file_name(task: &book::Task) -> String {
     format!("{}-{}.md", task.id, plan::slug(&task.title))
+}
+
+/// Puts the ticks and notes at a task's checks into a new text for it: an agent
+/// that corrects a word takes away nothing that a person ticked or wrote.
+fn keep_ticks(task: &book::Task, text: &mut Option<String>) -> checks::Kept {
+    let (Some(was), Some(new)) = (&task.body, text) else {
+        return checks::Kept::default();
+    };
+    let (ticked, kept) = checks::carry(was, new);
+    *new = ticked;
+    kept
+}
+
+/// The checks in a task's text, for who draws them.
+fn with_checks(task: &book::Task) -> serde_json::Result<Value> {
+    let mut out = serde_json::to_value(task)?;
+    let all = task.body.as_deref().map_or(Vec::new(), checks::of);
+    if !all.is_empty() {
+        out["checks"] = serde_json::to_value(all)?;
+    }
+    Ok(out)
 }
 
 /// What `show` prints: a task's line, what it says, and what it waits for and
@@ -1831,7 +1948,7 @@ fn tree(
         .filter(|id| label.is_none_or(|l| labels::leads_to(book, id, l)))
         .filter_map(|id| {
             let found = book.get(id)?;
-            let mut task = serde_json::to_value(found).ok()?;
+            let mut task = with_checks(found).ok()?;
             task["file"] = file_name(found).into();
             if let Some(word) = news.get(id) {
                 task["told"] = word.clone().into();
@@ -1867,7 +1984,10 @@ fn line(book: &Book, id: &str) -> String {
         Importance::Normal => "",
         Importance::Low => "  !low",
     };
-    let more = if task.body.is_some() { "  …" } else { "" };
+    let more = task.body.as_deref().map_or(String::new(), |text| {
+        let count = checks::count(text).map(|n| format!(" {n}"));
+        format!("  …{}", count.unwrap_or_default())
+    });
     let tags: String = task.labels.iter().map(|l| format!("  #{l}")).collect();
     let held = match &waits::blocked_by(book, id)[..] {
         [] => String::new(),

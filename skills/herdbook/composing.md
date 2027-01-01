@@ -46,6 +46,27 @@ herdbook ask "Which menu?" -o "Beside the button" -o "Below it" --picture 1=besi
 - Everything has to be in the one file: styles and scripts in it, pictures and fonts as `data:`. It runs in a box that loads and sends nothing, so no CDN, no `fetch`, no `localStorage`, no links to elsewhere.
 - All options open side by side, each about 340 to 700 pixels wide. Make it work at any width, in light and dark.
 
+## Things to go through by hand
+
+For what the person should try or check, write lines that they can tick:
+
+```
+The test version is on your phone.
+
+## Signing in
+
+- [ ] Signing in takes you to the last page
+  Sign out first, then open any link from a mail.
+- [ ] The app asks for your face only once
+```
+
+- Each says what should happen, so that a tick means "it does". What to do for it goes below, indented by two spaces.
+- In the order they are done in, and under headings once there are more than about seven.
+- `herdbook show k3f` has what is ticked, as `- [x]`. Don't tick anything for the person.
+- Where something went differently, the person writes a note at the check. It is a quote below it: `> **You:** It asked me twice`. Read those before you say that all went well, also at checks that are ticked.
+- Answer there: `herdbook note k3f 3 'Fixed, please try it again'` writes yours below the third check. Leave the person's, which goes when they remove it. Don't start any other quote below a check with a bold name and a colon, or it is taken for a note.
+- When you correct the text, leave the checks that stay as they are, word for word: their ticks and the person's notes stay then, yours don't. If all of it has to be tried again, add `--untick` to `herdbook body`: that takes the ticks and the notes away.
+
 ## Markdown
 
 Texts, what an option says after its colon, and notes can have links, lists, `code` and **bold**. The app's font hardly shows bold, so don't rely on it. Titles are plain: there the marks show as they are.

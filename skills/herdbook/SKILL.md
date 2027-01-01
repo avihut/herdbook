@@ -18,7 +18,7 @@ In a Herdr terminal the command knows your space and your name: `space/` and the
 | a question that only the person can answer | `herdbook ask`, not a task with a question in its title |
 | several things you could do, and the person says which | `herdbook ask` with `--many`, not a question for each and not a list in a text |
 | the same as a question, but you can go on without the answer | `herdbook ask` with `--assume 2`, not "(assumed)" in a title |
-| something the person has to do with their own hands | `herdbook add`, then `herdbook assign k3f you` |
+| something the person has to do with their own hands | `herdbook add`, then `herdbook assign k3f you`. Several things to try are one task, with a line `- [ ] what should happen` for each in its text |
 | the same, and work stands still until they did it | then also `herdbook status k3f waiting` |
 | work that somebody will do | `herdbook add` |
 | work that you begin, or have finished | `herdbook start k3f`, `herdbook done k3f` |

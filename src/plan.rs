@@ -237,7 +237,7 @@ pub fn parse(text: &str) -> Vec<Group> {
 }
 
 /// How far in a line starts. A tab counts as four.
-fn width(line: &str) -> usize {
+pub fn width(line: &str) -> usize {
     (line.chars().take_while(|c| c.is_whitespace()))
         .map(|c| if c == '\t' { 4 } else { 1 })
         .sum()
@@ -253,7 +253,7 @@ fn dedent(line: &str, by: usize) -> &str {
     })
 }
 
-fn fence_of(words: &str) -> Option<String> {
+pub fn fence_of(words: &str) -> Option<String> {
     let mark = words.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let long = words.chars().take_while(|c| *c == mark).count();
     // ```code``` on one line is no fence.
@@ -261,7 +261,7 @@ fn fence_of(words: &str) -> Option<String> {
     (long >= 3 && !rest.contains('`')).then(|| mark.to_string().repeat(long))
 }
 
-fn heading(words: &str) -> Option<(usize, &str)> {
+pub fn heading(words: &str) -> Option<(usize, &str)> {
     let level = words.chars().take_while(|c| *c == '#').count();
     let title = words[level..].strip_prefix(' ')?;
     let title = title.trim().trim_end_matches('#').trim_end();
@@ -269,7 +269,7 @@ fn heading(words: &str) -> Option<(usize, &str)> {
 }
 
 /// What follows `- `, `* `, `+ `, `1. ` or `1) `.
-fn list_mark(words: &str) -> Option<&str> {
+pub fn list_mark(words: &str) -> Option<&str> {
     if let Some(rest) = words.strip_prefix(['-', '*', '+']) {
         return rest.strip_prefix(' ');
     }

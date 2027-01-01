@@ -120,6 +120,7 @@ export default class Reader extends Herdbook {
       ...(task && !id ? { space: () => this.finish(cx, task), s: () => this.startStop(cx, task), "shift-s": () => { if (!this.get(task).task.ask) this.statusMenu(task); }, e: () => this.compose(cx, task) } : {}),
       "cmd-z": () => this.step(cx, "undo"), "cmd-shift-z": () => this.step(cx, "redo"),
       escape: () => this.leave(cx),
+      ...this.checkKeys(cx),
     };
   }
 

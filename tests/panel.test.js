@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isDark, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, previewOf, progress, project, projects, prose, readable, ringed, rowsIn, rowsOf, short, spaceIn, STATUSES, statusRows, taskChoices, titleEnd, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
+import { checkAt, portions, addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, asksIn, asTyped, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, fade, find, firstLine, fitLabels, fitted, gist, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isDark, isFile, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, past, pictureOf, pieces, placed, planFolders, planFrom, planId, planKey, planNews, planRows, previewOf, progress, project, projects, prose, readable, ringed, rowsIn, rowsOf, short, spaceIn, STATUSES, statusRows, taskChoices, titleEnd, travel, unbroken, visit, waitsFor, whereabouts, withDraft, withoutImages } from "../mods/herdbook/lib.js";
 
 const task = (id, kids = [], more = {}) => ({ id, title: `Task ${id}`, status: "todo", assignee: null, kids, ...more });
 // tide: a(b, c(d)), e   auth: f, g   docs: nothing
@@ -855,6 +855,36 @@ test("a space is told from its agent, whatever slashes their names hold", () => 
   assert.equal(initial("tide / web/sign-in / tests"), "S");
 });
 
+test("a text with checks comes in parts", () => {
+  const check = (line, end, text, more = {}) => ({ line, end, depth: 0, inside: 2, done: false, text, ...more });
+  assert.deepEqual(portions("- a\n- b", undefined), [{ text: "- a\n- b" }]);
+  const shot = `![The page](${"1".repeat(16)}-10x10.png)`;
+  const body = `Try it.\n\n## Phone\n\n- [ ] One\n  more\n\n      code\n  - [ ] Two ${shot}\n\n  goes on\n    - deep\n\nText\n\n    code\n\n### None\nEnd\n\n`;
+  const checks = [check(4, 8, "One", { head: 2 }), check(8, 9, `Two ${shot}`, { depth: 1, inside: 4, head: 2 })];
+  assert.deepEqual(portions(body, checks), [
+    { text: "Try it." },
+    { text: "## Phone", head: true, checks },
+    { check: checks[0], n: 0, says: "One", text: "more\n\n    code" },
+    { check: checks[1], n: 1, says: "Two", text: shot },
+    { text: "goes on\n  - deep\n\nText\n\n    code\n\n### None\nEnd" },
+  ]);
+  const only = check(0, 1, shot);
+  assert.deepEqual(portions(`- [ ] ${shot}`, [only]), [{ check: only, n: 0, says: "The page", text: shot }]);
+  assert.equal(gist({ body: "- [ ] One\n- [x] Two" }), "One");
+
+  // What somebody noted stays where it is in the text.
+  const [you, them] = [{ by: "you", text: "Odd", line: 2, end: 3 }, { by: "a/b", text: "Fixed", line: 5, end: 6 }];
+  const noted = check(0, 8, "One", { notes: [you, them] });
+  assert.deepEqual(portions("- [ ] One\n  more\n  > **You:** Odd\n  then\n\n  > **a/b:** Fixed\n\n  so", [noted]), [
+    { check: noted, n: 0, says: "One", text: "more", more: [{ note: you, text: "then" }, { note: them, text: "so" }] },
+  ]);
+});
+
 test("a theme is dark if its background is", () => {
   assert.deepEqual(["#000", "#000000", "#1e1e2e", "#221b14ff", "#ffffff", "#fff9e9", "#c0c0c0"].map(isDark), [true, true, true, true, false, false, false]);
+});
+
+test("a check is found again by what it says", () => {
+  const checks = ["One", "Two", "Two", "Three"].map((text) => ({ text }));
+  assert.deepEqual([checkAt(checks, 0, "Three"), checkAt(checks, 2, "Two"), checkAt(checks, 0, "Two"), checkAt(checks, 0, "Four"), checkAt(undefined, 0, "One")], [3, 2, -1, -1, -1]);
 });

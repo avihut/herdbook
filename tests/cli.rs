@@ -121,6 +121,155 @@ fn text_is_piped_in() {
     assert_eq!(ok(&dir, &["show", &id]), format!("- [ ] Ask  ^{id}\n"));
 }
 
+/// Gives a task a text as `who`, and returns what the command says.
+fn write_text(dir: &TempDir, who: &str, id: &str, text: &str, more: &[&str]) -> String {
+    let mut child = (command(dir, &[&["--as", who, "body", id], more].concat())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped()))
+    .spawn()
+    .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    pipe.write_all(text.as_bytes()).unwrap();
+    drop(pipe);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn a_check_in_a_text_is_ticked() {
+    let dir = desk();
+    let text = "Try it.\n\n## Phone\n- [ ] It **asks** once\n  Lock it first.\n- [ ] It ends";
+    let id = add(&dir, "Sign-in", &["--text", text]);
+    add(&dir, "Other", &["--text", "No checks"]);
+    let shown = || serde_json::from_str::<Value>(&ok(&dir, &["--json", "show", &id])).unwrap();
+    assert!(list(&dir).contains("Sign-in  … 0/2  ^"), "{}", list(&dir));
+
+    let said = ok(&dir, &["tick", &id, "1"]);
+    assert_eq!(said, "Tick “It **asks** once” in “Sign-in”\n");
+    assert!(
+        ok(&dir, &["show", &id]).contains("- [x] It **asks** once\n  Lock it first.\n- [ ] It")
+    );
+    assert!(list(&dir).contains("  … 1/2  "));
+    let first = json!({ "line": 3, "end": 5, "depth": 0, "inside": 2, "done": true,
+        "text": "It **asks** once", "head": 2 });
+    assert_eq!(shown()["checks"][0], first);
+
+    // The panel's list has them too, and a text without any says nothing of them.
+    let all: Value =
+        serde_json::from_str(&ok(&dir, &["--json", "--space", "auth", "list"])).unwrap();
+    let tasks = &all["spaces"][0]["tasks"];
+    assert_eq!(tasks[0]["checks"][0], first);
+    assert_eq!(tasks[1]["checks"], Value::Null);
+
+    assert_eq!(ok(&dir, &["tick", &id, "1"]), "Nothing to change\n");
+    ok(&dir, &["undo"]);
+    assert_eq!(shown()["body"], text);
+    ok(&dir, &["redo"]);
+    ok(&dir, &["tick", &id, "1", "--off"]);
+    assert_eq!(shown()["body"], text);
+
+    // By what it says, wherever it is by now.
+    write_text(&dir, "you", &id, "- [ ] New\n- [ ] It ends", &[]);
+    ok(&dir, &["tick", &id, "1", "--says", "It ends"]);
+    assert_eq!(shown()["body"], "- [ ] New\n- [x] It ends");
+    let gone = fails(&dir, &["tick", &id, "1", "--says", "It **asks** once"]);
+    assert!(gone.contains("isn't in it any more"), "{gone}");
+    assert!(fails(&dir, &["tick", &id, "3"]).contains("from 1 to 2"));
+}
+
+#[test]
+fn an_agent_that_rewrites_a_text_keeps_its_ticks() {
+    let dir = desk();
+    let id = add(&dir, "Sign-in", &["--text=- [x] One\n- [ ] Two"]);
+    let body = || {
+        let shown: Value = serde_json::from_str(&ok(&dir, &["--json", "show", &id])).unwrap();
+        shown["body"].as_str().unwrap().to_string()
+    };
+    let new = "Again.\n\n- [ ] Zero\n- [ ] One";
+    let said = write_text(&dir, "auth/builder", &id, new, &[]);
+    assert!(said.contains("\nKept 1 tick, at checks"), "{said}");
+    assert_eq!(body(), "Again.\n\n- [ ] Zero\n- [x] One");
+    // One step back, with the text.
+    ok(&dir, &["--as", "auth/builder", "undo"]);
+    assert_eq!(body(), "- [x] One\n- [ ] Two");
+
+    let edit = ["--as", "auth/builder", "--json", "edit", &id, "--text", new];
+    let said: Value = serde_json::from_str(&ok(&dir, &edit)).unwrap();
+    assert_eq!(said["kept_ticks"], 1);
+    assert_eq!(body(), "Again.\n\n- [ ] Zero\n- [x] One");
+    assert!(!ok(&dir, &[&edit[..2], &edit[3..], &["--untick"]].concat()).contains("Kept"));
+    assert_eq!(body(), new);
+
+    // What you write yourself stays as you wrote it.
+    ok(&dir, &["tick", &id, "2"]);
+    assert!(!write_text(&dir, "you", &id, new, &[]).contains("Kept"));
+    assert_eq!(body(), new);
+    ok(&dir, &["tick", &id, "2"]);
+    write_text(&dir, "auth/builder", &id, new, &["--untick"]);
+    assert_eq!(body(), new);
+}
+
+#[test]
+fn a_note_stays_at_its_check() {
+    let dir = desk();
+    let text = "Try it.\n\n- [x] It asks once\n- [ ] It ends";
+    let id = add(&dir, "Sign-in", &["--text", text]);
+    let shown = || serde_json::from_str::<Value>(&ok(&dir, &["--json", "show", &id])).unwrap();
+
+    // Words that look like an option are words.
+    let said = ok(
+        &dir,
+        &["note", &id, "2", "--says=It ends", "--", "- not", "--yet"],
+    );
+    assert_eq!(said, "Add a note at “It ends” in “Sign-in”\n");
+    let one = format!("{text}\n  > **You:** - not --yet");
+    assert_eq!(shown()["body"], one);
+    let note = json!([{ "by": "you", "text": "- not --yet", "line": 4, "end": 5 }]);
+    assert_eq!(shown()["checks"][1]["notes"], note);
+    assert_eq!(shown()["checks"][0]["notes"], Value::Null);
+    let all: Value =
+        serde_json::from_str(&ok(&dir, &["--json", "--space", "auth", "list"])).unwrap();
+    assert_eq!(all["spaces"][0]["tasks"][0]["checks"][1]["notes"], note);
+
+    let said = ok(&dir, &["note", &id, "2", "It took", "a minute"]);
+    assert_eq!(said, "Change the note at “It ends” in “Sign-in”\n");
+    let two = format!("{text}\n  > **You:** It took a minute");
+    assert_eq!(shown()["body"], two);
+    ok(&dir, &["undo"]);
+    assert_eq!(shown()["body"], one);
+    ok(&dir, &["redo"]);
+
+    // An agent has one of its own, and a new text from it keeps yours.
+    let agent = ["--as", "auth/builder"];
+    ok(
+        &dir,
+        &[&agent[..], &["note", &id, "2", "Faster now"]].concat(),
+    );
+    assert_eq!(shown()["checks"][1]["notes"][1]["by"], "auth/builder");
+    let new = "Again.\n\n- [ ] It ends\n- [ ] It asks once";
+    let said = write_text(&dir, "auth/builder", &id, new, &[]);
+    assert!(
+        said.contains("\nKept 1 tick and 1 note, at checks"),
+        "{said}"
+    );
+    let kept = "Again.\n\n- [ ] It ends\n  > **You:** It took a minute\n- [x] It asks once";
+    assert_eq!(shown()["body"], kept);
+    let edit = [&agent[..], &["--json", "edit", &id, "--text", new]].concat();
+    let said: Value = serde_json::from_str(&ok(&dir, &edit)).unwrap();
+    assert_eq!(said["kept_notes"], 1);
+
+    let said = ok(&dir, &["note", &id, "1"]);
+    assert_eq!(said, "Remove the note at “It ends” in “Sign-in”\n");
+    assert_eq!(
+        shown()["body"],
+        "Again.\n\n- [ ] It ends\n- [x] It asks once"
+    );
+    assert_eq!(ok(&dir, &["note", &id, "1"]), "Nothing to change\n");
+    let gone = fails(&dir, &["note", &id, "1", "--says=Gone", "Oh"]);
+    assert!(gone.contains("isn't in it any more"), "{gone}");
+}
+
 #[test]
 fn a_text_can_come_with_the_title() {
     let dir = desk();

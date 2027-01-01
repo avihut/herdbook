@@ -9,7 +9,7 @@ import { BIN, DIR } from "./config.js";
 import { HISTORY, historyMethods, historyState } from "./history.js";
 import { textMethods, textState } from "./text.js";
 import { wholeMethods, wholeState } from "./whole.js";
-import { addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, GONE, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isDark, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, LOST, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, numberWidth, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, STOPPED, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
+import { checkAt, addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, GONE, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isDark, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, LOST, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, numberWidth, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, portions, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, STOPPED, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
 
 const MOD = "mods/herdbook";
 export const NAME = MOD.split("/")[1]; // a development copy has another one, and shares nothing with the real panel
@@ -47,7 +47,7 @@ const COLORS = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#
 
 const KEYS = [
   ["Move between tasks", "↑ ↓  or  j k"], ["Previous and next group", "{  }"], ["Fold, or go to the parent", "←  or  h"], ["Unfold, or go inside", "→  or  l"],
-  ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Add a description while you type a title", "⇧↩"],
+  ["New task below", "↩"], ["New subtask", "⇧↩"], ["Finish or reopen", "space"], ["In progress, or not", "s"], ["Every status", "⇧S"], ["Edit the title, or the text you are reading", "e"], ["Go to the checks in a text, tick one, and leave them", "→  space  ←"], ["Write a note at the check you are at", "↩"], ["Add a description while you type a title", "⇧↩"],
   ["Next question for you", "n"], ["Next new task", "u"], ["Mark all new tasks as seen", "⇧U"], ["Clear the highlight", "x"], ["Choose or tick an option, send the answer", "1 2 3  ⌘↩"], ["None of them, where you can tick several", "0"],
   ["Nest and un-nest", "⇥  ⇧⇥"], ["Move up or down", "⌥↑  ⌥↓"], ["Move to another space", "m"], ["Assign", "a"], ["Importance: high, low, normal", "p"], ["Labels", "t"], ["Waits for another task", "w"],
   ["Open its text, or close it", "o"], ["Mention it in a chat", "drag it there"], ["Attach a file to its text", "drop it here"], ["See its pictures, movies and pages large", "c"], ["Delete", "⌫"], ["Undo and redo", "⌘Z  ⇧⌘Z"], ["Undo everything since you last paused", "⌥⌘Z"], ["The history of every change", "z"],
@@ -72,11 +72,13 @@ const icon = (name, size, color) => svg(`${MOD}/${name}.svg`).size(size).flex_no
 const load = (key, other) => { try { return JSON.parse(localStorage.getItem(key)) ?? other; } catch { return other; } };
 // Where pictures are, as the app names it: from its own folder on. A list that is
 // elsewhere has none to show.
+const drawn = (text) => pieces(text).filter((p) => p.file).length; // its pictures
 const shelf = () => (DIR ? (DIR.startsWith(`${appHome()}/`) ? `${DIR.slice(appHome().length + 1)}/herdbook` : null) : "memory/herdbook");
 const folder = () => DIR ?? `${appHome()}/memory`; // where the list is
 const amber = (t) => (isDark(t.background) ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
 const marker = (t) => (isDark(t.background) ? "#4da3ff" : "#1f7ae0"); // what an agent highlights
 const blue = (t) => (isDark(t.background) ? "#5d9ff2" : "#2463b8"); // what is new
+const NOTE = "note/"; // what files are attached to, before the key of a note at a check
 const REST = 800; // ms: a task that was selected this long has been looked at
 const stop = (_e, cx) => cx.stop_propagation();
 // Over the still of a movie or a page: a click plays or opens it.
@@ -133,6 +135,10 @@ export default class Herdbook extends View {
     this.busy = 0;
     this.slow = false;
     this.acting = new Set(); // the tasks a command is running for
+    this.ticking = new Map(); // checks as they will be, while a command is running for them
+    this.check = null; // the one that the keys are at, and the task it is in
+    this.noting = null; // where a note is being written, and what was there
+    this.penned = new Map(); // notes as they will be, while a command is running for them
     this.adding = []; // new tasks that are still being saved: { draft, title, id }
     this.names = new Map(); // the ids they had until then, and the ones they got
     this.streak = { n: 0, at: 0 };
@@ -195,6 +201,19 @@ export default class Herdbook extends View {
     this.say.on("paste_other", (_e, cx) => { if (this.saying) this.attach(cx, this.saying, [PASTED]); });
     this.say.on("focus", (_e, cx) => this.inField(cx, this.say, true));
     this.say.on("blur", (_e, cx) => { this.inField(cx, this.say, false); this.keepNote(); });
+    // What somebody notes at a check in a text.
+    this.remark = TextareaState.new({ rows: 1, placeholder: "What went differently?" });
+    this.remark.set_auto_grow(1, 10);
+    this.remarked = ["", ""]; // as `wrote`
+    this.remark.on("change", (_e, cx) => this.noteTyped(cx));
+    this.remark.on("submit", (e, cx) => {
+      if (!e.secondary || !this.noting) return;
+      this.remark.set_value(chipped(unbroken(this.remark.value(), this.remark.selected_range().start, this.remarked)));
+      this.endNote(cx, true);
+    });
+    this.remark.on("paste_other", (_e, cx) => { if (this.noting) this.attach(cx, NOTE + this.noting.key, [PASTED]); });
+    this.remark.on("focus", (_e, cx) => this.inField(cx, this.remark, true));
+    this.remark.on("blur", (_e, cx) => { this.inField(cx, this.remark, false); if (!this.browsing) this.endNote(cx, false); });
     if (checking()) return;
     cx.spawn(async (cx) => {
       for (;;) {
@@ -849,7 +868,7 @@ export default class Herdbook extends View {
     this.keepUp(cx);
     cx.timer.after(400, () => { if (this.saying === id && this.filled === text) this.keepNote(); });
   }
-  close() { this.keepNote(); if (this.edit?.whole) this.holdWhole(); this.writeDraft().catch(() => {}); } // Herdr calls this when the pane goes away
+  close() { this.keepNote(); this.holdNoting(); if (this.edit?.whole) this.holdWhole(); this.writeDraft().catch(() => {}); } // Herdr calls this when the pane goes away
   keepNote() { if (this.saying) this.setUnsent(this.saying, { text: (this.filled = this.say.value()) }); }
 
   choose(cx, id, i) {
@@ -985,6 +1004,7 @@ export default class Herdbook extends View {
     if (this.edit?.draft) this.edit.draft = this.settled(this.edit.draft);
     this.place.task = this.real(this.place.task);
     this.wholeTaken();
+    if (this.noting) this.noting.n = checkAt(this.get(this.noting.id)?.task.checks, this.noting.n, this.noting.says);
     if (this.edit?.id && !this.get(this.edit.id)) this.edit = null;
     if (this.drag && !this.get(this.drag.id)) this.drag = null;
     // Its task is gone, and with it the menu's field.
@@ -1269,6 +1289,136 @@ export default class Herdbook extends View {
     if (isAsked(this.get(id)?.task)) return this.show(cx, id); // it is answered, and not ticked off
     this.act(cx, () => [isDone(this.get(id)?.task ?? {}) ? "reopen" : "done", id], { id });
   }
+
+  // ---- checks in a text
+
+  checkKey(id, { text }, n) { return `${id}/${n}/${text}`; }
+
+  isTicked(id, check, n) { return this.ticking.get(this.checkKey(id, check, n))?.on ?? check.done; }
+
+  // "2/5", also while the last tick is on its way.
+  ticked({ id, checks }, some = checks) {
+    if (!checks?.length) return null;
+    return `${checks.filter((c, n) => some.includes(c) && this.isTicked(id, c, n)).length}/${some.length}`;
+  }
+
+  // The box changes at once. The text can be another one by the time the command
+  // has its turn, so it gets what the check says as well as its place.
+  tickCheck(cx, id, n) {
+    const check = this.get(id)?.task.checks?.[n];
+    if (!check) return;
+    const key = this.checkKey(id, check, n);
+    const mine = { on: !this.isTicked(id, check, n) };
+    this.ticking.set(key, mine);
+    const over = () => { if (this.ticking.get(key) === mine) this.ticking.delete(key); };
+    this.act(cx, () => ["tick", id, String(n + 1), `--says=${check.text}`, ...(mine.on ? [] : ["--off"])], { done: over, fail: over });
+    cx.notify();
+  }
+
+  // Where the keys are, or null: then they are for the whole task.
+  // What you noted at a check, or "".
+  myNote(id, check, n) {
+    return this.penned.get(this.checkKey(id, check, n))?.text ?? check.notes?.find((note) => note.by === "you")?.text ?? "";
+  }
+
+  // What was written at the checks of a task and isn't saved: the panel closed,
+  // or the command refused it. `at` is -1 if the check is gone.
+  heldNotes({ id, checks }) {
+    return Object.entries(shared(`${NAME}.remarks`) ?? {}).flatMap(([key, text]) => {
+      const [of, n, ...says] = key.split("/");
+      if (of !== id || this.noting?.key === key) return [];
+      const at = checkAt(checks, Number(n), says.join("/"));
+      return at >= 0 && this.myNote(id, checks[at], at) === text ? [] : [{ key, text, says: says.join("/"), at }];
+    });
+  }
+
+  holdNote(key, text) {
+    const had = shared(`${NAME}.remarks`) ?? {};
+    const all = Object.fromEntries(Object.entries(had).filter(([x]) => x !== key && this.get(x.split("/")[0])));
+    if (text) all[key] = text;
+    if (JSON.stringify(all) !== JSON.stringify(had)) setShared(`${NAME}.remarks`, all);
+  }
+
+  holdNoting() {
+    if (this.noting) this.holdNote(this.noting.key, this.remark.value().trim() === this.noting.was ? null : this.remark.value());
+  }
+
+  // Opens the field at a check, with what is there already.
+  openNote(cx, id, n) {
+    this.endNote(cx, false);
+    const { task } = this.get(id) ?? {};
+    const check = task?.checks?.[n];
+    if (!check) return;
+    const was = this.myNote(id, check, n);
+    const held = this.heldNotes(task).find((h) => h.at === n);
+    const text = held?.text ?? was;
+    this.noting = { id, n, says: check.text, key: held?.key ?? this.checkKey(id, check, n), was };
+    this.remarked = [text, text];
+    this.remark.set_value(chipped(text));
+    this.remark.set_auto_grow(1, this.fits(18, 10, text));
+    this.remark.set_selected_range({ start: text.length, end: text.length });
+    this.remark.focus();
+    this.keepUp(cx);
+  }
+
+  noteTyped(cx) {
+    const { noting } = this;
+    const text = this.remark.value();
+    if (!noting || text === this.remarked[0]) return;
+    this.remarked = [text, this.remarked[0]];
+    this.remark.set_auto_grow(1, this.fits(18, 10, text));
+    this.keepUp(cx);
+    cx.timer.after(400, () => { if (this.noting === noting && this.remarked[0] === text) this.holdNoting(); });
+  }
+
+  // Saves what was written. Until the command has done it the words are kept, so
+  // if it can't be done they are still there.
+  endNote(cx, back) {
+    const { noting } = this;
+    if (!noting) return;
+    const { id, n, says, key, was } = noting;
+    const text = this.remark.value().replace(/^(\s*\n)+|\s+$/g, "");
+    this.noting = null;
+    if (back) this.list.focus();
+    cx.notify();
+    this.holdNote(key, text === was ? null : text);
+    if (text === was || n < 0) return;
+    const at = this.checkKey(id, { text: says }, n);
+    const mine = { text };
+    this.penned.set(at, mine);
+    const over = () => { if (this.penned.get(at) === mine) this.penned.delete(at); };
+    this.act(cx, () => ["note", id, String(n + 1), `--says=${says}`, "--", text], {
+      done: () => { over(); if (shared(`${NAME}.remarks`)?.[key] === text) this.holdNote(key, null); }, fail: over,
+    });
+  }
+
+  atCheck() {
+    const { open } = this.place;
+    const count = (this.check?.id === open && !planKey(open ?? "") && this.get(open)?.task.checks?.length) || 0;
+    return count && !this.edit ? Math.min(this.check.n, count - 1) : null;
+  }
+
+  // The keys on a page with checks: one goes to them, and there they are for
+  // the checks. The pane has the same ones.
+  checkKeys(cx) {
+    const { open } = this.place;
+    const checks = open && !planKey(open) ? this.get(open)?.task.checks : null;
+    if (!checks?.length) return {};
+    const at = this.atCheck();
+    const go = (n) => () => this.goCheck(Math.max(0, Math.min(checks.length - 1, n)));
+    const into = go(checks.findIndex((c, n) => !this.isTicked(open, c, n)));
+    if (at === null) return { right: into, l: into };
+    const [next, back, off, note] = [go(at + 1), go(at - 1), () => this.goCheck(null), () => this.openNote(cx, open, at)];
+    return {
+      down: next, j: next, up: back, k: back, home: go(0), end: go(checks.length - 1), right: () => {}, l: () => {},
+      left: off, h: off, escape: off, space: () => this.tickCheck(cx, open, at), enter: note, "shift-enter": note,
+    };
+  }
+
+  goCheck(n) {
+    this.check = n === null ? null : { id: this.place.open, n, moved: true };
+  }
+
   startStop(cx, id) {
     if (isAsked(this.get(id)?.task)) return this.show(cx, id);
     this.act(cx, () => [this.get(id)?.task.status === "doing" ? "reopen" : "start", id], { id });
@@ -1364,7 +1514,7 @@ export default class Herdbook extends View {
   // While you type, a field grows with what is in it. The next drawing brings
   // it into view again, and with it the cursor.
   keepUp(cx) {
-    if (this.writing === this.say || this.edit?.whole) this.grown = true;
+    if (this.writing === this.say || this.noting || this.edit?.whole) this.grown = true;
     else if (this.edit) this.target = this.edit.id ?? "draft";
     else return;
     cx.notify();
@@ -1513,7 +1663,7 @@ export default class Herdbook extends View {
       let files = null;
       try { files = await pickFiles({ prompt: "Attach", multiple: true }); } catch (e) { this.tell(cx, e.message, { bad: true }); }
       this.browsing = false;
-      if (field === this.say ? this.saying === id : this.edit) field.focus();
+      if (field === this.say ? this.saying === id : field === this.remark ? this.noting : this.edit) field.focus();
       if (files?.length) this.attach(cx, id, files);
       cx.notify();
     });
@@ -1547,7 +1697,8 @@ export default class Herdbook extends View {
   put(cx, id, items, quiet) {
     const { edit } = this;
     const here = edit && (id === "draft" ? edit.draft : edit.id === id);
-    const no = this.closedTo(id);
+    const note = id.startsWith(NOTE) ? id.slice(NOTE.length) : null;
+    const no = note === null && this.closedTo(id);
     if (no) return this.tell(cx, no, { bad: true });
     const end = (text) => ({ start: text.length, end: text.length });
     const write = (field, at = field.selected_range()) => {
@@ -1556,6 +1707,14 @@ export default class Herdbook extends View {
       field.set_selected_range({ start: next.at, end: next.at });
       return next.text;
     };
+    if (note !== null) {
+      if (this.noting?.key === note) {
+        this.remarked = [write(this.remark), this.remarked[0]];
+        return this.keepUp(cx);
+      }
+      const had = shared(`${NAME}.remarks`)?.[note] ?? "";
+      return this.holdNote(note, placed(had, end(had), items).text);
+    }
     if (here && edit.whole) return this.wholePut(cx, items);
     if (here && edit.text !== null) {
       // An opened text has its cursor at the start, and nobody put it there.
@@ -1952,6 +2111,10 @@ export default class Herdbook extends View {
       if (k === "shift-tab") { this.shift(cx, "unnest"); return true; }
       return false;
     }
+    if (this.noting) { // ⌘↩ comes from the field
+      if (k === "escape") this.endNote(cx, true);
+      return k === "escape";
+    }
     if (this.menu?.picking) return this.pickKey(k, cx);
     if (this.menu) {
       const { items } = this.menu;
@@ -2058,7 +2221,7 @@ export default class Herdbook extends View {
       "?": () => (this.menu = { title: "Keys", at: 0, keys: true, items: (this.place.scope === "plan" ? PLAN_KEYS : KEYS).map(([label, key]) => ({ label, key })) }),
       escape: leave,
     };
-    if (this.place.scope !== "plan") return keys;
+    if (this.place.scope !== "plan") return { ...keys, ...this.checkKeys(cx) };
     return {
       ...keys, ...Object.fromEntries(EDITS.map((k) => [k, () => this.readOnly(cx)])),
       o: read, enter: () => (row?.kind === "head" && !this.place.open ? this.fold(row.id) : read()),
@@ -2442,6 +2605,7 @@ export default class Herdbook extends View {
     }
     const hint = (key, label) => h_flex().flex_none().gap(4).child(div().text_color(t.foreground).child(key)).child(label);
     if (this.textShown()) return strip(hint("⌘↩", "save"), hint("esc", "keep as a draft"), hint("⇥", "nest"));
+    if (this.noting) return strip(hint("⌘↩ or esc", "save the note"));
     if (this.edit?.whole) return this.edit.refused ? strip(hint("⌘↩", "save"), hint("esc", "keep as a draft")) : strip(hint("⌘↩ or esc", "save"));
     if (this.edit) return strip(hint("↩", this.edit.id ? "save" : "next"), ...(this.flat() ? [] : [hint("⇥", "nest")]), hint("esc", "cancel"));
     if (this.place.open === HISTORY && this.list.is_focused()) return strip(hint("↩", "what to do"), hint("esc", "close"), hint("?", "keys"));
@@ -2450,6 +2614,7 @@ export default class Herdbook extends View {
     if (marked.length) return strip(...this.highlighted(marked, t));
     const unsaved = this.draftStrip(t);
     if (unsaved) return strip(...unsaved);
+    if (this.list.is_focused() && this.atCheck() !== null) return strip(hint("space", "tick"), hint("↩", "note"), hint("↑↓", "move"), hint("←", "leave"));
     if (this.list.is_focused() && this.place.scope === "plan") return strip(hint("m", "make it a task"), hint("o", "read"), hint("d", this.planDone ? "hide finished" : "finished too"), hint("?", "keys"));
     if (this.list.is_focused() && this.flat()) return strip(hint("↩", "new"), hint("space", "done"), hint("s", "in progress"), ...(this.place.open ? [] : [hint("v", "outline")]), hint("?", "keys"));
     if (this.list.is_focused()) return strip(hint("↩", "new"), hint("space", "done"), hint("⇥", "nest"), hint("⌥↑↓", "move"), hint("?", "keys"));
@@ -2583,6 +2748,7 @@ export default class Herdbook extends View {
     const done = isDone(task);
     const busy = this.slow && this.acting.has(id);
     const text = [row.where, gist(task) || this.fromPlan(row)].filter(Boolean).join("  ·  ");
+    const tally = all ? `${finished}/${all}` : this.ticked(task); // the checks in its text, if it has no subtasks
     const labels = this.labelsOf(task);
     const held = !done && blocked(task);
     const hold = held ? [this.holdLine(task.blocked_by.map((other) => this.called(other)), t)] : [];
@@ -2592,7 +2758,7 @@ export default class Herdbook extends View {
       // Paler: what it is under has it.
       ...(row.got ? [[12, div().id(`got-${id}`).tooltip(`${row.got === "high" ? "High" : "Low"} importance, from the task above it`).opacity(0.5).child(icon(row.got, 12, row.got === "high" ? t.blocked : t.dim))]] : []),
       ...(task.assignee ? [[16, this.who(task.assignee, t)]] : []),
-      ...(all > 0 ? [[26, this.pill(`${finished}/${all}`, t)]] : []),
+      ...(tally ? [[20 + Math.max(0, tally.length - 2) * 6, this.pill(tally, t)]] : []),
       ...(row.when && (this.sort !== "importance" || this.width / this.zoom() >= NARROW) ? [[22, this.when(row, t)]] : []), // last, so all of them are in one column
     ]);
     const side = [this.tools(row, this.tool(`edit-${id}`, "edit", "Edit", t, (cx) => this.rename(cx, id)),
@@ -2847,19 +3013,19 @@ export default class Herdbook extends View {
 
   // What an option or a note says. Most of it has no Markdown in it, and stays
   // as it is. An option is chosen with a click, so its text can't be selected.
-  inBrief(id, text, t, { height, selectable }) {
+  inBrief(id, text, t, { height, selectable, bold }) {
     const el = v_flex().w_full().min_w(0).gap(4).line_height(height);
     if (!marked(text)) return el.child(text);
-    return el.children(prose(text, !selectable).map((part, i) => (typeof part === "string" ? this.markdown(`${id}/${i}`, part, selectable) : this.linkedText(`${id}/${i}`, part, t, height))));
+    return el.children(prose(text, !selectable).map((part, i) => (typeof part === "string" ? this.markdown(`${id}/${i}`, part, selectable) : this.linkedText(`${id}/${i}`, part, t, height, bold))));
   }
 
-  linkedText(id, lines, t, height = "21px") {
+  linkedText(id, lines, t, height = "21px", bold = t.foreground) {
     let n = 0;
     const word = (run) => {
       if (run.file) return h_flex().id(`file-${id}-${n++}`).flex_none().gap(3).items_center().cursor_pointer().text_color(t.accent).hover((s) => s.opacity(0.75)).tooltip(`Show ${run.name} in its folder`)
         .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.locate(cx, run.file); }).child(icon("clip", 11, t.accent)).child(div().underline().child(run.text));
       const el = div().flex_none().child(run.text)
-        .when(run.as === "bold", (el) => el.font_semibold().text_color(t.foreground)) // the app's font may have one weight only
+        .when(run.as === "bold", (el) => el.font_semibold().text_color(bold)) // the app's font may have one weight only
         .when(run.as === "italic", (el) => el.italic())
         .when(run.as === "code", (el) => el.my(3).px(3).line_height("15px").rounded(4).bg(t.hover).font_family(settings().font ?? "Menlo").text_size(12));
       if (!run.url) return el;
@@ -2983,7 +3149,7 @@ export default class Herdbook extends View {
       ...(ask.many && open ? [this.tickRow(task, t)] : []),
       ...this.options(task, t),
       ...(answer?.text ? [v_flex().gap(3).px(11).py(9).rounded(9).border_1().border_color(answer.choice ? t.border : t.accent).child(this.small(t, answer.choice ? "Note" : "In your own words"))
-        .children(this.flowing(task, answer.text, t, (text, i) => this.inBrief(`${task.id}-answer${i ? `-${i}` : ""}`, asTyped(text), t, { height: "19px", selectable: true }), true))] : []),
+        .children(this.flowing(task, answer.text, t, (text, i) => this.inBrief(`${task.id}-answer${i ? `-${i}` : ""}`, asTyped(text), t, { height: "19px", selectable: true }), this.pictures(task).length - drawn(answer.text), 24))] : []),
     ];
   }
 
@@ -3035,12 +3201,14 @@ export default class Herdbook extends View {
     const state = Button.new("status").h(28).pl(6).pr(6).gap(7).flex().min_w(0).items_center().rounded(7).text_size(12).font_medium().cursor_pointer().accessibility_label(`Status: ${name}`)
       .when(this.menu?.by === "status", (el) => el.bg(t.selected)).when(this.menu?.by !== "status", (el) => el.tooltip("Status  ⇧S")).hover((s) => s.bg(t.hover))
       .child(this.checkbox(task, t, { busy: this.slow && this.acting.has(id) })).child(div().min_w(0).truncate().child(name)).child(icon("chevron-down", 10, t.muted));
-    const wide = this.width / this.zoom() >= (status === "todo" ? 440 : 400); // or the name of the status is cut off
+    const count = this.ticked(task);
+    const wide = this.width / this.zoom() >= (status === "todo" ? 440 : 400) + (count ? 45 : 0); // or the name of the status is cut off
     return h_flex().min_h(46).flex_none().px(10).gap(8).items_center().border_t(1).border_color(t.border)
-      .child(h_flex().flex_1().min_w(0).child(this.popover("status", state, t, () => this.statusMenu(id))))
+      .child(h_flex().flex_1().min_w(0).gap(4).items_center().child(this.popover("status", state, t, () => this.statusMenu(id)))
+        .when(Boolean(count) && this.width / this.zoom() >= 340, (el) => el.child(div().id("checks").flex_none().tooltip(`${count.replace("/", " of ")} checks are ticked`).child(this.pill(count, t)))))
       .child(this.button("compose", "Edit text", wide && "e", t, (cx) => this.compose(cx, id)))
       .when(status === "todo" && wide, (el) => el.child(this.button("start", "Start", "s", t, (cx) => this.startStop(cx, id))))
-      .child(this.button("done", isDone(task) ? "Reopen" : "Mark as done", wide && "space", t, (cx) => this.finish(cx, id)));
+      .child(this.button("done", isDone(task) ? "Reopen" : "Mark as done", wide && this.atCheck() === null && "space", t, (cx) => this.finish(cx, id)));
   }
 
   // ---- pictures
@@ -3097,20 +3265,107 @@ export default class Herdbook extends View {
   room() { return Math.max(120, this.width / this.zoom() - 32); }
 
   // A text, with its pictures where they belong. `write` draws what is between
-  // them. In a box, which an answer has, there is a little less room.
-  flowing(task, body, t, write, boxed) {
-    const all = this.pictures(task);
-    const own = (text) => pieces(text).filter((p) => p.file).length;
-    let at = all.length - own(task.answer?.text) - (boxed ? 0 : own(task.body));
+  // them. In a box, which an answer has, there is `less` room.
+  // `at`: the place of its first one among all pictures of the task.
+  flowing(task, body, t, write, at, less = 0) {
     return pieces(body).map((piece, i) => {
       if (!piece.file) return write(piece, i);
       const n = at++;
-      return v_flex().gap(5).py(3).child(this.picture(piece, n, t, this.room() - (boxed ? 24 : 0), (cx) => this.showOne(cx, task.id, piece, n))).when(Boolean(piece.label), (el) => el.child(this.small(t, piece.label)));
+      return v_flex().gap(5).py(3).child(this.picture(piece, n, t, this.room() - less, (cx) => this.showOne(cx, task.id, piece, n))).when(Boolean(piece.label), (el) => el.child(this.small(t, piece.label)));
     });
   }
 
+  // What it says, in parts. Each check is one, so it can be brought into view.
   text(task, t) {
-    return this.flowing(task, task.body, t, (text, i) => v_flex().gap(6).children(this.written(i ? `${task.id}-${i}` : task.id, text, t)));
+    let at = this.pictures(task).length - drawn(task.answer?.text) - drawn(task.body);
+    return portions(task.body, task.checks).flatMap((part, p) => {
+      const key = p ? `${task.id}.${p}` : task.id;
+      const first = at;
+      at += [part, ...(part.more ?? []), ...(part.more ?? []).map((m) => m.note)].reduce((n, some) => n + drawn(some.text), 0);
+      if (part.check) return this.checkLine(task, part, t, first);
+      if (part.head) return h_flex().pt(p ? 6 : 0).gap(7).items_center().child(v_flex().min_w(0).children(this.written(key, part.text, t))).child(this.pill(this.ticked(task, part.checks), t));
+      return this.flowing(task, part.text, t, (text, i) => v_flex().gap(6).children(this.written(i ? `${key}-${i}` : key, text, t)), first);
+    });
+  }
+
+  // A click anywhere on it ticks it, so what it says can't be selected.
+  checkLine(task, { check, n, says, text, more = [] }, t, first) {
+    const done = this.isTicked(task.id, check, n);
+    const key = `${task.id}-check-${n}`;
+    const noting = this.noting?.id === task.id && this.noting.n === n;
+    const here = this.atCheck() === n || noting;
+    const less = 23 + check.depth * 18;
+    const flow = (name, some) => {
+      const out = this.flowing(task, some, t, (words, i) => this.inBrief(`${key}-${name}${i}`, words, t, { height: "19px" }), first, less);
+      first += drawn(some);
+      return out;
+    };
+    const plain = (name, some) => (some ? [v_flex().gap(4).text_color(t.muted).children(flow(name, some))] : []);
+    const held = this.heldNotes(task).find((h) => h.at === n);
+    const note = held ? held.text : this.myNote(task.id, check, n);
+    const open = (cx) => { this.openNote(cx, task.id, n); cx.notify(); };
+    const mine = () => this.noteBox(`note-${n}`, held ? "Not saved" : "You", flow("you-", note), t, { color: amber(t), open, tip: held ? "Go on with it" : "Change your note" });
+    const below = plain("", text);
+    let shown = noting || !note; // yours has its place, or none
+    more.forEach(({ note: one, text }, i) => {
+      if (one.by !== "you") below.push(this.noteBox(`note-${n}-${i}`, short(one.by), flow(`${i}-by-`, one.text), t));
+      else if (shown || held) first += drawn(one.text);
+      else { below.push(mine()); shown = true; }
+      below.push(...plain(`${i}-`, text));
+    });
+    if (!shown) below.push(mine());
+    const can = !note && !noting;
+    const seen = can && !this.drag?.on && !this.menu && (here || this.over === key);
+    const tight = this.room() < 308;
+    const el = h_flex().id(`check-${n}`).mx(-8).pl(8 + check.depth * 18).pr(8).py(2).gap(9).items_start().rounded(7).cursor_pointer().when(here, (el) => el.bg(t.selected)).when(!here, (el) => el.hover((s) => s.bg(t.hover)))
+      .accessibility_label(`${says}: ${done ? "ticked" : "not ticked"}`).on_hover((over, cx) => this.hovered(over, cx, key)).on_mouse_down("left", stop).on_click((_e, cx) => { this.list.focus(); this.tickCheck(cx, task.id, n); })
+      .on_drop((e, cx) => this.droppedAt(e, cx, task.id, n))
+      .child(div().h(21).flex_none().flex().items_center().child(this.checkbox({ status: done ? "done" : "todo" }, t)))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(h_flex().w_full().items_start().gap(5)
+          .child(h_flex().flex_1().min_w(0).items_start().gap(5).text_color(done ? t.muted : t.foreground).when(done, (el) => el.line_through())
+            .when(Boolean(check.mark), (el) => el.child(div().flex_none().line_height("21px").text_color(t.muted).child(check.mark))).child(this.inBrief(key, says, t, { height: "21px", bold: done ? t.muted : t.foreground }).flex_1()))
+          // Its room is always kept, or the words would break in another place when it shows.
+          .child(div().id(`add-note-${n}`).h(21).flex_none().flex().items_center().opacity(seen ? 1 : 0).transition("opacity", FADE).when(can, (el) => el.accessibility_label("Add a note").on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); open(cx); }))
+            .child(tight ? div().size(20).flex().items_center().justify_center().rounded(5).when(can, (el) => el.tooltip("Add a note").hover((s) => s.bg(t.border))).child(icon("edit", 12, t.accent)) : div().text_size(12).text_color(t.accent).when(can, (el) => el.hover((s) => s.opacity(0.75))).child("Add a note"))))
+        .children(below));
+    if (this.atCheck() === n) this.spot = el;
+    return noting ? [el, this.noteField(t, less)] : el;
+  }
+
+  // The field is a part of the page of its own, so that it can be brought into view.
+  noteField(t, less) {
+    return (this.remarkAt = v_flex().pl(less).pb(5).child(this.writer("remark", NOTE + this.noting.key, this.remark, "18px", t)));
+  }
+
+  noteBox(id, who, words, t, { color = t.muted, open = null, tip = null } = {}) {
+    return h_flex().id(id).w_full().my(2).pl(9).pr(8).py(3).gap(8).items_start().border_l(2).border_color(open ? color : t.border).rounded_r(5).text_color(t.foreground).line_height("19px")
+      .when(Boolean(open), (el) => el.bg(fade(color, "14")).hover((s) => s.bg(fade(color, "26"))).tooltip(tip).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); open(cx); }))
+      .child(div().flex_none().max_w("40%").truncate().font_semibold().text_color(color).child(who))
+      .child(v_flex().flex_1().min_w(0).gap(4).children(words));
+  }
+
+  // What was written at checks that the text no longer has. It isn't thrown away
+  // without a word, and while it is being written it stays where the keys go.
+  lostNotes(task, t) {
+    const gone = (says) => this.small(t, `The text has changed, and this check isn't in it any more: “${cut(says, 80)}”. What you noted there isn't saved.`);
+    const lost = this.heldNotes(task).filter((h) => h.at < 0);
+    return [
+      ...(this.noting?.id === task.id && this.noting.n < 0 ? [v_flex().pt(8).child(gone(this.noting.says)), this.noteField(t, 0)] : []),
+      ...lost.map((h, i) => v_flex().pt(8).gap(6).child(gone(h.says))
+        .child(this.noteBox(`lost-${i}`, "Not saved", [this.inBrief(`${task.id}-lost-${i}`, h.text, t, { height: "19px", selectable: true })], t))
+        .child(h_flex().child(this.link(`discard-${i}`, "Discard it", t, (_cx) => this.holdNote(h.key, null))))),
+    ];
+  }
+
+  // Files that are dropped on a check are for the note there.
+  droppedAt({ paths }, cx, id, n) {
+    const files = paths.filter((p) => !isMention(p));
+    if (!files.length) return;
+    cx.stop_propagation();
+    if (this.noting?.id !== id || this.noting.n !== n) this.openNote(cx, id, n);
+    if (this.noting) this.attach(cx, NOTE + this.noting.key, files);
+    cx.notify();
   }
 
   // One task: its text, and what there is to decide.
@@ -3134,6 +3389,12 @@ export default class Herdbook extends View {
     ];
     // The field is a part of its own, with the space below it, so that it can be
     // brought into view.
+    this.remarkAt = null;
+    const text = writing || !task.body ? [] : this.text(task, t);
+    if (!writing) text.push(...this.lostNotes(task, t));
+    const remark = text.indexOf(this.remarkAt);
+    const spot = this.check?.moved ? text.indexOf(this.spot) : -1;
+    if (text.length) text[0] = v_flex().pt(8).child(text[0]);
     const field = writing ? v_flex().pt(8).pb(11).child(this.whole(t)) : isAsked(task) ? v_flex().pt(2).pb(11).child(this.ownWords(task, t)) : null;
     const parts = [
       this.small(t, facts.join(" · ")),
@@ -3141,18 +3402,22 @@ export default class Herdbook extends View {
       this.labelLine(task, t),
       ...this.waitLines(task, t),
       !writing && this.heldStrip(task, t),
-      writing ? field : task.body ? v_flex().pt(8).gap(6).children(this.text(task, t)) : task.plan || ask ? null : v_flex().pt(8).child(this.link("add-text", "Add a description", t, (cx) => this.compose(cx, task.id))),
+      ...text,
+      writing ? field : task.body ? null : task.plan || ask ? null : v_flex().pt(8).child(this.link("add-text", "Add a description", t, (cx) => this.compose(cx, task.id))),
       !field && this.coming?.slow && this.coming.id === task.id && h_flex().gap(8).items_center().child(icon("spinner", 12, t.muted).spin(900)).child(this.small(t, attaching(this.coming))),
       task.plan && this.planBox(task, t),
       ask && v_flex().pt(10).gap(8).children(this.decision(task, t)),
       !writing && field,
     ].filter(Boolean).slice(facts.length ? 0 : 1);
     if (fresh) this.page.scroll_to_item(0); // each one starts at its top
+    else if (this.grown && remark >= 0) this.page.scroll_to_item(parts.indexOf(text[remark]));
     else if (this.grown && field) this.page.scroll_to_item(parts.indexOf(field));
+    else if (spot >= 0) this.page.scroll_to_item(parts.indexOf(text[spot]));
+    if (this.check) this.check.moved = false;
     this.grown = false;
     parts[0].pt(11); // not the page's own space, or its top would be below it
-    const text = v_flex().id(`reading-${task.id}`).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.page).px(16).gap(6).when(parts.at(-1) !== field, (el) => el.pb(11)).children(parts);
-    return v_flex().flex_1().min_h(0).on_drop((e, cx) => this.dropped(e, cx)).child(text).child(writing ? this.saveRow(t) : ask ? this.sendRow(task, t) : this.doneRow(task, t));
+    const page = v_flex().id(`reading-${task.id}`).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.page).px(16).gap(6).when(parts.at(-1) !== field, (el) => el.pb(11)).children(parts);
+    return v_flex().flex_1().min_h(0).on_drop((e, cx) => this.dropped(e, cx)).child(page).child(writing ? this.saveRow(t) : ask ? this.sendRow(task, t) : this.doneRow(task, t));
   }
 
   // It stays there as long as something is highlighted, with the way to end it.

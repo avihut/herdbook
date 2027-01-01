@@ -100,7 +100,7 @@ beforeEach(async () => {
   for (const s of fresh()) for (const t of s.tasks) cli("remove", t.id);
   host.spaces.forEach((s) => (s.active = s.id === "s2"));
   Object.assign(host, { pick: () => null, slow: 0, missing: false, deaf: false, full: false, calls: [], ran: [], panes: [], waiting: [], watchers: [], overlays: [], columns: 160, props: {}, home: null, focused: null, layout: null });
-  for (const key of ["open", "unsent", "held", "wish", "writing", "fit", "marks"]) delete host.shared[`herdbook.${key}`];
+  for (const key of ["open", "unsent", "remarks", "held", "wish", "writing", "fit", "marks"]) delete host.shared[`herdbook.${key}`];
   localStorage.setItem("scope", '"space"');
   localStorage.setItem("text", "null");
   rmSync(join(DIR, "herdbook/drafts"), { recursive: true, force: true });
@@ -2504,6 +2504,322 @@ test("a movie plays in the browser", async () => {
     panel = list;
     rmSync(dir, { recursive: true });
   }
+});
+
+// A task with checks in its text, and its page.
+async function checked(text = "Try it.\n\n## Phone\n- [ ] It **asks** once\n  Lock it first.\n- [x] It ends\n- [ ] - and `more`\n\nAfter that, write to us.") {
+  const id = JSON.parse(cli("--space", "s2", "add", "Try the sign-in", `--text=${text}`)).id;
+  await reread();
+  panel.select(id);
+  return id;
+}
+
+test("the checks in a text are ticked with a click, and taken back one by one", async () => {
+  const id = await checked();
+  assert.match(words(), /Try the sign-in .*1\/3/, "its row says how many");
+  await press("o");
+  assert.match(words(), /Try it\. ## Phone 1\/3 It +asks +once Add a note Lock it first\. It ends Add a note • and +more Add a note After that, write to us\. To do 1\/3/);
+  const was = task(id).body;
+
+  // The box changes at once, before the command has run.
+  drawn("check-0").on.on_click({}, now());
+  assert.equal(panel.isTicked(id, panel.get(id).task.checks[0], 0), true);
+  assert.match(words(), /## Phone 2\/3/);
+  await settle();
+  assert.equal(task(id).body, was.replace("- [ ] It **asks**", "- [x] It **asks**"));
+  assert.match(words(), /Ticked “It \*\*asks\*\* once” in “Try the sign-in”/);
+  assert.equal(task(id).status, "todo");
+
+  // Twice in a row is there and back, however slow it is.
+  drawn("check-2").on.on_click({}, now());
+  drawn("check-2").on.on_click({}, now());
+  await settle();
+  assert.match(task(id).body, /- \[ \] - and/);
+  await click("check-2");
+  assert.match(task(id).body, /- \[x\] - and/);
+  await click("check-1");
+  assert.match(task(id).body, /- \[ \] It ends/);
+  await press("cmd-z");
+  assert.match(task(id).body, /- \[x\] It ends/, "only the last one");
+  assert.match(task(id).body, /- \[x\] - and/);
+  assert.equal(panel.ticking.size, 0);
+});
+
+test("the keys go into the checks and out again", async () => {
+  const id = await checked();
+  await press("o");
+  assert.equal(panel.atCheck(), null);
+  await press("right");
+  assert.equal(panel.atCheck(), 0);
+  await press("space");
+  assert.match(task(id).body, /- \[x\] It \*\*asks/);
+  assert.equal(task(id).status, "todo", "the task itself isn't finished by it");
+  await press("down", "down", "down");
+  assert.equal(panel.atCheck(), 2);
+  await press("up", "space", "left");
+  assert.match(task(id).body, /- \[ \] It ends/);
+  assert.equal(panel.atCheck(), null);
+  assert.equal(panel.place.open, id, "its page is still there");
+  await press("right");
+  assert.equal(panel.atCheck(), 1, "at the first open one");
+  await press("escape");
+  assert.equal(panel.place.open, id);
+  await press("space");
+  assert.equal(task(id).status, "done");
+
+  // On another page there is nothing to go into.
+  await press("[");
+  panel.select(id);
+  assert.equal(panel.atCheck(), null);
+});
+
+test("a tick goes to the check that was seen, also when an agent has changed the text", async () => {
+  const id = await checked("- [ ] One\n- [ ] Two");
+  await press("o");
+  cli("edit", id, "--text=- [ ] Zero\n- [ ] One\n- [ ] Two");
+  await click("check-0");
+  assert.equal(task(id).body, "- [ ] Zero\n- [x] One\n- [ ] Two");
+  assert.match(words(), /1\/3/);
+  cli("edit", id, "--text=- [ ] Another");
+  const two = panel.get(id).task.checks.findIndex((c) => c.text === "Two");
+  await click(`check-${two}`);
+  assert.match(words(), /isn't in it any more/);
+  assert.equal(task(id).body, "- [ ] Another");
+  assert.equal(panel.ticking.size, 0);
+});
+
+test("without checks a text and its keys are as before", async () => {
+  const id = await checked("Nothing to tick\n\n```\n- [ ] code\n```");
+  await press("o", "right");
+  assert.equal(panel.atCheck(), null);
+  assert.equal(drawn("checks"), null);
+  await press("space");
+  assert.equal(task(id).status, "done");
+});
+
+const noteIn = (text) => `Try it.\n\n## Phone\n- [ ] It **asks** once\n  Lock it first.\n${text}- [x] It ends\n- [ ] - and \`more\`\n\nAfter that, write to us.`;
+const asYou = (...args) => execFileSync(BIN, ["--dir", DIR, "--as", "you", "--space", "s2", ...args], { encoding: "utf8" });
+const unsaved = () => host.shared["herdbook.remarks"] ?? {};
+
+test("a note at a check is written right there, and saved by leaving it", async () => {
+  const id = await checked();
+  const was = task(id).body;
+  await press("o");
+  assert.equal(drawn("add-note-0").$opacity, 0, "its room is there before the mouse is");
+  drawn("check-0").on.on_hover(true, now());
+  assert.equal(drawn("add-note-0").$opacity, 1);
+  assert.equal(drawn("add-note-1").$opacity, 0);
+  await click("add-note-0");
+  assert.equal(task(id).body, was, "it isn't ticked by it");
+  assert.equal(focus.now, panel.remark);
+  assert.equal(drawn("add-note-0").$opacity, 0);
+  panel.remark.type("It asked\ntwice");
+  // The page follows the field, which is a part of its own.
+  panel.page.asked.length = 0;
+  panel.render(now());
+  assert.equal(panel.page.asked.length, 1);
+  assert.ok(panel.page.asked[0] > 0);
+  await press("j"); // a letter like any other, for the field
+  assert.equal(panel.place.task, id);
+
+  // What was written is there at once, before the command has run.
+  panel.list.focus();
+  assert.match(words(), /Lock it first\. You It asked\ntwice It ends/);
+  assert.equal(task(id).body, was);
+  await settle();
+  const note = "  > **You:** It asked\n  > twice\n";
+  assert.equal(task(id).body, noteIn(note));
+  assert.match(words(), /Added a note at “It \*\*asks\*\* once” in “Try the sign-in” Undo/);
+  assert.match(words(), /Lock it first\. You It asked\ntwice It ends/);
+  assert.doesNotMatch(words(), /> \*\*You/);
+  assert.deepEqual([unsaved(), panel.penned.size, panel.noting], [{}, 0, null]);
+
+  // A click on it goes on with it, and nothing left of it takes it away.
+  await click("note-0");
+  assert.equal(panel.remark.value(), "It asked\ntwice");
+  panel.remark.set_value("");
+  await press("escape");
+  assert.equal(task(id).body, was);
+  assert.equal(focus.now, panel.list);
+  assert.match(words(), /Removed the note at “It \*\*asks\*\* once” in “Try the sign-in” Undo/);
+  await press("cmd-z");
+  assert.equal(task(id).body, noteIn(note));
+  // Opened and left as it was, it isn't written.
+  await click("note-0");
+  await press("escape");
+  await press("cmd-z");
+  assert.equal(task(id).body, was);
+});
+
+test("the keys write a note at the check they are at", async () => {
+  const id = await checked();
+  await press("o", "right");
+  assert.match(words(), /space tick ↩ note/);
+  assert.equal(drawn("add-note-0").$opacity, 1);
+  await press("enter");
+  assert.match(words(), /⌘↩ or esc save the note/);
+  panel.remark.type("- not yet");
+  panel.remark.type("\n", { secondary: true }); // ⌘↩, which first breaks the line
+  await settle();
+  assert.equal(task(id).body, noteIn("  > **You:** - not yet\n"));
+  assert.equal(focus.now, panel.list);
+  assert.equal(panel.atCheck(), 0, "and they are still there");
+  await press("down", "space");
+  assert.match(task(id).body, /- \[ \] It ends/);
+});
+
+test("what was noted isn't lost when the text changes under it", async () => {
+  const id = await checked("- [ ] One\n- [ ] Two");
+  await press("o");
+  await click("add-note-1");
+  panel.remark.type("Slow");
+  cli("edit", id, "--text=- [ ] Zero\n- [ ] One\n- [ ] Two");
+  await reread();
+  assert.equal(panel.noting.n, 2);
+  assert.match(words(), /One Add a note Two/);
+  await press("escape");
+  assert.equal(task(id).body, "- [ ] Zero\n- [ ] One\n- [ ] Two\n  > **You:** Slow");
+
+  // Its check goes away while somebody writes: the field stays under their fingers.
+  await click("note-2");
+  panel.remark.type("er");
+  cli("edit", id, "--untick", "--text=- [ ] Zero");
+  await reread();
+  assert.equal(focus.now, panel.remark);
+  assert.match(words(), /this check isn't in it any more: “Two”/);
+  assert.ok(drawn("remark"));
+  await press("escape");
+  assert.equal(task(id).body, "- [ ] Zero");
+  assert.match(words(), /Not saved Slower Discard it/);
+  // It comes back with its check.
+  cli("edit", id, "--text=- [ ] Two\n- [ ] Zero");
+  await reread();
+  assert.match(words(), /Two Add a note Not saved Slower Zero/);
+  await click("note-0");
+  assert.equal(panel.remark.value(), "Slower");
+  await press("escape");
+  assert.equal(task(id).body, "- [ ] Two\n  > **You:** Slower\n- [ ] Zero");
+  assert.deepEqual(unsaved(), {});
+});
+
+test("a note that the command refuses stays, and can be thrown away", async () => {
+  const id = await checked("- [ ] One\n- [ ] Two");
+  await press("o");
+  await click("add-note-1");
+  panel.remark.type("Slow");
+  cli("edit", id, "--text=- [ ] One"); // and the panel hasn't seen it yet
+  await press("escape");
+  assert.match(words(), /isn't in it any more/);
+  assert.deepEqual(Object.values(unsaved()), ["Slow"]);
+  assert.equal(panel.penned.size, 0);
+  await reread();
+  assert.match(words(), /Not saved Slow Discard it/);
+  await click("discard-0");
+  assert.doesNotMatch(words(), /Slow/);
+  assert.deepEqual(unsaved(), {});
+  assert.equal(task(id).body, "- [ ] One");
+});
+
+test("a note is kept when the panel goes away while it is written", async () => {
+  const id = await checked("- [ ] One");
+  await press("o");
+  await click("add-note-0");
+  panel.remark.type("Half a");
+  panel.close();
+  assert.deepEqual(unsaved(), { [`${id}/0/One`]: "Half a" });
+  panel.noting = null; // as in the next one
+  panel.list.focus();
+  assert.match(words(), /One Add a note Not saved Half a/);
+  await click("note-0");
+  panel.remark.type(" note");
+  await press("escape");
+  assert.equal(task(id).body, "- [ ] One\n  > **You:** Half a note");
+  assert.deepEqual(unsaved(), {});
+});
+
+test("what agents note is there with their name, and isn't yours to change", async () => {
+  const id = await checked("- [ ] One\n- [ ] Two");
+  asYou("note", id, "1", "You", "first");
+  cli("note", id, "1", "Fixed");
+  await reread();
+  await press("o");
+  assert.match(words(), /One Add a note You You first builder Fixed Two/);
+  assert.equal(drawn("note-0-1").on.on_click, undefined);
+  await click("note-0");
+  assert.equal(panel.remark.value(), "You first");
+  assert.match(words(), /One Add a note builder Fixed Two/, "the field is in its place");
+  await press("escape");
+});
+
+// Most texts are read there. It has keys of its own, and knows its tab.
+const inPane = async (id) => {
+  panel = new Reader();
+  panel.init(null, now());
+  panel.pair = "b1";
+  panel.wanted = id;
+  await settle();
+  panel.list.focus();
+  await settle();
+};
+
+test("the checks work in the pane too, with the mouse and with the keys", async () => {
+  const id = await checked();
+  const body = (one, ends = " ", two = "") => `Try it.\n\n## Phone\n- [x] It **asks** once\n  Lock it first.\n${one}- [${ends}] It ends\n${two}- [ ] - and \`more\`\n\nAfter that, write to us.`;
+  await inPane(id);
+  await click("check-0");
+  await click("add-note-0");
+  panel.remark.type("Twice");
+  await press("escape");
+  assert.equal(task(id).body, body("  > **You:** Twice\n", "x"));
+  await click("check-1");
+
+  host.ran = [];
+  await press("right");
+  assert.equal(panel.atCheck(), 1, "at the first open one");
+  await press("down", "up", "enter");
+  panel.remark.type("Late\n", { secondary: true });
+  await settle();
+  await press("space", "down", "home", "left");
+  assert.equal(task(id).body, body("  > **You:** Twice\n", "x", "  > **You:** Late\n"));
+  assert.equal(panel.atCheck(), null);
+  assert.deepEqual(host.ran, [], "the list hears nothing of it");
+  await press("down");
+  assert.deepEqual(host.ran, [["herdbook.key down"]], "and now these are for it again");
+});
+
+test("a question can have checks as well", async () => {
+  const id = ask("Ship it?", "-o", "Yes", "-o", "No");
+  asYou("edit", id, "--text=Try it:\n\n- [ ] One\n- [ ] Two");
+  await reread();
+  await inPane(id);
+  await click("check-1");
+  await press("right", "enter");
+  panel.remark.type("Odd");
+  panel.page.asked.length = 0;
+  panel.render(now());
+  const [note] = panel.page.asked;
+  await press("escape", "1", "left");
+  assert.equal(task(id).body, "Try it:\n\n- [ ] One\n  > **You:** Odd\n- [x] Two");
+  assert.equal(panel.unsent(id).choice, "Yes");
+  // Each of the two fields is followed by itself.
+  panel.say.focus();
+  panel.say.type("Mine");
+  panel.page.asked.length = 0;
+  panel.render(now());
+  assert.ok(panel.page.asked[0] > note);
+  await press("cmd-enter");
+  assert.deepEqual([task(id).answer.choice, task(id).answer.text], ["Yes", "Mine"]);
+});
+
+test("files dropped on a check go into its note", async () => {
+  const id = await checked("- [ ] One\n- [ ] Two");
+  await press("o");
+  drawn("check-1").on.on_drop({ paths: [given("odd.txt")] }, now());
+  await arrived();
+  assert.equal(panel.noting.n, 1);
+  assert.match(panel.remark.value(), /^\[odd\.txt\]\(/);
+  await press("escape");
+  assert.match(task(id).body, /- \[ \] Two\n  > \*\*You:\*\* \[odd\.txt\]\(/);
 });
 
 test("ticking several options", async () => {
