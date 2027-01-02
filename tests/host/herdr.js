@@ -49,6 +49,7 @@ export async function exec(command, args, { on = null } = {}) {
   if (host.home?.includes("\\") && [command, ...args].join(" ").length > 32_767) throw new Error("`herdr.exec`: cannot run hc: The filename or extension is too long. (os error 206)");
   if (host.slow) await new Promise((go) => setTimeout(go, host.slow));
   host.calls.push(args);
+  if (on && host.instead) return { code: 0, stdout: JSON.stringify(host.instead), stderr: "" }; // the other computer makes something up
   const done = await new Promise((go) => execFile(command, args, { maxBuffer: 8 << 20 }, (e, stdout, stderr) => go({ code: e?.code ?? 0, stdout, stderr })));
   if (on && host.loses && args.includes(host.loses)) host.away = true;
   if (on && host.away) throw new Error(`lost ${on}`); // it was done, and nobody hears of it

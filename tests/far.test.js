@@ -16,7 +16,7 @@ const { host } = await import("./host/herdr.js");
 const { default: Panel } = await import("../mods/herdbook/main.js");
 const { default: Reader } = await import("../mods/herdbook-read/main.js");
 const { default: Look } = await import("../mods/herdbook-look/main.js");
-const { agents, ask, here, machines, spaces, there } = await import("../mods/herdbook/host.js");
+const { agents, ask, here, machines, play, spaces, there } = await import("../mods/herdbook/host.js");
 
 const HOME = mkdtempSync(join(tmpdir(), "herdbook-far-")); // the app's folder here
 let panel, kept;
@@ -614,6 +614,19 @@ test("a page opens in the browser here", async () => {
   await until(() => host.opens.length, "the browser");
   assert.equal(host.opens[0][0], "explorer.exe");
   assert.match(host.opens[0][1], /^[^/]*C:\\you\\memory\\from-den\\herdbook\\play\\\w+-page\.html$/);
+});
+
+test("only the page of the task is opened", async () => {
+  const one = JSON.parse(cli("--space", "sp2", "add", "Look at it")).id;
+  close(panel); // it asks for other things
+  try {
+    for (const page of ["play/other.html", "play/run.command", `play/${one}.html.exe`, `../${one}.html`, "0123456789abcdef_run.exe", undefined]) {
+      Object.assign(host, { opens: [], calls: [], instead: { page, files: ["0123456789abcdef.mp4"] } });
+      await assert.rejects(play(one, "0123456789abcdef.page"), /is no page of this task/);
+      assert.deepEqual(host.opens, []);
+      assert.ok(!host.calls.some((args) => args.includes("read")), "nothing is copied for it");
+    }
+  } finally { host.instead = null; }
 });
 
 test("a task is dragged as what its terminal can take", async () => {

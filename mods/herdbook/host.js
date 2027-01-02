@@ -190,6 +190,8 @@ async function start(name, ...args) {
 export async function play(id, movie, wait) {
   const r = await ask(["play", id, movie], wait);
   if (!ON) return;
+  // It is opened here, so it has to be the page of this task and nothing else.
+  if (![`play/${id}.html`, `play/${id}-page.html`].includes(r.page)) throw new Error(`${r.page} is no page of this task`);
   await Promise.all([...new Set(r.files)].map((name) => bring(name)));
   await bring(r.page, true);
   await start(windows() ? "explorer.exe" : mac() ? "open" : "xdg-open", copyAt(r.page));
