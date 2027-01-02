@@ -4,9 +4,10 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, TextareaState, Textarea, TextView, HoverCard, Popup, ScrollHandle } from "gpui-base";
-import { agents, appHome, checking, exec, focused, keys, machines, nextCommand, openOverlay, panes, pickFiles, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme, watchFolder, writeTextFile } from "herdr";
-import { BIN, DIR } from "./config.js";
+import { checking, focused, keys, nextCommand, openOverlay, panes, pickFiles, props, readTextFile, run, setShared, settings, shared, terminals, theme, watchFolder, writeTextFile } from "herdr";
+import { awayMethods, awayState } from "./away.js";
 import { HISTORY, historyMethods, historyState } from "./history.js";
+import { agents, ask, attach, bring, copyAt, FAR, folder, here, isHere, link, machines, play, readDraft, reveal, shelf, spaces, there, writeDraft } from "./host.js";
 import { textMethods, textState } from "./text.js";
 import { wholeMethods, wholeState } from "./whole.js";
 import { checkAt, addArgs, address, advised, age, agentName, ago, allLabels, answerArgs, answerLabel, answerOf, ASIDE, ASKS, assumed, asTyped, blocked, brief, byId, byUse, canStart, chipped, closedSpaces, couldWait, cut, DONE, each, fade, find, fitLabels, fitted, gist, GONE, groupOf, guess, hasLabel, HELD, herdrSpaces, initial, INTO, inView, isAsked, isDone, isDark, isFile, isHead, isMention, keyMove, kindOf, labelChoices, landing, left, linksIn, local, LOST, marked, mentioned, moveArgs, nearest, nestDraft, newTasks, nextAsk, nextGroup, numberWidth, opening, over, past, pictureOf, pieces, PILL, placed, planCount, planFolders, planFrom, planId, planKey, planNews, planRows, portions, progress, project, projects, prose, putTask, readable, ringed, rowsOf, sameLabel, short, SORTS, spaceIn, STATUSES, statusRows, STOPPED, taskChoices, TODO, travel, unbroken, visit, waits, waitsFor, whereabouts, withDraft, withoutImages } from "./lib.js";
@@ -35,6 +36,7 @@ const RECENT = 600_000; // ms: for so long, what is dropped lands where the curs
 const RETRY = 3000; // ms: until what failed is tried again
 const MANY = 30; // tasks in the menu of `w`: beyond that, type to find them
 const UNHEARD = 60_000; // ms: until the list is read again, should Herdr have forgotten to tell of a change
+const SIGHT = 60_000; // ms: a panel that wasn't drawn for this long is out of sight
 const RUN = 10_000; // ms: changes with shorter pauses than this are undone together
 const LATE = 3_600_000; // ms: after this, nobody wonders any more which task an agent meant
 const FRESH = 10_000; // ms: how often a plan on screen is looked at for changes
@@ -70,11 +72,7 @@ const norm = (chord) => {
 };
 const icon = (name, size, color) => svg(`${MOD}/${name}.svg`).size(size).flex_none().text_color(color);
 const load = (key, other) => { try { return JSON.parse(localStorage.getItem(key)) ?? other; } catch { return other; } };
-// Where pictures are, as the app names it: from its own folder on. A list that is
-// elsewhere has none to show.
 const drawn = (text) => pieces(text).filter((p) => p.file).length; // its pictures
-const shelf = () => (DIR ? (DIR.startsWith(`${appHome()}/`) ? `${DIR.slice(appHome().length + 1)}/herdbook` : null) : "memory/herdbook");
-const folder = () => DIR ?? `${appHome()}/memory`; // where the list is
 const amber = (t) => (isDark(t.background) ? "#e9a23b" : "#9a5200"); // what waits on you. The theme's red is for errors
 const marker = (t) => (isDark(t.background) ? "#4da3ff" : "#1f7ae0"); // what an agent highlights
 const blue = (t) => (isDark(t.background) ? "#5d9ff2" : "#2463b8"); // what is new
@@ -102,7 +100,7 @@ export default class Herdbook extends View {
     this.scroll = ScrollHandle.new();
     this.page = ScrollHandle.new(); // the same for the text of a task
     this.hist = historyState();
-    this.txt = textState({ read: readTextFile, write: writeTextFile, settings, theme });
+    this.txt = textState({ read: readDraft, write: writeDraft, settings, theme });
     this.txt.restore = load("text", null);
     this.editorFor();
     this.wholeText = wholeState({ theme, settings, shared, setShared, key: `${NAME}.held`, pasted: PASTED });
@@ -141,6 +139,11 @@ export default class Herdbook extends View {
     this.penned = new Map(); // notes as they will be, while a command is running for them
     this.adding = []; // new tasks that are still being saved: { draft, title, id }
     this.names = new Map(); // the ids they had until then, and the ones they got
+    this.gone = awayState(); // the list's computer, should that be another one and away
+    this.foreign = false; // the space on screen is none that the list could have
+    this.reached = null; // what Herdr said last of the connection to that computer
+    this.lacking = new Set(); // pictures that were to be drawn and are still there
+    this.missed = new Map(); // those that couldn't be brought, and when that was
     this.streak = { n: 0, at: 0 };
     this.made = 0;
     this.edit = this.menu = this.drag = this.note = null;
@@ -300,8 +303,9 @@ export default class Herdbook extends View {
     this.fill(cx);
     this.previewed(cx);
     const live = spaces();
-    const sync = JSON.stringify(herdrSpaces(live, shared("space-hierarchy")));
-    if (live.length && sync !== this.synced && !this.error) this.read(cx, sync);
+    this.connected();
+    const sync = JSON.stringify(FAR ? live.map((s) => s.id) : herdrSpaces(live, shared("space-hierarchy")));
+    if ((FAR || live.length) && sync !== this.synced && !this.error) this.read(cx, sync);
     else if (this.stale && !this.error) this.read(cx);
     this.follow(live.find((s) => s.active)?.id);
     this.textTick(cx);
@@ -539,6 +543,7 @@ export default class Herdbook extends View {
 
   // What the agent hears. Only the first answer counts: it has gone on since.
   answer(cx, { at }, answer) {
+    if (FAR) return; // the window on the list's computer does that
     cx.spawn(async () => {
       const file = `${folder()}/herdbook/focus.json`;
       const text = await readTextFile(file);
@@ -548,15 +553,27 @@ export default class Herdbook extends View {
   }
 
   // Goes along to the space that Herdr shows now.
-  follow(active) {
-    if (active === this.active) return;
-    const space = this.spaces?.find((s) => s.herdr === active)?.id;
-    if (!space) return;
+  follow(active = "") {
+    if (active === this.active || !this.spaces) return;
+    const space = this.spaces.find((s) => s.herdr === active)?.id;
+    if (!space && !FAR) return;
     this.active = active;
-    if (space === this.place.space) return;
+    const was = this.foreign;
+    this.foreign = !space;
+    if (space === this.place.space && !was) return;
     if (this.place.space) visit(this.trail, { ...this.place });
-    Object.assign(this.place, { space, scope: this.want, open: null });
+    // The tasks of another space must not look like those of this one.
+    Object.assign(this.place, space ? { space, scope: this.want } : { space: this.place.space ?? this.spaces[0]?.id ?? null, scope: "all" }, { open: null });
     this.keepSelection();
+  }
+
+  // The list is read at once when its computer is there again, or seems to go.
+  connected() {
+    const now = link();
+    if (now === this.reached) return;
+    this.reached = now;
+    if (this.isAway() && now === "ready") this.error = null;
+    if (this.isAway() === (now === "ready")) this.stale = true;
   }
 
   read(cx, sync) {
@@ -564,18 +581,20 @@ export default class Herdbook extends View {
     this.stale = false;
     this.queue(cx, async (cx, wait) => {
       try {
-        if (sync) await this.call(cx, ["spaces", "--sync", sync], wait);
+        // Another computer's list must not hear of the spaces here, see host.js.
+        if (sync && !FAR) await this.call(cx, ["spaces", "--sync", sync], wait);
         const list = await this.call(cx, ["list", "--all"], wait);
         const can = this.take(list.spaces);
         if (can) this.tell(cx, can);
         this.error = null;
         this.warn(cx, list.warning);
         this.watch(cx);
+        this.pay(cx);
       } catch (e) {
         this.error = e;
-        if (!this.spaces) return; // the panel shows what went wrong, and "Try again"
+        if (!this.spaces && !e.away) return; // the panel shows what went wrong, and "Try again"
         // An old list that looks like a current one is worse than a message.
-        this.tell(cx, `The list can't be read: ${e.message}`, { bad: true });
+        if (!e.away) this.tell(cx, `The list can't be read: ${e.message}`, { bad: true }); // that has a place of its own
         cx.timer.after(RETRY, (cx) => {
           if (this.error !== e) return;
           this.error = this.synced = null;
@@ -592,6 +611,7 @@ export default class Herdbook extends View {
   watch(cx) {
     if (this.watching) return;
     this.watching = true;
+    if (FAR) return void cx.spawn((cx) => this.hear(cx));
     cx.spawn(async (cx) => {
       for (let read = true; ; ) {
         const since = Date.now();
@@ -608,14 +628,48 @@ export default class Herdbook extends View {
     });
   }
 
+  // The same for a list on another computer, whose folder can't be watched from
+  // here: a command there ends with the next change, or after a while. A panel
+  // that hasn't been drawn for a while is out of sight, and asks no more until it
+  // is. A window that nobody touches can take seconds to draw, so not right away.
+  async hear(cx) {
+    const pause = (ms) => new Promise((go) => cx.timer.after(ms, go));
+    for (let since = null; ; ) {
+      const began = Date.now();
+      try {
+        const news = await this.call(cx, ["far", "changed", ...(since ? [`--since=${since}`] : [])]);
+        if (news.at === since) { if (Date.now() - began < RETRY) await pause(RETRY); continue; }
+        since = news.at;
+        this.overheard(news.wish);
+      } catch (e) {
+        await pause(e.away ? RETRY : UNHEARD);
+        if (e.away) continue; // the list is asked for anyway, until it comes
+      }
+      this.read(cx);
+      if (Date.now() - this.drawnAt > SIGHT) await new Promise((go) => (this.onDraw = go));
+    }
+  }
+
+  // What an agent there points at shows here too, if its terminal is in this tab.
+  overheard(wish) {
+    if (!wish || wish.age > LATE) return;
+    const terminal = here(wish.terminal);
+    if (wish.ids?.length === 0) { // it takes its highlight away
+      const without = (key, mine) => setShared(`${NAME}.${key}`, Object.fromEntries(Object.entries(shared(`${NAME}.${key}`) ?? {}).filter(([at, one]) => !mine(at, one))));
+      without("marks", (at) => at === terminal);
+      without("wish", (_at, one) => one.ids && one.terminal === terminal);
+    } else if (panes().some((p) => p.terminal === terminal && p.tab === this.tab())) {
+      setShared(`${NAME}.wish`, { ...shared(`${NAME}.wish`), [this.tab()]: { ...wish, terminal, at: Date.now() - wish.age } });
+    }
+  }
+
   // ---- the plan: the checklist in docs/plan.md. It is only read here
 
   // Reads the plans that are needed now, if they aren't known or may have
   // changed: this project's, and that of an open task made from one.
   checkPlans(cx) {
     const { place } = this;
-    const here = this.spaces?.some((s) => s.id === place.space);
-    if (!here) return;
+    if (this.isAway() || !this.spaces?.some((s) => s.id === place.space)) return;
     const { top, key } = this.source(place.open) ?? {};
     for (const id of new Set([this.members()[0].id, top ?? this.members()[0].id])) {
       const had = this.plans.get(id);
@@ -922,19 +976,21 @@ export default class Herdbook extends View {
     this.target = this.place.task;
   }
 
-  async call(cx, args, wait = (what) => within(cx, LOST, what)) {
-    let r;
+  async call(cx, args, wait = (what) => within(cx, LOST, what)) { return this.heard(ask(args, wait)); }
+
+  // Whatever comes back also says whether the list's computer is there. One that
+  // was sent while it was away can fail long after another one got through.
+  async heard(what) {
+    const before = this.gone.answers;
     try {
-      r = await wait(exec(BIN, [...(DIR ? ["--dir", DIR] : []), "--as", "you", "--json", ...args]));
+      const out = await what;
+      this.gone.answers++;
+      this.answered(null);
+      return out;
     } catch (e) {
-      if (e?.lost) throw e;
-      const text = String(e?.message ?? e);
-      throw Object.assign(new Error(text), { missing: /not found|no such file|cannot find/i.test(text) });
+      if (!e.away || this.gone.answers === before) this.answered(e);
+      throw e;
     }
-    let out = null;
-    try { out = JSON.parse(r.stdout); } catch {}
-    if (r.code !== 0 || !out) throw new Error(out?.error ?? (r.stderr.trim() || `herdbook stopped with ${r.code}`));
-    return out;
   }
 
   // Runs `work` when everything asked for before it is through. If Herdr stops
@@ -1000,6 +1056,7 @@ export default class Herdbook extends View {
     this.hist.stale = true; // whatever changed the list is in it
     this.txt.unsaved = new Set(list.filter((s) => s.draft).map((s) => s.id));
     if (this.txt.doc) this.txt.doc.stale = true; // what a save would do may be another thing now
+    this.addKept();
     for (const add of this.adding) this.spaces = putTask(this.spaces, this.settled(add.draft), add.id, add.title, add.text);
     if (this.edit?.draft) this.edit.draft = this.settled(this.edit.draft);
     this.place.task = this.real(this.place.task);
@@ -1025,8 +1082,17 @@ export default class Herdbook extends View {
   }
 
   // `make` gives the command when its turn comes, so it sees what the ones
-  // before it did. Null: there is nothing to do.
-  act(cx, make, { id, saved, done, fail, quiet } = {}) {
+  // before it did. Null: there is nothing to do. `write` gives what you wrote, to
+  // be kept should the list's computer be away. Nothing else waits for that:
+  // whoever sees nothing happen clicks again, and once more.
+  act(cx, make, { id, saved, done, fail, quiet, write } = {}) {
+    if (this.isAway()) {
+      fail?.();
+      const mine = write?.();
+      if (mine) this.keepWritten(mine);
+      else if (!quiet) this.tell(cx, `Not possible while ${FAR} can't be reached`, { bad: true });
+      return;
+    }
     if (id) this.acting.add(id);
     this.queue(cx, async (cx, wait) => {
       try {
@@ -1045,7 +1111,10 @@ export default class Herdbook extends View {
       } catch (e) {
         fail?.();
         if (e.lost) this.stale = true; // it may have been done
-        this.tell(cx, e.message, { bad: true });
+        const kept = write?.();
+        if (kept && e.away) this.keepWritten({ ...kept, sent: true });
+        else if (kept?.key) this.keepWritten({ ...kept, why: e.message }); // it was kept before, and isn't lost now
+        else this.tell(cx, e.message, { bad: true });
       } finally {
         this.acting.delete(id);
       }
@@ -1117,7 +1186,7 @@ export default class Herdbook extends View {
   }
 
   closed() {
-    const known = machines();
+    const known = machines(this.spaces);
     return this.keep("closed", [this.spaces, this.synced, JSON.stringify(known)], () => closedSpaces(this.spaces ?? [], spaces(), known));
   }
 
@@ -1597,7 +1666,9 @@ export default class Herdbook extends View {
       const said = edit.text === null || text === edit.text ? null : text;
       const args = [...(said === null ? [] : [`--text=${said}`]), ...(title && title !== this.get(edit.id)?.task.title ? ["--", title] : [])];
       if (said !== null) this.sending.set(edit.id, said);
-      if (args.length) this.act(cx, () => ["edit", edit.id, ...args], { id: edit.id, done: () => this.textSaved(edit.id, said), fail: () => this.sending.delete(edit.id) });
+      const { task } = this.get(edit.id) ?? {};
+      const write = () => ({ kind: "edit", id: this.real(edit.id), had: { title: task?.title, text: edit.text ?? "" }, ...(said === null ? {} : { text: said }), ...(args.includes("--") ? { title } : {}) });
+      if (args.length) this.act(cx, () => ["edit", edit.id, ...args], { id: edit.id, done: () => this.textSaved(edit.id, said), fail: () => this.sending.delete(edit.id), write });
       return end();
     }
     if (!title && text) {
@@ -1615,15 +1686,16 @@ export default class Herdbook extends View {
     }
     // It is in the list at once, and the next one can be typed while it is saved.
     const { draft } = edit;
-    const add = { draft, title, text: text || null, id: `new-${++this.made}` };
+    const add = { draft, title, text: text || null, id: `new-${Date.now().toString(36)}-${++this.made}` };
     this.adding.push(add);
     this.spaces = putTask(this.spaces, draft, add.id, title, add.text);
     this.place.task = add.id;
     const gone = () => (this.adding = this.adding.filter((a) => a !== add));
     this.act(cx, () => addArgs(this.settled(draft), title, text), {
       id: add.id, quiet: true,
-      saved: (r) => { this.names.set(add.id, r.id); gone(); },
+      saved: (r) => { this.gotId(add.id, r.id); gone(); },
       fail: () => { gone(); this.stale = true; },
+      write: () => ({ kind: "add", id: add.id, draft: add.draft, title, text: add.text }),
     });
     if (!entered) return end();
     this.edit = { draft: { ...draft, after: add.id }, on: "title", text: "" };
@@ -1681,7 +1753,7 @@ export default class Herdbook extends View {
       this.coming = coming;
       const [items, wrong] = [[], []];
       for (const file of files) {
-        try { items.push(...(await this.call(cx, ["attach", ...(file === PASTED ? [file] : ["--", file])])).texts); } catch (e) { wrong.push(e.message); }
+        try { items.push(...(await attach(file === PASTED ? null : file, (args) => this.call(cx, args)))); } catch (e) { wrong.push(e.message); }
         coming.at++;
         cx.notify();
       }
@@ -1748,7 +1820,7 @@ export default class Herdbook extends View {
   // Shows a copy in its folder. It is never opened: an agent may have put it there.
   locate(cx, file) {
     cx.spawn(async (cx) => {
-      try { await this.call(cx, ["reveal", "--", file]); } catch (e) { this.tell(cx, e.message, { bad: true }); }
+      try { await this.heard(reveal(file, (what) => within(cx, LOST, what))); } catch (e) { this.tell(cx, e.message, { bad: true }); }
       cx.notify();
     });
   }
@@ -1774,7 +1846,7 @@ export default class Herdbook extends View {
     return h_flex().w_full().flex_wrap().gap(6).children(all.map((one, i) => {
       const { w, h } = fitted(one, 120, 56);
       return div().id(`preview-${i}`).relative().w(w + 2).h(h + 2).flex_none().rounded(5).overflow_hidden().border_1().border_color(t.border).bg(t.hover).tooltip(one.label || kindOf(one)).accessibility_label(one.label || kindOf(one))
-        .child(image(`${shelf()}/${one.file}`).w(w).h(h));
+        .child(this.shot(one.file, w, h));
     }));
   }
 
@@ -2364,11 +2436,17 @@ export default class Herdbook extends View {
   mention(id) {
     const { file, title } = this.get(id)?.task ?? {};
     if (!file) return null;
-    return [this.far ? `${folder()}/herdbook/tasks/${file}` : mentioned(id, title)];
+    if (!this.far) return [mentioned(id, title)];
+    return [FAR ? copyAt(`tasks/${file}`) : `${folder()}/herdbook/tasks/${file}`];
   }
+  // Which computer's path that is, as Herdr calls it.
+  from() { return FAR && !this.far ? { on: FAR } : undefined; }
 
   // Before anything is dropped, the pointer is on it and then it is pressed.
-  reach() { this.far = panes().some((p) => p.tab === this.tab() && p.terminal?.includes("/")); }
+  reach() {
+    const elsewhere = (terminal) => { const at = there(terminal); return at === null || at.includes("/"); };
+    this.far = panes().some((p) => p.tab === this.tab() && p.terminal && elsewhere(p.terminal));
+  }
 
   // Writes the file as the task is now.
   refer(cx, id) {
@@ -2376,7 +2454,7 @@ export default class Herdbook extends View {
     cx.notify();
     if (!this.far || !this.mention(id)) return;
     cx.spawn(async (cx) => {
-      try { await this.call(cx, ["refer", id]); } catch (e) {
+      try { await bring((await this.call(cx, ["refer", id])).name, true); } catch (e) {
         this.tell(cx, `It can't be mentioned in a chat: ${e.message}`, { bad: true });
         cx.notify();
       }
@@ -2392,6 +2470,7 @@ export default class Herdbook extends View {
   // ---- pieces
 
   glyph(name, size, color) { return icon(name, size, color); } // for what is drawn elsewhere
+  warning(t) { return amber(t); }
 
   iconButton(id, name, label, t, onClick, { off, on } = {}) {
     return Button.new(id).size(26).flex().flex_none().items_center().justify_center().rounded(6).accessibility_label(label).tooltip(label).disabled(Boolean(off))
@@ -2417,7 +2496,7 @@ export default class Herdbook extends View {
   }
 
   color(space) {
-    const c = shared("space.colors")?.[space?.herdr];
+    const c = shared("space.colors")?.[here(space?.herdr)];
     return !c ? null : c.startsWith("#") ? c : COLORS[c] ?? null;
   }
 
@@ -2474,6 +2553,7 @@ export default class Herdbook extends View {
 
   // The plan's only where there is one, or may be one: it is on its way.
   scopes() {
+    if (this.foreign && this.place.scope === "all") return ["all"]; // this space has none
     const groups = this.plan()?.groups;
     return ["space", ...(this.members().length > 1 ? ["project"] : []), "all", ...(groups || (groups === undefined && this.place.scope === "plan") ? ["plan"] : [])];
   }
@@ -2538,7 +2618,7 @@ export default class Herdbook extends View {
         ].flatMap((el, i) => (i ? [slash(), el] : [el]))))
         .children(buttons))
       .child(div().id("title").max_h(168).overflow_y_scrollbar().px(16).text_size(15).line_height("21px").font_semibold().child(title)
-        .when(Boolean(file), (el) => el.cursor_grab().tooltip("Drag it into a chat to mention it").drag_paths(file)
+        .when(Boolean(file), (el) => el.cursor_grab().tooltip("Drag it into a chat to mention it").drag_paths(file, this.from())
           .on_mouse_down("left", (_e, cx) => { this.held = true; this.refer(cx, id); })
           .on_window_mouse_up("left", ({ position: { x }, bounds: b }, cx) => {
             if (this.held && b && (x < b.x || x > b.x + b.width)) this.toChat(cx);
@@ -2564,7 +2644,7 @@ export default class Herdbook extends View {
     buttons.push(this.iconButton("clock", "history", "History", t, (cx) => this.toggleHistory(cx), { on: Boolean(this.hist.pane) }));
     return h_flex().h(42).flex_none().px(8).gap(2).items_center().text_size(14)
       .child(h_flex().flex_1().min_w(0).pl(up ? 4 : 8).items_center()
-        .children(!this.spaces && !this.error ? [this.bar(120, t, 11)] : [
+        .children(!this.spaces && !this.nothing() ? [this.bar(120, t, 11)] : [
           ...(up ? [this.crumb({ label: up[0], go: up[1] }, t, "up"), div().flex_none().text_color(t.muted).child("/")] : []),
           div().min_w(0).pl(up ? 4 : 0).truncate().font_semibold().child(name ?? "Tasks"),
           ...(scope === "space" && this.closed().has(space) ? [div().flex_none().pl(7).text_size(11.5).text_color(t.muted).child("closed")] : []),
@@ -2583,7 +2663,7 @@ export default class Herdbook extends View {
       return Button.new(`scope-${scope}`).h(26).pl(tight ? 7 : 9).pr(tight ? 3 : 6).gap(tight ? 4 : 6).flex().flex_none().items_center().rounded(6).cursor_pointer().text_size(12).font_medium()
         .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { if (!on || this.place.open) this.go(cx, { scope }); this.list.focus(); })
-        .child(tight && scope === "space" ? "Space" : SCOPES[scope]).when(!this.error || Boolean(all), (el) => el.child(this.pill(counts[scope], t)));
+        .child(tight && scope === "space" ? "Space" : SCOPES[scope]).when(!this.nothing(), (el) => el.child(this.pill(counts[scope], t)));
     }));
   }
 
@@ -2592,7 +2672,7 @@ export default class Herdbook extends View {
     const { note, drag } = this;
     if (drag?.on) return strip(div().flex_1().min_w(0).truncate().child(drag.fixed ? "Drop it on a chat to mention it" : `${this.flat() ? "Drop it on a group to change its status" : "Drop it here to move it"}, or on a chat to mention it`));
     if (this.coming?.slow) return strip(icon("spinner", 12, t.muted).spin(900), attaching(this.coming));
-    if (this.slow) return strip(icon("spinner", 12, t.muted).spin(900), this.acting.size ? "Saving" : "Loading");
+    if (this.slow && !this.isAway()) return strip(icon("spinner", 12, t.muted).spin(900), this.acting.size ? "Saving" : "Loading");
     if (note) {
       const { n } = this.streak;
       return strip(
@@ -2747,7 +2827,7 @@ export default class Herdbook extends View {
     const editing = this.edit?.id === id && !this.edit.whole;
     const done = isDone(task);
     const busy = this.slow && this.acting.has(id);
-    const text = [row.where, gist(task) || this.fromPlan(row)].filter(Boolean).join("  ·  ");
+    const text = [this.isKept(id) && "Not saved yet", row.where, gist(task) || this.fromPlan(row)].filter(Boolean).join("  ·  ");
     const tally = all ? `${finished}/${all}` : this.ticked(task); // the checks in its text, if it has no subtasks
     const labels = this.labelsOf(task);
     const held = !done && blocked(task);
@@ -2769,7 +2849,7 @@ export default class Herdbook extends View {
     return this.outer(`task-${id}`).on_size_change((size) => this.measured(id, size))
       .when(Boolean(dragging), (el) => el.on_mouse_move((e, cx) => this.dragOver(e, cx, id)))
       .on_mouse_down("left", (e, cx) => { if (!editing) this.press(e, cx, row); })
-      .when(!editing && Boolean(task.file), (el) => el.drag_paths(this.mention(id))).on_drop((e, cx) => this.dropped(e, cx, id))
+      .when(!editing && Boolean(task.file), (el) => el.drag_paths(this.mention(id), this.from())).on_drop((e, cx) => this.dropped(e, cx, id))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.place.task = id; this.list.focus(); this.actions(id); cx.notify(); })
       .child(this.surface(row, t).when(row.gone, (el) => el.opacity(0.55)).when(Boolean(moving?.has(id)), (el) => el.opacity(0.4))
         .child(this.glow(row, t))
@@ -2979,8 +3059,16 @@ export default class Herdbook extends View {
 
   code(t, text) { return div().px(8).py(5).rounded(6).bg(t.selected).font_family(settings().font ?? "Menlo").text_size(12).child(text); }
 
+  // There is no list to show, and trying again meanwhile doesn't change that.
+  nothing() { return !this.spaces && Boolean(this.error || this.isAway()); }
+
   failed(t) {
     const again = ["Try again", () => { this.error = null; this.synced = null; }];
+    if (this.isAway()) {
+      const mine = this.gone.kept.length;
+      return this.message(t, `${FAR} can't be reached`, [`Your tasks are kept on ${FAR}. They show here as soon as it is back.`, ...(mine ? [`${mine === 1 ? "What you wrote is" : `The ${mine} things you wrote are`} kept here until then.`] : [])], ["Try now", () => this.tryAgain()]);
+    }
+    if (this.error.missing && FAR) return this.message(t, `The herdbook command isn't on ${FAR}`, ["The panel shows what this command keeps, and this window looks for it on that computer."], again);
     if (this.error.missing) {
       return this.message(t, "The herdbook command isn't installed", ["The panel shows what this command keeps. In the Herdbook folder, run:", this.code(t, "mise run install")], again);
     }
@@ -3045,7 +3133,7 @@ export default class Herdbook extends View {
     const picture = shelf() && pictureOf(page?.picture);
     const { w, h } = picture ? fitted(picture, 298, 160) : {};
     return v_flex().w(300).rounded(8).overflow_hidden().border_1().border_color(t.border).bg(t.popover).text_color(t.foreground).text_size(12).line_height("17px")
-      .when(Boolean(picture), (el) => el.child(h_flex().w_full().justify_center().rounded_t(7).bg(t.hover).child(image(`${shelf()}/${picture?.file}`).w(w).h(h).when(w > 290, (el) => el.rounded_t(7)))))
+      .when(Boolean(picture), (el) => el.child(h_flex().w_full().justify_center().rounded_t(7).bg(t.hover).child(this.shot(picture?.file, w, h).when(w > 290, (el) => el.rounded_t(7)))))
       .child(v_flex().px(10).py(8).gap(3)
         .when(page === undefined, (el) => el.child(this.bar(200, t)).child(this.bar(250, t)))
         .when(Boolean(page?.title), (el) => el.child(div().font_semibold().child(cut(page.title, 90))))
@@ -3224,8 +3312,28 @@ export default class Herdbook extends View {
     if (!path) return this.small(t, `${what}${one.label ? `: ${one.label}` : ""}`);
     return div().id(`picture-${i}`).relative().w(w + 2).h(h + 2).flex_none().rounded(7).overflow_hidden().border_1().border_color(t.border).bg(t.hover).cursor_pointer().hover((s) => s.border_color(t.muted)).accessibility_label(`${movie ? `${does}: ` : ""}${one.label || what}`)
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); cx.notify(); })
-      .child(image(`${path}/${one.file}`).w(w).h(h))
+      .child(this.shot(one.file, w, h))
       .when(Boolean(movie), (el) => el.child(playBadge(w, h, this.playing === movie, sign)).tooltip(does));
+  }
+
+  // A picture of a list on another computer comes here first. Its place is there
+  // already.
+  shot(file, w, h) {
+    if (!file || isHere(file)) return image(`${shelf()}/${file}`).w(w).h(h);
+    this.lacking.add(file);
+    return div().w(w).h(h);
+  }
+
+  fetchLacking(cx) {
+    const names = [...this.lacking].filter((name) => !(Date.now() - this.missed.get(name) < UNHEARD));
+    this.lacking.clear();
+    if (!names.length || this.isAway()) return;
+    for (const name of names) this.missed.set(name, Date.now()); // on its way, or else not asked for again so soon
+    cx.spawn(async (cx) => {
+      await null; // drawing is under way
+      await Promise.all(names.map((name) => this.heard(bring(name)).then(() => this.missed.delete(name), (e) => { if (e.away) this.missed.delete(name); })));
+      cx.notify();
+    });
   }
 
   // A picture shows large. A movie plays, a page opens, and those of the other
@@ -3240,7 +3348,7 @@ export default class Herdbook extends View {
     if (this.playing) return;
     this.playing = movie;
     cx.spawn(async (cx) => {
-      try { await this.call(cx, ["play", id, movie]); } catch (e) { this.tell(cx, e.message, { bad: true }); }
+      try { await this.heard(play(id, movie, (what) => within(cx, LOST, what))); } catch (e) { this.tell(cx, e.message, { bad: true }); }
       this.playing = null;
       cx.notify();
     });
@@ -3257,7 +3365,7 @@ export default class Herdbook extends View {
     const { task } = this.get(id) ?? {};
     const all = task ? this.pictures(task) : [];
     if (!all.length || !shelf()) return;
-    const props = { list: NAME, folder: shelf(), id, title: task.title, all, at, open: isAsked(task), many: Boolean(task.ask?.many), command: [BIN, ...(DIR ? ["--dir", DIR] : [])] };
+    const props = { list: NAME, folder: shelf(), id, title: task.title, all, at, open: isAsked(task), many: Boolean(task.ask?.many) };
     openOverlay({ mod: LOOK, kind: "dialog", width: 0.94, height: 0.92, props });
   }
 
@@ -3571,7 +3679,7 @@ export default class Herdbook extends View {
   }
 
   body(t) {
-    if (this.error && !this.spaces) return this.failed(t);
+    if (this.nothing()) return this.failed(t);
     if (!this.spaces || !this.spaces.some((s) => s.id === this.place.space)) return this.waiting(t);
     const plan = this.place.scope === "plan";
     if (plan && !this.plan()?.groups) return this.waiting(t);
@@ -3638,7 +3746,15 @@ export default class Herdbook extends View {
   }
 
   render(cx) {
+    this.drawnAt = Date.now();
+    this.onDraw?.();
     this.tick(cx);
+    const view = this.scene(cx);
+    this.fetchLacking(cx);
+    return view;
+  }
+
+  scene(cx) {
     this.awaited(cx);
     const { painted } = this;
     if (painted) cx.timer.after(PAINT, () => painted());
@@ -3649,6 +3765,7 @@ export default class Herdbook extends View {
       .on_mouse_down("back", (_e, cx) => this.travel(cx, "back")).on_mouse_down("forward", (_e, cx) => this.travel(cx, "forward"))
       .child(this.header(t))
       .when(!this.place.open && !this.textShown(), (el) => el.child(this.tabs(t))) // they are the list's
+      .children([this.notice(t, this.warning(t))].filter(Boolean))
       .when(this.finding && !this.textShown(), (el) => el.child(h_flex().h(34).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).child(icon("search", 13, t.muted)).child(Input.new(this.query).flex_1().text_size(13)).child(this.iconButton("unfilter", "close", "Show all  esc", t, () => this.unfilter()))))
       .when(Boolean(this.place.scope === "plan" && !this.place.open && this.spaces && this.plan()?.groups), (el) => el.child(this.file(t)))
       .child(div().id("body").relative().flex().flex_col().flex_1().min_h(0)
@@ -3662,4 +3779,4 @@ export default class Herdbook extends View {
   }
 }
 
-Object.assign(Herdbook.prototype, historyMethods, textMethods, wholeMethods);
+Object.assign(Herdbook.prototype, historyMethods, textMethods, wholeMethods, awayMethods);

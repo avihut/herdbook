@@ -22,4 +22,4 @@ The first is a step towards the second. Nothing for it is in the database yet: a
 ## Later
 
 - The overlay, with a project's spaces side by side, for planning.
-- Agents on other machines, if Linear turns out not to be the answer to that.
+- Agents on other computers. Windows there can use the list already, see [Other computers](design.md#other-computers).

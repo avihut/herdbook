@@ -150,6 +150,17 @@ pub fn show(shelf: &Shelf, what: Value, terminal: &str, by: &str) -> Result<Opti
 
 const WISH: &str = "focus.json";
 
+/// What an agent pointed at last, and how long ago: the clock of whoever asks
+/// may be another one.
+pub fn wish(shelf: &Shelf) -> Value {
+    let said = std::fs::read_to_string(shelf.folder().join(WISH)).unwrap_or_default();
+    let mut wish: Value = serde_json::from_str(&said).unwrap_or_default();
+    if let (Some(at), Ok(now)) = (wish["at"].as_i64(), now()) {
+        wish["age"] = json!(now - at);
+    }
+    wish
+}
+
 fn open() -> Result<()> {
     // Another one is a development copy, see scripts/panel.sh.
     let panel = std::env::var("HERDBOOK_PANEL").unwrap_or_else(|_| "herdbook".into());

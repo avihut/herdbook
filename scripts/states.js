@@ -79,6 +79,16 @@ export const live = {
   shared: { "space.colors": { s1: "ansi4", s2: "ansi3", s4: "#8b7cf6" }, "space-hierarchy": { "": { parents: { s2: "s1", s3: "s1" } } } },
 };
 
+// The same spaces as a window on another computer than the list's sees them. It
+// has one that the list doesn't know.
+const near = { ...live };
+const afar = {
+  spaces: [...live.spaces.map((s) => ({ ...s, id: `den/${s.id}`, machine: "den" })), { id: "s1", name: "scratch", machine: null, active: false, tabs: [] }],
+  machines: [{ name: null, layout: "ready" }, { name: "den", layout: "ready" }],
+  agents: live.agents.map((a) => ({ ...a, address: a.address && `den/${a.address}`, space: `den/${a.space}` })),
+  shared: { ...live.shared, "space.colors": { "den/s1": "ansi4", "den/s2": "ansi3", "den/s4": "#8b7cf6" } },
+};
+
 // The history, as `herdbook history` and `herdbook backups` print it.
 const change = (n, ago, label, more = {}) => ({ n, at: now - ago, by: "you", label, on: true, ...more });
 const logged = [
@@ -121,6 +131,7 @@ const toSave = {
 const lines300 = Array.from({ length: 300 }, (_, i) => `${i % 5 ? "  " : ""}- [ ] Check the settings of the ${i + 1}. server, and write down what differs\n`).join("");
 const manyGone = { summary: "41 removed", changes: Array.from({ length: 41 }, (_, i) => ({ kind: "removed", what: `Check the settings of the ${i + 1}. server` })) };
 export function set(view, name) {
+  Object.assign(live, name in far || name in farPane ? afar : near);
   live.shared["herdbook.held"] = {};
   live.shared["herdbook.unsent"] = {};
   live.shared["herdbook.remarks"] = {};
@@ -136,11 +147,13 @@ export function set(view, name) {
     kept: {}, read() {}, checkPlans() {}, // nothing is read while these are drawn
     listening: new Set(),
     check: null, ticking: new Map(), noting: null, penned: new Map(), over: null,
+    foreign: false, lacking: new Set(), fetchLacking() {},
   });
+  Object.assign(view.gone, { since: null, asOf: now - 9 * MIN, kept: [] });
   view.query.set_value("");
   // The pane is always in a tab, and remembers what it shows there.
-  Object.assign(view, { pair: states[name] ? undefined : "here", saying: null, writing: false, wanted: null });
-  (states[name] ?? pane[name])(view);
+  Object.assign(view, { pair: (states[name] ?? far[name]) ? undefined : "here", saying: null, writing: false, wanted: null });
+  (states[name] ?? far[name] ?? farPane[name] ?? pane[name])(view);
 }
 
 // All of a task's text being written, in the Markdown editor.
@@ -542,6 +555,32 @@ const all = drawnOptions.ask.options.flatMap((o, option) => (o.picture ? [{ file
 const paging = tried.ask.options.flatMap((o, option) => (o.picture ? [{ file: o.picture, movie: o.movie, label: o.title, width: 390, height: 844, option }] : []));
 const movies = moving.ask.options.flatMap((o, option) => (o.picture ? [{ file: o.picture, movie: o.movie, label: o.title, width: 390, height: 844, option }] : []));
 const given = { list: "herdbook", folder: "memory/herdbook", id: drawnOptions.id, title: drawnOptions.title, all, open: true, size: { width: 1400, height: 700 } };
+// In a window on another computer than the list's, which is called "den".
+const isAway = (v) => { v.gone.since = now - 2 * MIN; };
+const wrote = (v) => {
+  isAway(v);
+  const added = task("Ask what people on two computers expect", [], { id: "new-1" });
+  v.spaces = book.map((s) => (s.id === "auth" ? { ...s, tasks: [added, ...s.tasks] } : s));
+  v.gone.kept = [{ key: "a", kind: "add", id: added.id, draft: { space: "auth" }, title: added.title, text: null, at: now }, { key: "b", kind: "edit", id: decision.id, title: decision.title, at: now }];
+};
+const refused = (v) => { v.gone.kept = [{ key: "a", kind: "edit", id: first.id, title: "Replace every session cookie in the app and in the settings page with a token", at: now, why: "it has changed since" }]; };
+export const far = {
+  "far: as at home": () => {},
+  "far: away": isAway,
+  "far: away, in a narrow panel": (v) => { isAway(v); v.width = 280; },
+  "far: away, with what was written": wrote,
+  "far: away, with what was written, in a narrow panel": (v) => { wrote(v); v.width = 280; },
+  "far: away from the start": (v) => { isAway(v); Object.assign(v, { spaces: null, error: Object.assign(new Error("den can't be reached"), { away: true }) }); },
+  "far: no command there": (v) => Object.assign(v, { spaces: null, error: Object.assign(new Error("no such file"), { missing: true }) }),
+  "far: not saved": refused,
+  "far: not saved, in a narrow panel": (v) => { refused(v); v.width = 280; },
+  "far: a space that the list doesn't have": (v) => { Object.assign(v, { active: "", foreign: true }); v.place.scope = "all"; for (const s of (live.spaces = afar.spaces.map((s) => ({ ...s, active: s.id === "s1" })))) if (s.active) live.active = s.id; },
+};
+export const farPane = {
+  "far pane: away": also(toTry, isAway),
+  "far pane: pictures on their way": (v) => withAsks(v, { open: drawnOptions.id, task: drawnOptions.id }),
+};
+
 export const look = {
   "look: side by side": (v) => Object.assign(v, given, { at: null, options: all }),
   "look: one is chosen": (v) => { look["look: side by side"](v); live.shared["herdbook.unsent"] = { [drawnOptions.id]: { choice: "A button in the row" } }; },

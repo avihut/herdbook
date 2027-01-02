@@ -22,7 +22,7 @@ class Element {
 const proxy = { get(target, name, self) {
   if (name in target || typeof name === "symbol") return target[name];
   if (/^on_/.test(name)) return (...args) => { target.on[args.length > 1 ? `${name}:${args[0]}` : name] = args.at(-1); return self; };
-  return (value) => { target[`$${name}`] = value ?? true; return self; };
+  return (value, more) => { target[`$${name}`] = value ?? true; target[`$${name}_with`] = more; return self; };
 } };
 export const element = (id) => new Proxy(new Element(id), proxy);
 // While it draws, a field takes a text but nothing that has tokens, as in the app.

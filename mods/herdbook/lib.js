@@ -11,6 +11,9 @@ export const LOST = 40_000;
 export const STOPPED = 10_000;
 export const GONE = LOST + STOPPED;
 
+const two = (n) => String(n).padStart(2, "0");
+export const clock = (at) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+
 // ---- Herdr's spaces
 
 // What `herdbook spaces --sync` takes. Herdr keeps which space is inside which
@@ -597,6 +600,30 @@ export function putTask(spaces, { space, parent, after }, id, title, body = null
   return [...spaces];
 }
 
+// ---- what is kept while the list's computer is away, see away.js
+
+// The list as it will be with what was written since. `settled` says where a new
+// task goes by now.
+export function withKept(spaces, kept, settled = (draft) => draft) {
+  let all = [...spaces];
+  for (const { kind, why, id, draft, title, text } of kept) {
+    if (why) continue; // the list didn't want it
+    if (kind === "add") all = putTask(all, settled(draft), id, title, text ?? null);
+    const task = kind === "edit" && find(all, id)?.task;
+    if (task) Object.assign(task, title === undefined ? {} : { title }, text === undefined ? {} : { body: text || null });
+  }
+  return all;
+}
+
+// A new task may have arrived though its computer didn't say so any more. Its
+// clock can be another one.
+export function savedSince(spaces, { space, parent }, { title, at }) {
+  const among = parent ? find(spaces, parent)?.task.kids : spaces.find((s) => s.id === space)?.tasks;
+  return among?.find((t) => t.title === title && !t.id.startsWith("new-") && t.created > at - 300_000)?.id ?? null;
+}
+
+// ---- arranging
+
 // `away`: which tasks aren't shown where they are kept, in this and the next ones.
 export function nestDraft(spaces, draft, how, away = waits) {
   const { space, parent, after } = draft;
@@ -1086,7 +1113,7 @@ export function placed(text, { start, end }, items) {
 }
 
 // A task that is dragged goes as a path too. It is no file to attach.
-export const isMention = (path) => path.includes("<herdbook task=") || /\/herdbook\/tasks\/[^/]+\.md$/.test(path);
+export const isMention = (path) => path.includes("<herdbook task=") || /[\\/]herdbook[\\/]tasks[\\/][^\\/]+\.md$/.test(path);
 
 // Whether there is anything in it that Markdown would change.
 export const marked = (text) => /[*_`~[\]<>|\\&]|https?:|^\s*(?:#{1,6}|[-+]|\d+[.)])\s/m.test(text);

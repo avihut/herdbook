@@ -134,7 +134,7 @@ export default class Reader extends Herdbook {
   }
 
   body(t) {
-    if (this.error && !this.spaces) return this.failed(t);
+    if (this.nothing()) return this.failed(t);
     if (this.place.open) return this.reading(t);
     const plan = planKey(this.wanted);
     const coming = !this.spaces || (plan && !this.plans.get(plan.top)?.groups);
@@ -152,12 +152,13 @@ export default class Reader extends Herdbook {
     this.fit(READER, null, width, WIDTH);
   }
 
-  render(cx) {
-    this.tick(cx);
+  overheard() {} // the list does that
+
+  scene() {
     const t = theme();
     return v_flex().id(READER).on_size_change((size, cx) => { this.sized(size); cx.notify(); }).size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.list)
       .on_key_down((e, cx) => this.key(e, cx)).on_mouse_down("left", (_e, cx) => { this.list.focus(); this.see(cx, this.place.open); })
-      .child(this.head(t)).child(v_flex().id("body").flex_1().min_h(0).child(this.body(t)))
+      .child(this.head(t)).children([this.notice(t, this.warning(t))].filter(Boolean)).child(v_flex().id("body").flex_1().min_h(0).child(this.body(t)))
       .when(Boolean(this.note?.bad || (this.slow && this.place.open === HISTORY)), (el) => el.child(this.foot(t)));
   }
 }

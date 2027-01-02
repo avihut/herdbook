@@ -5587,3 +5587,91 @@ fn an_answer_finds_an_agent_whose_tab_was_renamed() {
     assert!(heard[0].starts_with("send -- t2 "), "{heard:?}");
     assert!(heard[0].contains("A day"), "{heard:?}");
 }
+
+// ---- for a window on another computer
+
+#[test]
+fn a_window_elsewhere_never_says_which_spaces_there_are() {
+    let dir = TempDir::new().unwrap();
+    let here = json!([{ "id": "sp1", "name": "auth", "parent": "" }, { "id": "sp2", "name": "docs", "parent": "sp1" }]);
+    ok(&dir, &["spaces", "--sync", &here.to_string()]);
+    add(&dir, "Rotate tokens", &[]);
+    let before = ok(&dir, &["--json", "list", "--all"]);
+    let there = json!([{ "id": "den/sp1", "name": "auth", "parent": "den/sp2" }, { "id": "sp1", "name": "another", "parent": "" }]);
+    for args in [
+        &["--far", "spaces", "--sync", &there.to_string()][..],
+        &["--far", "spaces", "--add", "one more"],
+        &["spaces", "--far", "--sync", "[]"],
+        &["--far", "attach", "Cargo.toml"],
+        &["--far", "attach", "--pasted"],
+        &["--far", "reveal", "0123456789abcdef_a.pdf"],
+    ] {
+        let why = fails(&dir, args);
+        assert!(why.contains("computer"), "{args:?}: {why}");
+    }
+    assert_eq!(ok(&dir, &["--json", "list", "--all"]), before);
+    // What it may do, it does as at home.
+    let done = ok(&dir, &["--far", "--space", "docs", "add", "Write it down"]);
+    assert!(done.contains("Write it down"), "{done}");
+}
+
+#[test]
+fn a_window_elsewhere_keeps_its_draft_here() {
+    let dir = desk();
+    add(&dir, "Rotate tokens", &[]);
+    let json = |args: &[&str]| -> Value { serde_json::from_str(&ok(&dir, args)).unwrap() };
+    let spaces = json(&["--json", "spaces"]);
+    let space = spaces[0]["id"].as_str().unwrap();
+    assert!(fails(&dir, &["far", "draft", space, "--text", "- [ ] One"]).contains("open"));
+    let open = json(&["--json", "--far", "--space", space, "edit", "--open"]);
+    let text = open["text"].as_str().unwrap();
+    assert_eq!(json(&["far", "draft", space])["text"], *text);
+    let more = format!("{text}- [ ] Write it down\n");
+    ok(&dir, &["--far", "far", "draft", space, "--text", &more]);
+    assert_eq!(json(&["far", "draft", space])["text"], *more);
+    assert!(fails(&dir, &["far", "draft", "../../x"]).contains("gone"));
+}
+
+#[test]
+fn a_long_text_is_sent_ahead_by_a_window_on_windows() {
+    let dir = desk();
+    let id = add(&dir, "Rotate tokens", &[]);
+    let shown = || -> Value { serde_json::from_str(&ok(&dir, &["--json", "show", &id])).unwrap() };
+    ok(&dir, &["--far", "far", "send", "k1", "T25lIA=="]);
+    // The other parts may come in any order.
+    let end = ["--far", "far", "send", "--at=7", "k1", "bXkgdGV4dA=="];
+    ok(&dir, &end);
+    ok(&dir, &["--far", "far", "send", "--at=4", "k1", "b2Yg"]);
+    let edit = ["--far", "--long=k1", "edit", &id, "--text=k1"];
+    ok(&dir, &[&edit[..], &["--", "k1 stays"]].concat());
+    assert_eq!(shown()["body"], "One of my text");
+    assert_eq!(shown()["title"], "k1 stays");
+    // It is used once, and nothing but what was sent this way is ever read.
+    assert!(fails(&dir, &edit).contains("didn't arrive"));
+    let other = ["--far", "--long=../k1", "edit", &id, "--text=../k1"];
+    assert!(fails(&dir, &other).contains("letters and digits"));
+    assert!(fails(&dir, &edit[1..]).contains("--far"));
+    assert_eq!(shown()["body"], "One of my text");
+}
+
+#[test]
+fn a_page_to_open_elsewhere_names_what_it_needs() {
+    let dir = desk();
+    let shot = dir.path().join("shot.png");
+    std::fs::write(&shot, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x04\0\0\0\x03").unwrap();
+    let page = dir.path().join("try.html");
+    std::fs::write(&page, "<p>Try it</p>").unwrap();
+    let text = format!("![Try]({}){{still={}}}", page.display(), shot.display());
+    let id = add(&dir, "Look at it", &["--text", &text]);
+    let json = |args: &[&str]| -> Value { serde_json::from_str(&ok(&dir, args)).unwrap() };
+    let body = json(&["--json", "show", &id])["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let name = &body[body.find('(').unwrap() + 1..body.find(')').unwrap()];
+    let to_open = json(&["--json", "--far", "play", &id, name]);
+    assert_eq!(to_open["page"], format!("play/{id}-page.html"));
+    assert_eq!(to_open["files"], json!([]), "it is all in there");
+    let part = json(&["far", "read", to_open["page"].as_str().unwrap()]);
+    assert!(part["size"].as_u64().unwrap() > 100);
+}

@@ -122,7 +122,7 @@ export const textMethods = {
         doc.gone = true;
         await this.call(cx, ["--space", doc.space, "edit", "--discard"], wait);
       } catch (e) {
-        this.tell(cx, `The text can't be kept: ${e.message}`, { bad: true });
+        if (!e.away) this.tell(cx, `The text can't be kept: ${e.message}`, { bad: true });
       }
     });
   },
@@ -175,7 +175,12 @@ export const textMethods = {
       if (value !== doc.saved && !doc.gone) {
         const { write, read } = this.txt.host;
         // Another panel may have written it. The last one to type wins.
-        await write(doc.draft, value, doc.saved).catch(async () => write(doc.draft, value, await read(doc.draft)));
+        const wrote = write(doc, value, doc.saved).catch(async (e) => { if (e?.away) throw e; await write(doc, value, await read(doc)); });
+        try { await this.heard(wrote); } catch (e) {
+          if (e.away) this.keepWritten({ kind: "draft", space: doc.space, draft: doc.draft, text: value });
+          throw e;
+        }
+        this.forgetDraft(doc.space);
         doc.saved = value;
       }
       doc.written = version;
@@ -189,7 +194,7 @@ export const textMethods = {
   async catchUp(doc) {
     await doc.chain;
     if (doc.value !== doc.saved) return;
-    const file = await this.txt.host.read(doc.draft);
+    const file = await this.heard(this.txt.host.read(doc));
     if (this.txt.doc !== doc || file === doc.saved || doc.value !== doc.saved) return;
     if (file === null) return this.forgetText(); // saved, or thrown away
     Object.assign(doc, { value: file, saved: file, given: null, version: doc.version + 1 });
@@ -199,7 +204,8 @@ export const textMethods = {
   keepText(cx, doc = this.txt.doc) {
     const kept = this.writeDraft(doc);
     cx.spawn(async (cx) => {
-      await kept.catch((e) => this.tell(cx, `The text can't be kept: ${e.message}`, { bad: true }));
+      await kept.catch((e) => { if (!e.away) this.tell(cx, `The text can't be kept: ${e.message}`, { bad: true }); });
+      cx.notify();
     });
   },
 

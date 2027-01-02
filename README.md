@@ -30,6 +30,16 @@ mise run panel:install   # builds the command, and puts the panel in the app
 
 Then run "Show or hide tasks" from Herdr's command palette. For a key, bind it to `mod.open:herdbook-toggle` in `~/.config/herdr-app/keys.json`. A button in a mod of your own can run the same command, and `herdbook.hide` closes the panel once what is being typed is saved. In the panel, `?` lists every key. `mise run panel:remove` takes it out again, and your tasks stay.
 
+### On more than one computer
+
+The list stays on one computer, and the windows of others can use it. Install Herdbook there and connect the computers in Herdr. Then put the panel on each of the others, and say what Herdr calls the first one and where the command is on it:
+
+```sh
+HERDBOOK_ON=den HERDBOOK_BIN=/Users/you/.cargo/bin/herdbook mise run panel:far
+```
+
+The list can be used while that computer is on. What else this means, how to install it on Windows, and what to do if two computers call a third one by different names, is in [Other computers](docs/design.md#other-computers).
+
 ### Telling your agents
 
 Agents don't know about Herdbook by themselves. A [skill](skills/herdbook/SKILL.md) tells them how to ask you, how to work on tasks, and what doesn't belong in the list:

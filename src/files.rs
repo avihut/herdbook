@@ -41,7 +41,7 @@ pub fn pasted(shelf: &Shelf) -> Result<Vec<String>> {
         .collect()
 }
 
-fn attach_as(shelf: &Shelf, from: &Path, name: &str) -> Result<String> {
+pub fn attach_as(shelf: &Shelf, from: &Path, name: &str) -> Result<String> {
     let from = &std::path::absolute(from)?;
     let no = |why: &str| format!("{name}: {why}");
     let about = std::fs::metadata(from).map_err(|e| no(&e.to_string()))?;

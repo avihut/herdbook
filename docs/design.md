@@ -119,6 +119,33 @@ Herdr has spaces, and no projects. A top-level space and its child spaces are a 
 - Work that belongs to the whole project lives on the parent space.
 - When a space closes, its tasks stay and are dimmed. They can be finished, edited, moved out or deleted, but nothing can be added.
 
+## Other computers
+
+There is one list, on one computer. A window on another one uses it from there: every command runs where the list is, through Herdr. There are no copies to bring together, so two computers never disagree, and undo and the history are the same everywhere. The price is that the list can't be used while its computer is off.
+
+`config.js` in the panel's folder says where that is. `mise run panel:far` writes it from these variables:
+
+| Variable | What it says |
+| --- | --- |
+| `HERDBOOK_ON` | the computer with the list, as this computer's Herdr calls it |
+| `HERDBOOK_BIN` | where the command is on that computer |
+| `HERDBOOK_NAMES` | computers that the two call differently, as JSON: `{"linux": "box"}` is called `linux` here and `box` there. `""` is this computer: `{"": "attic"}` if the other one is connected to it as `attic` |
+
+Windows has no shell for this. Run it on another computer with `HERDR_APP_HOME` set to a folder that has an empty `mods` in it, and copy what is in there to `mods` in the app's folder on Windows.
+
+- **A window elsewhere never says which spaces there are.** Each Herdr has its own names for the others, and a space's ID begins with such a name. Told of the same spaces under other names, the list would get them a second time, and close or move those it has. So the panel translates the IDs and only asks. It doesn't send its spaces, and the command refuses them from there.
+- A space that only this window has isn't in the list. The panel says so, and the other tabs still work.
+- **Another program's change shows after about half a second.** The list's folder can't be watched from elsewhere, so a command waits there for up to 20 seconds and ends with the next change. A panel that is out of sight doesn't ask.
+- **Pictures, movies and pages are copied** into this app's folder the first time they are shown, since the app draws nothing from elsewhere. A large one takes a few seconds. They are named after what is in them, so a copy is never out of date.
+- **Files go the other way in parts,** when they are dropped or pasted here. Windows starts nothing with more than 32,767 characters, so a long text is sent ahead in the same way.
+- **When the other computer can't be reached, the panel says so** and keeps showing what it read last, with the time. What you write meanwhile is kept in this window, marked as not saved yet, and sent when it is back. A title or a text that somebody else has changed by then isn't replaced: yours waits until you decide.
+  - What was sent just before the connection was lost may have arrived. The panel looks before it sends it again.
+  - It stays kept until the list has it, also when Herdr is closed in between. Every tab has a panel, and only one of them saves at a time, or a task could arrive before the one it belongs below.
+  - Other changes, such as moving or finishing a task, need the list. They say that it can't be reached, and change nothing.
+- **What an agent points at** shows in this window too, if its terminal is in the tab and the list is open there. It opens by itself only on the computer with the list.
+
+Agents on another computer have no way to the list yet. The command works only where the list is.
+
 ## The plan
 
 Many projects keep their plan as a Markdown checklist in git, and tick a row in the commit that does the work. A list outside git can't do that, so the plan stays where it is. Herdbook shows it beside the tasks, in a tab that only projects with a plan have.
@@ -152,7 +179,7 @@ Many projects keep their plan as a Markdown checklist in git, and tick a row in 
 
 A row without an ID is found by its title. If that is reworded, a task made from it says that its row isn't in the plan any more.
 
-Not there yet: plans on other machines, files in other places than `docs/plan.md`, and other formats. A command that prints such a checklist would cover the last two.
+Not there yet: plans of a project that is on another computer than the list, files in other places than `docs/plan.md`, and other formats. A command that prints such a checklist would cover the last two.
 
 ## Agents
 
@@ -295,6 +322,7 @@ Nothing removes a copy by itself. What no text uses is mostly what was dropped i
 
 - **A copy can go only if nothing names it:** not the list or its history, no backup, no unsaved text, no link preview, and no other file in the list's folder. The command looks in all of them for the 16 digits that each copy's name starts with. A database is read by its rows, since a long text is split up in the file.
 - **Nor what the panel has kept unsaved.** Texts and answers that were left without saving stay in the app's `shared.json` for as long as you like. It is read too, beside the list's folder and, for a list that is elsewhere, in `~/.config/herdr-app`.
+- **What a window on [another computer](#other-computers) has kept can't be seen from here.** A file that was dropped there into a text that stayed unsaved for over a week can go. The text is still there then, with a link to nothing.
 - **And only a week after it came.** A text that is being written right now may not be kept anywhere yet. Dropping a file again makes it new again.
 - **When in doubt, nothing goes.** If something can't be read, such as a broken backup or a half written `shared.json`, or the folder of the copies is a link, it says so and removes none.
 - **Links are not followed** out of the list's folder, but for those that Herdbook reads through itself, such as backups kept on another disk.
@@ -410,7 +438,7 @@ Made for one case above all: typing into the list by mistake, and noticing only 
 - Dropped on a terminal instead, the task is mentioned there: `'<herdbook task="k3f">Rotate tokens</herdbook>'` is typed into the chat, and you go on writing. Nothing is sent, and nothing in the list moves. The title of an open task can be dragged in the same way.
 - An agent looks the task up with `herdbook show k3f`, so it gets it as it is by then.
 - The quotes are Herdr's. Paths are all it lets a mod drop on a terminal, and only Herdr knows which one the pointer is on. It types a path without asking whether it exists, and quotes what isn't plain. So an apostrophe in the title becomes `’`, or it would arrive as `'\''`. The label at the pointer is Herdr's too, and shows only the end of the tag.
-- A terminal on another machine can't get text in this way, because Herdr copies the file there. So while one is in the tab, a file is dragged and its path is typed.
+- A terminal on another computer can't get text in this way, because Herdr copies the file there. So while one is in the tab, a file is dragged and its path is typed.
 - The file is in `herdbook/tasks/` beside the list. Its name starts with the task's ID and then says which one it is, as in `k3f-rotate-tokens.md`. It holds what `herdbook show` prints, where the task is, and what is under it, as of the moment it was dragged. It says how to get the current state.
 - Afterwards the keyboard is in the terminal. What you type next is for the chat, and in the list it would change your tasks.
 - A filtered list can't be rearranged, but its tasks can still be dropped on a chat.

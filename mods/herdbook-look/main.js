@@ -3,15 +3,15 @@
 // a movie or a page it has the still, and the browser shows the rest.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Button } from "gpui-base";
-import { closeOverlay, exec, props, run, settings, shared, theme } from "herdr";
+import { closeOverlay, props, run, settings, shared, theme } from "herdr";
+import { bring, isHere, play } from "./host.js";
 import { fade, fitted, kindOf, opening, readable } from "./lib.js";
 
 export default class Look extends View {
   init(_props, cx) {
-    const { all = [], at = null, command, folder, id, list, many, open, overlay, title } = props() ?? {};
+    const { all = [], at = null, folder, id, list, many, open, overlay, title } = props() ?? {};
     this.all = all; // every picture: { file, width, height, label, option, movie }
     this.at = at; // which of them shows. null: the options, side by side
-    this.command = command; // what runs herdbook
     this.playing = null; // the movie that is on its way to the browser
     this.trouble = null; // why it didn't get there
     this.folder = folder;
@@ -26,6 +26,15 @@ export default class Look extends View {
     if (!this.options.length) this.at ??= 0;
     this.focus = cx.focus_handle();
     if (this.overlay) this.focus.focus();
+    for (const { file } of this.all.filter((p) => !isHere(p.file))) this.fetch(cx, file);
+  }
+
+  // A picture of a list on another computer. Its place is there already.
+  fetch(cx, file) {
+    cx.spawn(async (cx) => {
+      try { await bring(file); } catch (e) { this.trouble = String(e?.message ?? e); }
+      cx.notify();
+    });
   }
 
   close() { if (this.overlay) closeOverlay(this.overlay); }
@@ -49,11 +58,7 @@ export default class Look extends View {
     this.playing = movie;
     this.trouble = null;
     cx.spawn(async (cx) => {
-      try {
-        const [bin, ...args] = this.command;
-        const r = await exec(bin, [...args, "play", this.id, movie]);
-        if (r.code !== 0) this.trouble = r.stderr.trim().replace(/^herdbook: /, "") || `herdbook stopped with ${r.code}`;
-      } catch (e) { this.trouble = String(e?.message ?? e); }
+      try { await play(this.id, movie); } catch (e) { this.trouble = String(e?.message ?? e); }
       this.playing = null;
       cx.notify();
     });
@@ -101,7 +106,7 @@ export default class Look extends View {
         .child(div().min_w(0).line_height("19px").font_semibold().child(p.label || kindOf(p)))
         .when(Boolean(p.note), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(p.note)))
         .when(this.many && p.option !== undefined, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(String(p.option + 1)))))
-      .child(div().relative().w(w + 2).h(h + 2).flex_none().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(t.hover).child(image(`${this.folder}/${p.file}`).w(w).h(h)).when(Boolean(p.movie), (el) => el.child(this.badge(p, w, h))));
+      .child(div().relative().w(w + 2).h(h + 2).flex_none().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(t.hover).when(isHere(p.file), (el) => el.child(image(`${this.folder}/${p.file}`).w(w).h(h))).when(Boolean(p.movie), (el) => el.child(this.badge(p, w, h))));
   }
 
   body(t) {

@@ -85,6 +85,10 @@ description = "Install the herdbook command and put the panel in the Herdr app"
 depends = ["install"]
 run = 'scripts/panel.sh herdbook "${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin/herdbook"'
 
+[tasks."panel:far"]
+description = "Put the panel in the Herdr app for a list on another computer. Needs HERDBOOK_ON and HERDBOOK_BIN"
+run = 'HERDBOOK_ON="${HERDBOOK_ON:?is the computer with the list, as Herdr calls it here}" scripts/panel.sh herdbook "${HERDBOOK_BIN:?is where the command is there}"'
+
 [tasks."panel:dev"]
 description = "Put a development build of the panel in the Herdr app, in a pane and with a list of its own"
 depends = ["build"]

@@ -45,16 +45,16 @@ const temp = mkdtempSync(join(tmpdir(), "herdbook-"));
 try {
   cpSync(join(root, "mods/herdbook"), temp, { recursive: true });
   cpSync(join(import.meta.dirname, "states.js"), join(temp, "states.js"));
-  writeFileSync(join(temp, "panel.js"), readFileSync(join(temp, "main.js"), "utf8").replace('from "herdr"', 'from "./host.js"'));
-  writeFileSync(join(temp, "read.js"), readFileSync(join(root, "mods/herdbook-read/main.js"), "utf8").replace('from "herdr"', 'from "./host.js"'));
-  writeFileSync(join(temp, "look.js"), readFileSync(join(root, "mods/herdbook-look/main.js"), "utf8").replace('from "herdr"', 'from "./host.js"'));
-  writeFileSync(join(temp, "host.js"), `import { live } from "./states.js";
-export { appHome, checking, closeOverlay, nextCommand, openOverlay, pickFiles, readTextFile, run, setShared, settings, theme, watchFolder, writeTextFile } from "herdr";
+  for (const [to, from] of [["panel", "herdbook/main"], ["host", "herdbook/host"], ["read", "herdbook-read/main"], ["look", "herdbook-look/main"]]) writeFileSync(join(temp, `${to}.js`), readFileSync(join(root, `mods/${from}.js`), "utf8").replace('from "herdr"', 'from "./herdr.js"'));
+  writeFileSync(join(temp, "herdr.js"), `import { live } from "./states.js";
+export { appHome, home, checking, closeOverlay, nextCommand, openOverlay, pickFiles, readTextFile, run, setShared, settings, theme, watchFolder, writeTextFile } from "herdr";
 export const spaces = () => live.spaces, machines = () => live.machines, agents = () => live.agents, shared = (key) => live.shared[key] ?? null;
 export const focused = () => null, props = () => ({}), terminals = () => [], keys = () => [], panes = () => [], exec = () => new Promise(() => {});`);
-  const { states, pane, look } = await import(pathToFileURL(join(temp, "states.js")));
+  const { states, pane, look, far, farPane } = await import(pathToFileURL(join(temp, "states.js")));
   const AT_ONCE = 2; // more don't fit in one frame's time
-  for (const [file, all] of [["panel.js", states], ["read.js", pane], ["look.js", look]]) {
+  const config = readFileSync(join(temp, "config.js"), "utf8");
+  for (const [file, all, on] of [["panel.js", states], ["read.js", pane], ["look.js", look], ["panel.js", far, "den"], ["read.js", farPane, "den"]]) {
+    writeFileSync(join(temp, "config.js"), on ? config.replace("ON = null", `ON = "${on}"`) : config);
     const names = Object.keys(all).filter((name) => !only.length || only.includes(name));
     for (let i = 0; i < names.length; i += AT_ONCE) draw(file, names.slice(i, i + AT_ONCE));
   }

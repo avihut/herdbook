@@ -9,44 +9,13 @@ import { join } from "node:path";
 import { BIN, DIR, HOLD, REVEALED, SENT, STUBS } from "./host/use.js";
 import { mentioned } from "../mods/herdbook/lib.js";
 const { focus, handle } = await import("./host/gpui.js");
+const { context, drawing, now, trouble } = await import("./host/cx.js");
 const { host } = await import("./host/herdr.js");
 const { default: Panel } = await import("../mods/herdbook/main.js");
 const { default: Reader } = await import("../mods/herdbook-read/main.js");
 const { default: Look } = await import("../mods/herdbook-look/main.js");
 const { default: Focus } = await import("../mods/herdbook-focus/main.js");
 
-// Like Herdr's, a cx is good for the call it was made for, and a spawned one
-// until its function is through. Kept and used later, it throws.
-const drawing = { notify() {} };
-function context() {
-  let live = true;
-  const use = (f) => (...args) => {
-    if (!live) throw new TypeError("cx is no longer valid: it was captured during an earlier call and used later");
-    return f(...args);
-  };
-  const own = {
-    notify: use(() => drawing.notify()), stop_propagation: use(() => {}), focus_handle: use(handle),
-    spawn: use((f) => {
-      const inner = context();
-      const p = Promise.resolve(f(inner.cx));
-      p.catch((e) => { failed ??= e; }).finally(inner.end);
-      return p;
-    }),
-    timer: {
-      after: use((ms, f) => { const t = setTimeout(() => f(now()), ms); t.unref(); return { cancel: () => clearTimeout(t) }; }),
-      every: use((ms, f) => { const t = setInterval(() => f(now()), ms); t.unref(); return { cancel: () => clearInterval(t) }; }),
-    },
-  };
-  return { cx: own, end: () => { live = false; } };
-}
-// For one call: it ends before anything that call awaits goes on.
-function now() {
-  const { cx, end } = context();
-  queueMicrotask(end);
-  return cx;
-}
-Object.defineProperty(focus, "cx", { get: now });
-let failed;
 let panel;
 const cli = (...args) => execFileSync(BIN, ["--dir", DIR, "--json", "--as", "auth/builder", ...args], { encoding: "utf8" });
 // As the agent "builder" in the terminal t7.
@@ -60,7 +29,8 @@ async function settle() {
     while (panel.busy || panel.txt?.doc?.asking || panel.hist?.reading || panel.menu?.loading || [...panel.plans.values()].some((p) => p.reading) || [...panel.texts.values()].includes(null)) await new Promise((go) => setTimeout(go, 2));
     await new Promise((go) => setImmediate(go));
   }
-  if (failed) { const e = failed; failed = null; throw e; }
+  const e = trouble();
+  if (e) throw e;
 }
 const KEYS = { "?": "shift-/", "{": "shift-[", "}": "shift-]" };
 async function press(...chords) {

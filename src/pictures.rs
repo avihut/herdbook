@@ -15,12 +15,12 @@ use std::path::{Path, PathBuf};
 
 const LARGEST: u64 = 10 * 1024 * 1024;
 /// Of a movie, or a file that is only linked to.
-const LARGEST_FILE: u64 = 100 * 1024 * 1024;
+pub const LARGEST_FILE: u64 = 100 * 1024 * 1024;
 /// Drawn, every pixel takes four bytes of the app's memory.
 const MOST_PIXELS: u64 = 40_000_000;
 
 const TOO_LARGE: &str = "it can have 10 MB at most";
-const TOO_LARGE_FILE: &str = "it can have 100 MB at most";
+pub const TOO_LARGE_FILE: &str = "it can have 100 MB at most";
 
 /// The names of copies.
 pub struct Kept {

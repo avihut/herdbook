@@ -4,6 +4,7 @@ mod checklist;
 mod checks;
 mod diff;
 mod edit;
+mod far;
 mod files;
 mod herdr;
 mod labels;
@@ -60,6 +61,16 @@ struct Cli {
     /// Where the list is kept
     #[arg(long, global = true, env = "HERDBOOK_DIR", hide = true)]
     dir: Option<PathBuf>,
+
+    /// For a window on another computer. Its spaces are others, and what is
+    /// opened or copied here is nothing to the person in front of it
+    #[arg(long, global = true, hide = true)]
+    far: bool,
+
+    /// With --far: this word stands for a text that was sent ahead under it,
+    /// since Windows starts nothing with more than 32,767 characters
+    #[arg(long, global = true, requires = "far", hide = true, value_name = "KEY")]
+    long: Vec<String>,
 
     #[command(subcommand)]
     command: Cmd,
@@ -235,6 +246,9 @@ enum Cmd {
     /// Ask these pages what they say about themselves
     #[command(hide = true)]
     Fetch { urls: Vec<String> },
+    /// What only a window on another computer needs
+    #[command(hide = true, subcommand)]
+    Far(far::Far),
     /// Write a file about a task, which the panel lets you drop into a chat
     #[command(hide = true)]
     Refer { id: Id },
@@ -592,7 +606,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
     let waits = matches!(cli.command, Cmd::Wait { .. });
-    let done = match run(cli) {
+    let done = match in_full(cli).and_then(run) {
         Ok(text) if waits && text.is_empty() => return ExitCode::from(NOT_YET),
         Ok(text) => {
             // `herdbook list | head` closes the pipe on us. That is no failure.
@@ -759,7 +773,11 @@ fn run(cli: Cli) -> Result<String> {
     let mut cli = cli;
     let dir = dir(cli.dir.take())?;
     let shelf = Shelf::beside(&dir);
+    if cli.far {
+        only_here(&cli.command)?;
+    }
     match cli.command {
+        Cmd::Far(what) => return far::run(what, &dir, &shelf),
         Cmd::Links { urls } => {
             let known: Vec<_> = urls
                 .iter()
@@ -811,6 +829,40 @@ fn run(cli: Cli) -> Result<String> {
         tell::courier(&dir)?;
     }
     done
+}
+
+/// The command as it was meant, with the long texts that were sent ahead.
+fn in_full(cli: Cli) -> Result<Cli> {
+    if cli.long.is_empty() {
+        return Ok(cli);
+    }
+    let shelf = Shelf::beside(&dir(cli.dir)?);
+    let mut args: Vec<_> = std::env::args_os().collect();
+    for key in &cli.long {
+        let text = far::sent(&shelf, key)?;
+        for arg in &mut args {
+            let whole = arg.to_str().and_then(|arg| arg.strip_suffix(key.as_str()));
+            if let Some(before) = whole.filter(|before| before.ends_with('=')) {
+                *arg = format!("{before}{text}").into();
+            } else if whole == Some("") {
+                *arg = text.clone().into();
+            }
+        }
+    }
+    // The words after --long are texts by now, and nobody asks for them again.
+    Ok(Cli::try_parse_from(args)?)
+}
+
+/// What a window on another computer may not do. Above all it may not say which
+/// spaces there are: this list would get them a second time, by the names that
+/// they have there, and those it has would be renamed and moved.
+fn only_here(what: &Cmd) -> Result<()> {
+    Err(match what {
+        Cmd::Spaces { .. } => "only the computer that has the list says which spaces there are",
+        Cmd::Reveal { .. } | Cmd::Attach { .. } => "this works only on the computer with the list",
+        _ => return Ok(()),
+    }
+    .into())
 }
 
 fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<String> {
@@ -895,9 +947,10 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
             }
             let file = format!("tasks/{}", file_name(task));
             shelf.write(&file, &out)?;
-            let file = shelf.folder().join(file).display().to_string();
+            let name = file;
+            let file = shelf.folder().join(&name).display().to_string();
             return Ok(if cli.json {
-                format!("{}\n", json!({ "file": file }))
+                format!("{}\n", json!({ "file": file, "name": name }))
             } else {
                 file + "\n"
             });
@@ -910,6 +963,17 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
                 true => pages::page(shelf, &id, &task.title, &all)?,
                 false => movies::page(shelf, &id, &task.title, &all)?,
             };
+            if cli.far {
+                // It opens there, and then it needs what it shows.
+                let whole = is_page(&movie); // those are in it
+                let page = page.strip_prefix(shelf.folder())?;
+                let files = all.into_iter().filter(|_| !whole);
+                let files: Vec<_> = files
+                    .flat_map(|m| [Some(m.file), m.still])
+                    .flatten()
+                    .collect();
+                return Ok(format!("{}\n", json!({ "page": page, "files": files })));
+            }
             movies::open(&page)?;
             if cli.json {
                 writeln!(out, "{}", json!({ "id": id, "page": page }))?;
@@ -1179,6 +1243,7 @@ fn act(mut cli: Cli, store: &mut Store, shelf: &Shelf, now: i64) -> Result<Strin
         | Cmd::Links { .. }
         | Cmd::Fetch { .. }
         | Cmd::Deliver
+        | Cmd::Far(_)
         | Cmd::Backups => unreachable!("handled above"),
         Cmd::Ask {
             title,

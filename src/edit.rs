@@ -10,7 +10,7 @@ use crate::checklist::{self, Bad, Report, Saved};
 use crate::pictures::Shelf;
 use crate::store::{Result, Store};
 use crate::{Context, lists, tell};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{IsTerminal, Read, Write};
@@ -302,6 +302,19 @@ pub fn unsaved(shelf: &Shelf) -> HashSet<Id> {
             Some(draft.file_stem()?.to_str()?.to_string())
         })
         .collect()
+}
+
+/// The draft of a panel whose window is on another computer, which can't read or
+/// write the file by itself. There is none any more once somebody has saved it.
+pub fn far_draft(shelf: &Shelf, space: &str, text: Option<&str>) -> Result<Value> {
+    let (draft, base) = drafts(shelf, space);
+    if let Some(text) = text {
+        if !base.exists() {
+            return Err("this list isn't open as a text any more".into());
+        }
+        shelf.write(&format!("drafts/{}", file_name(&draft)), text)?;
+    }
+    Ok(json!({ "text": fs::read_to_string(&draft).ok() }))
 }
 
 fn forget(draft: &Path, base: &Path) -> Result<()> {

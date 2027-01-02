@@ -3,7 +3,7 @@
 // a task's text is, in the pane or in place of the list.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { GONE, initial, spaceIn } from "./lib.js";
+import { clock, GONE, initial, spaceIn } from "./lib.js";
 
 export const HISTORY = "history"; // where a task's id goes, for what is open
 
@@ -20,7 +20,6 @@ const KEYS = [
 
 const two = (n) => String(n).padStart(2, "0");
 export const dayOf = (at) => { const d = new Date(at); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
-const clock = (at) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 const stop = (_e, cx) => cx.stop_propagation();
 
 export function dayName(day, now) {
@@ -374,7 +373,7 @@ export const historyMethods = {
   },
 
   // Who made it, in the color of the agent's space.
-  chip(who, t) {
+  byline(who, t) {
     const spaces = this.keep("spaceNames", [this.spaces], () => new Map((this.spaces ?? []).map((s) => [s.name, s])));
     const color = who === "you" ? t.muted : this.color(spaces.get(spaceIn(who))) ?? t.muted;
     return div().id("who").size(16).flex_none().flex().items_center().justify_center().rounded(8).border_1().border_color(color).text_size(9.5).font_semibold().text_color(t.foreground)
@@ -386,7 +385,7 @@ export const historyMethods = {
     const row = this.historyRow(key, HEIGHT.change, t)
       .when(Boolean(inRun), (el) => el.pl(29))
       .when(this.menu?.by !== key, (el) => el.tooltip(label))
-      .child(this.chip(by, t))
+      .child(this.byline(by, t))
       .child(div().flex_1().min_w(0).truncate().text_color(on ? t.foreground : t.muted).child(label))
       .when(!on, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child("undone")))
       .child(div().flex_none().text_size(11).text_color(t.muted).child(clock(at)));
@@ -403,7 +402,7 @@ export const historyMethods = {
     return this.historyRow(key, HEIGHT.run, t).tooltip(`Made within ${seconds} second${seconds > 1 ? "s" : ""}`)
       .on_click((_e, cx) => { this.hist.at = key; this.menu = null; this.openRun(id); cx.notify(); })
       .child(this.glyph(open ? "chevron-down" : "chevron-right", 11, t.muted))
-      .child(this.chip(entries[0].by, t))
+      .child(this.byline(entries[0].by, t))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(`${entries.length} changes`))
       .child(div().flex_none().text_size(11).text_color(t.muted).child(clock(entries[0].at)))
       .child(button);
